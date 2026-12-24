@@ -2993,3 +2993,121 @@ fn closing_a_group_while_a_probe_is_in_flight_ends_the_reader_cleanly() {
     let mail = group.messages().unread("orbit-lt").unwrap();
     assert!(mail.is_empty(), "mail was delivered after the close");
 }
+
+/// A turn the hook just started is activity, so mail left behind by the delivery budget does not
+/// raise `unread_mail` while that turn is under an hour old.
+#[cfg(unix)]
+#[test]
+fn a_turn_the_hook_just_started_does_not_raise_unread_mail() {
+    let group = Group::new();
+    let run = |session: Option<&str>, args: &[&str], stdin: &[u8]| {
+        let mut cmd = group.formation();
+        cmd.env_remove("CLAUDE_CODE_SESSION_ID")
+            .env_remove("CODEX_THREAD_ID")
+            .env_remove("ANTIGRAVITY_CONVERSATION_ID")
+            .env_remove("FORMATION_GROUP");
+        if let Some(session) = session {
+            cmd.env("CODEX_THREAD_ID", session);
+        }
+        cmd.args(args);
+        support::output_with_input(&mut cmd, group.path(), stdin)
+    };
+    for seat in ["reader", "sender"] {
+        let joined = run(None, &["mail", "--group", "trial", "join", seat], b"");
+        assert!(joined.status.success(), "{seat}: {joined:?}");
+    }
+    let joined = run(
+        Some("receiver"),
+        &["mail", "--group", "trial", "join", "working"],
+        b"",
+    );
+    assert!(joined.status.success(), "{joined:?}");
+
+    // Two bodies share no Codex delivery, so the newer one stays undelivered.
+    let body = "x".repeat(5_000);
+    for id in ["first", "second"] {
+        let sent = run(
+            None,
+            &[
+                "mail", "--group", "trial", "--as", "sender", "send", "working", "--id", id,
+                "--body", &body,
+            ],
+            b"",
+        );
+        assert!(sent.status.success(), "{id}: {sent:?}");
+    }
+    let aged = group.sql_fixture(
+        "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.executescript(sys.argv[2])",
+        "UPDATE group_message SET sent = unixepoch() - 3660;",
+    );
+    assert!(aged.status.success(), "{aged:?}");
+
+    let input = serde_json::to_vec(&serde_json::json!({
+        "session_id": "receiver",
+        "hook_event_name": "UserPromptSubmit",
+        "prompt": "Check the build.",
+        "cwd": "/project",
+    }))
+    .unwrap();
+    let hooked = run(
+        None,
+        &["hook", "--provider", "codex", "--event", "user-prompt"],
+        &input,
+    );
+    assert!(hooked.status.success(), "{hooked:?}");
+
+    let pending = group.inbox("working")["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|message| message["delivered"].is_null())
+        .count();
+    assert_eq!(
+        pending, 1,
+        "the over-budget envelope should still be waiting"
+    );
+
+    let who = run(
+        None,
+        &["mail", "--group", "trial", "--as", "sender", "who"],
+        b"",
+    );
+    assert!(who.status.success(), "{who:?}");
+    let who: Value = serde_json::from_slice(&who.stdout).unwrap();
+    let working = who["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|seat| seat["name"] == "working")
+        .unwrap();
+    assert_eq!(working["recipient_state"], "working", "{working}");
+    let seen = working["seen"]
+        .as_str()
+        .unwrap_or_else(|| panic!("hook did not refresh seen: {working}"));
+    let parsed =
+        time::OffsetDateTime::parse(seen, &time::format_description::well_known::Rfc3339).unwrap();
+    let age = time::OffsetDateTime::now_utc() - parsed;
+    assert!(
+        age >= time::Duration::ZERO && age < time::Duration::minutes(2),
+        "{seen}"
+    );
+
+    group.set_ok("reader", &["add", "tick", "--", "true"]);
+    let mut reader = group.start_reader("reader");
+    reader.until(Duration::from_secs(10), || {
+        group.watches("reader")[0]["last_read"]
+            .is_string()
+            .then_some(())
+    });
+    group.set_ok("reader", &["stop"]);
+    assert_reader_exited_cleanly(reader.wait_within(Duration::from_secs(5)));
+
+    let notices = group.inbox("sender")["messages"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert!(
+        notices.is_empty(),
+        "unread_mail fired for a turn that just started: {notices:?}"
+    );
+}

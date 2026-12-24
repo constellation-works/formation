@@ -2945,3 +2945,93 @@ fn hooks_and_wakes_stay_on_the_current_binding_of_one_group() {
     assert!(home.undelivered("g-24", "captain"));
     home.assert_database_only();
 }
+
+/// `mail who` `seen` and `mail send` `recipient_seen` name the same recent activity.
+fn assert_hook_activity(group: &Group, id: &str, state: &str) {
+    let who = group.mail("sender", &["who"]);
+    let captain = who["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|seat| seat["name"] == "captain")
+        .unwrap();
+    assert_eq!(captain["recipient_state"], state, "{captain}");
+    let seen = captain["seen"].clone();
+    let stamp = seen
+        .as_str()
+        .unwrap_or_else(|| panic!("captain seen was not refreshed: {captain}"));
+    assert!(recent_activity(stamp), "{stamp}");
+    let sent = group.send(id, "After the hook.");
+    assert_eq!(sent["recipient_state"], state, "{sent}");
+    assert_eq!(sent["recipient_seen"], seen, "{sent}");
+}
+
+fn recent_activity(stamp: &str) -> bool {
+    let Ok(seen) =
+        time::OffsetDateTime::parse(stamp, &time::format_description::well_known::Rfc3339)
+    else {
+        return false;
+    };
+    let age = time::OffsetDateTime::now_utc() - seen;
+    age >= time::Duration::ZERO && age < time::Duration::minutes(2)
+}
+
+#[test]
+fn hook_turn_starts_and_codex_stop_refresh_seat_activity() {
+    for provider in ["claude", "codex", "antigravity"] {
+        let group = Group::new();
+        let input = if provider == "antigravity" {
+            antigravity_input("receiver")
+        } else {
+            fixture("user-prompt", "receiver")
+        };
+        let out = group.hook(provider, "user-prompt", &input);
+        assert!(out.status.success(), "{provider}: {out:?}");
+        assert_hook_activity(&group, &format!("after-{provider}"), "working");
+    }
+
+    let group = Group::new();
+    silent(&group.hook("codex", "stop", &fixture("stop", "receiver")));
+    assert_hook_activity(&group, "after-codex-stop", "listening");
+}
+
+#[cfg(unix)]
+#[test]
+fn claude_stop_immediate_delivery_refreshes_seat_activity() {
+    let group = Group::new();
+    group.send("waiting", "Deliver now.");
+    let started = Instant::now();
+    let stop = HookProcess::spawn(&group, "claude", "stop", 30, &fixture("stop", "receiver"));
+    let out = stop.wait_within("claude stop delivers at once", Duration::from_secs(5));
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "immediate delivery waited {:?}",
+        started.elapsed()
+    );
+    assert!(rendered("claude", "stop", &out).contains("Deliver now."));
+    assert_hook_activity(&group, "after-claude-stop", "working");
+}
+
+#[test]
+fn antigravity_idle_stop_stays_away_without_inbox_polling() {
+    let group = Group::new();
+    let idle = group.hook("antigravity", "stop", &antigravity_input("receiver"));
+    assert_eq!(idle.status.code(), Some(0), "{idle:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&idle.stdout).unwrap(),
+        json!({})
+    );
+
+    let sent = group.send("after-stop", "Still idle.");
+    assert_eq!(sent["recipient_state"], "away", "{sent}");
+    assert_eq!(sent["recipient_seen"], Value::Null, "{sent}");
+    let who = group.mail("sender", &["who"]);
+    let captain = who["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|seat| seat["name"] == "captain")
+        .unwrap();
+    assert_eq!(captain["recipient_state"], "away", "{captain}");
+    assert_eq!(captain["seen"], Value::Null, "{captain}");
+}
