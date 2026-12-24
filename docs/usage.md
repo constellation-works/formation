@@ -328,7 +328,7 @@ The same seat ID in two groups names two separate seats.
 
 `formation mail join [<seat>] --group <group>` binds this session to a seat of an existing group. It returns `group`, `seat`, `generation`, `rebound` and `replaced_session`. An unknown group refuses with `group_not_found`, because only `group add` opens one, and a directory path refuses with `invalid_group_id`. A session holds a seat in one group at a time.
 
-`formation mail leave` gives up this session's own seat when that seat is not on the group's roster, for example after a join under a mistyped name. It takes no `--as`. The seat and its history stay, and the session can then join another group. It refuses while the seat still has open requests, watches that mail it or a watch reader (`seat_obligations`). A seat on the roster refuses with `seat_on_roster`: the colonel hands it over or retires it.
+`formation mail leave` gives up this session's own seat when that seat is not on the group's roster, for example after a join under a mistyped name. Its `--as` may name only the seat this session holds: another seat, or a call from a terminal with no session, refuses with `unauthorized_session`. The seat and its history stay, and the session can then join another group. It refuses while the seat still has open requests, watches that mail it or a watch reader (`seat_obligations`). A seat on the roster refuses with `seat_on_roster`: the colonel hands it over or retires it.
 
 ### Switching platoon modes
 

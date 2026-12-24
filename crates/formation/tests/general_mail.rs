@@ -893,6 +893,19 @@ fn a_session_leaves_only_its_own_seat_outside_the_roster_and_then_joins_elsewher
         let out = run("keeper-session", args);
         assert!(!out.status.success(), "{args:?}: {out:?}");
     }
+    // `--as` may name the session's own seat, a matching no-op as `mail join` accepts it.
+    let kept = ok("keeper-session", &["mail", "leave", "--as", "keeper"]);
+    assert_eq!(kept, json!({"group": "other", "seat": "keeper"}));
+    // With no session, a terminal refuses `mail leave`, with or without `--as` naming a seat.
+    for args in [&["leave"][..], &["leave", "--as", "stray"]] {
+        let terminal = home.terminal(None, args);
+        assert!(!terminal.status.success(), "{args:?}: {}", terminal.stderr);
+        assert!(
+            terminal.stderr.contains("\"unauthorized_session\""),
+            "{args:?}: {}",
+            terminal.stderr
+        );
+    }
     // A session replaced on a roster seat holds nothing, and its successor keeps the seat.
     ok(
         "successor-session",
@@ -920,6 +933,12 @@ fn a_session_leaves_only_its_own_seat_outside_the_roster_and_then_joins_elsewher
     );
     let removed = run("stray-session", &["watch", "remove", "ci"]);
     assert!(removed.status.success(), "{removed:?}");
+    refused(
+        "stray-session",
+        &["mail", "leave", "--as", "lieutenant"],
+        "unauthorized_session",
+        "not `lieutenant`",
+    );
 
     let left = ok("stray-session", &leave);
     assert_eq!(left, json!({"group": "trial", "seat": "stray"}));
