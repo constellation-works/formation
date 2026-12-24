@@ -1,27 +1,22 @@
-//! Commit each request change and its envelope together, then run the normal mail wake.
+//! Seat-initiated single-group request mutations and shared mutation helpers.
 
 use cw_base::Error;
 use formation_store::contract::roster::Rank;
 use formation_store::contract::{
-    ADMIRAL, GENERAL, GroupLifecycle, Request, RequestAdvice, RequestSettlement, RequestState,
-    WorkspaceAuthority,
+    ADMIRAL, GENERAL, Request, RequestAdvice, RequestSettlement, RequestState, WorkspaceAuthority,
 };
-use formation_store::{GroupTx, RosterSeat, SessionId};
+use formation_store::{GroupTx, RosterSeat};
 use std::path::Path;
 use time::OffsetDateTime;
 
 use super::rule::{self, Failure};
 use super::{Action, Change, Open};
 use crate::app::grant;
-use crate::app::mail::{Outcome as MailOutcome, SeatRef, read_only, send};
+use crate::app::mail::{Outcome as MailOutcome, SeatRef, send};
 use crate::app::roster::catalog::GroupVersion;
-use crate::app::roster::{chain, keeper};
 use crate::app::wake;
 use crate::composition::{Caller, HomeGroupContext};
-use crate::runtime::{Ctx, Target};
-
-/// The command name room/group-authority refusals give for carry-over.
-const CARRY: &str = "request carry";
+use crate::runtime::{self, Ctx};
 
 struct GroupMutation<'a> {
     tx: &'a GroupTx<'a>,
@@ -176,12 +171,7 @@ impl GroupMutation<'_> {
 
     fn notify(&self, request: &Request, action: &str, to: &str) -> Result<(), Error> {
         let mut sequence = self.tx.messages().next_receipt()?;
-        let id = crate::runtime::reserve_envelope_id(
-            self.tx,
-            &self.actor.name,
-            &mut sequence,
-            "request",
-        )?;
+        let id = runtime::reserve_envelope_id(self.tx, &self.actor.name, &mut sequence, "request")?;
         let body = format!(
             "Request {} {action}. Run `formation request show {}` for details.",
             request.id, request.id,
@@ -198,7 +188,7 @@ impl GroupMutation<'_> {
             },
         )?;
         if let MailOutcome::Sent { receipt, .. } = outcome {
-            mark_group_request_message(self.tx, receipt, &request.id, false)?;
+            self.tx.messages().mark_request(receipt, &request.id)?;
         }
         Ok(())
     }
@@ -356,48 +346,12 @@ fn pass_request(
     Ok(next_holder)
 }
 
-pub(super) fn run(
-    ctx: &Ctx<'_>,
-    change: Change,
-    queue: &dyn Fn(&str) -> bool,
-) -> Result<Request, Error> {
-    match ctx.target()? {
-        Target::Legacy(_) => Err(read_only()),
-        Target::Home(home_group) => run_group(ctx, home_group, change, queue),
-    }
-}
-
-fn is_operator_change(caller: &Caller, change: &Change) -> bool {
-    matches!(
-        (caller, change),
-        (
-            _,
-            Change::Existing {
-                action: Action::Settle {
-                    source: Some(_),
-                    ..
-                } | Action::Reopen { .. },
-                ..
-            }
-        ) | (
-            Caller::Admiral,
-            Change::Existing {
-                action: Action::Settle { .. },
-                ..
-            }
-        )
-    )
-}
-
-fn run_group(
+pub(super) fn run_group(
     ctx: &Ctx<'_>,
     home_group: &HomeGroupContext,
     change: Change,
     queue: &dyn Fn(&str) -> bool,
 ) -> Result<Request, Error> {
-    if is_operator_change(&home_group.caller, &change) {
-        return group_operator_change(ctx, home_group, change, queue);
-    }
     let (request, recipients) = home_group.home.write_group(&home_group.group, |tx| {
         let version = GroupVersion::from_format(tx.record().format_version);
         let roster = grant::require_roster_group_tx(tx)?;
@@ -427,7 +381,7 @@ fn run_group(
     Ok(request)
 }
 
-fn joined_group_settlement_recipients(
+pub(super) fn joined_group_settlement_recipients(
     tx: &GroupTx<'_>,
     version: GroupVersion,
     request: &Request,
@@ -442,7 +396,7 @@ fn joined_group_settlement_recipients(
     Ok(recipients)
 }
 
-fn joined_group_caller(tx: &GroupTx<'_>, caller: &Caller) -> Result<String, Error> {
+pub(super) fn joined_group_caller(tx: &GroupTx<'_>, caller: &Caller) -> Result<String, Error> {
     match caller {
         Caller::Session(session) => tx.seats().by_session(session)?.ok_or_else(|| {
             Failure::UnauthorizedSession(format!(
@@ -480,324 +434,8 @@ fn room_label(room: &str) -> String {
         .collect()
 }
 
-fn checked_note(note: Option<String>) -> Result<Option<String>, Error> {
+pub(super) fn checked_note(note: Option<String>) -> Result<Option<String>, Error> {
     note.as_deref()
         .map(|value| rule::text("note", value).map(str::to_owned))
         .transpose()
-}
-
-fn mark_group_request_message(
-    tx: &GroupTx<'_>,
-    receipt: i64,
-    request_id: &str,
-    terminal: bool,
-) -> Result<(), Error> {
-    let messages = tx.messages();
-    messages.mark_request(receipt, request_id)?;
-    if terminal {
-        messages.mark_terminal(receipt)?;
-    }
-    Ok(())
-}
-
-fn mail_group_operator_request(
-    tx: &GroupTx<'_>,
-    operator: &str,
-    request: &Request,
-    recipient: &str,
-    action: &str,
-    now: OffsetDateTime,
-    terminal: bool,
-) -> Result<(), Error> {
-    let mut sequence = tx.messages().next_receipt()?;
-    let id = crate::runtime::reserve_envelope_id(tx, operator, &mut sequence, "request")?;
-    let body = format!(
-        "Request {} {action}. Run `formation request show {}` for details.",
-        request.id, request.id
-    );
-    let messages = tx.messages();
-    let receipt = messages.insert(operator, recipient, &id, &body, now.unix_timestamp())?;
-    mark_group_request_message(tx, receipt, &request.id, terminal)
-}
-
-fn group_operator_change(
-    ctx: &Ctx<'_>,
-    home_group: &HomeGroupContext,
-    change: Change,
-    queue: &dyn Fn(&str) -> bool,
-) -> Result<Request, Error> {
-    let (request, recipients) = home_group.home.write_group(&home_group.group, |tx| {
-        let version = GroupVersion::from_format(tx.record().format_version);
-        let operator = version.operator();
-        let roster = grant::require_roster_group_tx(tx)?;
-        let (entered_by, terminal) = if matches!(home_group.caller, Caller::Admiral) {
-            (None, true)
-        } else {
-            let entered = joined_group_caller(tx, &home_group.caller)?;
-            let seat = grant::find_roster_seat(&roster, &entered)?;
-            if seat.role == Rank::Private.as_str() {
-                return Err(Failure::PrivateNoSeat.into());
-            }
-            (Some(entered), false)
-        };
-        let Change::Existing { id, action } = change else {
-            unreachable!()
-        };
-        let mut request = rule::require_request(&id, tx.requests().get(&id)?)?;
-        let now = (ctx.clock)();
-        let mut recipients = Vec::new();
-        let verb = match action {
-            Action::Settle {
-                option,
-                note,
-                source,
-            } => {
-                if terminal && source.is_some() {
-                    return Err(Failure::AdmiralSourceFromTerminal(operator).into());
-                }
-                if matches!(request.state, RequestState::Settled(_)) {
-                    return Err(Failure::Settled(id).into());
-                }
-                rule::require_option(&request.options, &option)?;
-                let source = source
-                    .as_deref()
-                    .map(|value| rule::text("source", value).map(str::to_owned))
-                    .transpose()?;
-                request.state = RequestState::Settled(RequestSettlement {
-                    option,
-                    seat: operator.to_owned(),
-                    grant_id: None,
-                    limit: None,
-                    workspaces: Vec::new(),
-                    note: checked_note(note)?,
-                    source,
-                    entered_by,
-                    terminal,
-                    at: now,
-                });
-                tx.messages().ack_request(operator, &request.id)?;
-                recipients = joined_group_settlement_recipients(tx, version, &request, &roster)?;
-                "settled"
-            }
-            Action::Reopen { admiral } => {
-                if !terminal && !admiral {
-                    return Err(Failure::AdmiralRequired.into());
-                }
-                let RequestState::Settled(settlement) = request.state else {
-                    return Err(Failure::NotSettled(id).into());
-                };
-                if request.asker != operator && tx.seats().active_seen(&request.asker)?.is_some() {
-                    recipients.push(request.asker.clone());
-                }
-                if settlement.seat != operator
-                    && settlement.seat != request.asker
-                    && tx.seats().active_seen(&settlement.seat)?.is_some()
-                {
-                    recipients.push(settlement.seat.clone());
-                }
-                request.overturned.push(settlement);
-                request.state = RequestState::Open {
-                    holder: Some(operator.to_owned()),
-                };
-                "reopened"
-            }
-            Action::Advise { .. } | Action::Pass { .. } => unreachable!(),
-        };
-        request.updated_at = now;
-        tx.requests().update(&request)?;
-        for recipient in &recipients {
-            mail_group_operator_request(tx, operator, &request, recipient, verb, now, terminal)?;
-        }
-        if verb == "reopened" {
-            mail_group_operator_request(tx, operator, &request, operator, verb, now, terminal)?;
-        }
-        Ok((request, recipients))
-    })?;
-    for recipient in recipients {
-        if recipient != GENERAL {
-            wake::after_commit(ctx, &recipient, queue);
-        }
-    }
-    Ok(request)
-}
-
-pub(super) fn carry(ctx: &Ctx<'_>, from: &str) -> Result<Vec<Request>, Error> {
-    if from.trim().is_empty() {
-        return Err(Failure::CarryEndpointsRequired.into());
-    }
-    match ctx.target()? {
-        Target::Legacy(_) => Err(read_only()),
-        Target::Home(home_group) => carry_group(ctx, home_group, from),
-    }
-}
-
-fn carry_group(
-    ctx: &Ctx<'_>,
-    home_group: &HomeGroupContext,
-    from: &str,
-) -> Result<Vec<Request>, Error> {
-    // Cross-group carry always requires explicit named source and destination endpoints.
-    if !home_group.explicit_target {
-        return Err(Failure::CarryEndpointsRequired.into());
-    }
-    if from == home_group.group.as_str() {
-        return Err(Failure::CarrySameEndpoint(from.to_owned()).into());
-    }
-
-    let session = crate::composition::known_session(ctx.env)?;
-    // Judge destination before inspecting source, so a refusal discloses nothing from source.
-    let dest_home_snap = home_group.home.read()?;
-    let dest_snap = dest_home_snap.group(&home_group.group)?;
-    if matches!(dest_snap.record().lifecycle, GroupLifecycle::Closed(_)) {
-        return Err(cw_base::Error::new(
-            cw_base::Kind::Refused,
-            "group_state",
-            std::io::Error::other("group is closed"),
-        ));
-    }
-    grant::require_roster_group_snapshot(&dest_snap)?;
-    let dest_seat = judged_seat(session.as_ref(), &home_group.caller, |id| {
-        dest_snap.seats().by_session(id)
-    })?;
-    if session.is_some() && dest_seat.is_none() {
-        return Err(Failure::UnauthorizedSession(
-            "session is not bound to an active seat in this group".to_owned(),
-        )
-        .into());
-    }
-    let dest_claimant = keeper::Claimant::of(&home_group.caller, dest_seat.as_deref());
-    keeper::require(&dest_snap, dest_claimant, CARRY, keeper::Disclose::Holder)?;
-    drop(dest_home_snap);
-
-    let open = if let Some((source_home, source_group_id)) =
-        crate::composition::compose_named_home_group(ctx.env, from)?
-    {
-        let source_home_snap = source_home.read()?;
-        let source_snap = source_home_snap.group(&source_group_id)?;
-        if matches!(source_snap.record().lifecycle, GroupLifecycle::Closed(_)) {
-            keeper::require_closed_group_source(
-                &source_snap,
-                &home_group.caller,
-                session.as_ref(),
-                CARRY,
-            )?;
-        } else {
-            let source_seat = judged_seat(session.as_ref(), &home_group.caller, |id| {
-                source_snap.seats().by_session(id)
-            })?;
-            let source_claimant = keeper::Claimant::of(&home_group.caller, source_seat.as_deref());
-            keeper::require(
-                &source_snap,
-                source_claimant,
-                CARRY,
-                keeper::Disclose::Nothing,
-            )?;
-        }
-        source_snap
-            .requests()
-            .list()?
-            .into_iter()
-            .filter(|request| matches!(request.state, RequestState::Open { .. }))
-            .collect::<Vec<_>>()
-    } else {
-        let source = crate::composition::compose_room(ctx.env, from)?;
-        let snapshot = source.store.read_compat()?;
-        let source_seat = judged_seat(session.as_ref(), &home_group.caller, |id| {
-            snapshot.seats().by_session(id)
-        })?;
-        let source_claimant = keeper::Claimant::of(&home_group.caller, source_seat.as_deref());
-        keeper::require(&snapshot, source_claimant, CARRY, keeper::Disclose::Nothing)?;
-        snapshot
-            .requests()
-            .list()?
-            .into_iter()
-            .filter(|request| matches!(request.state, RequestState::Open { .. }))
-            .collect::<Vec<_>>()
-    };
-
-    let now = (ctx.clock)();
-    home_group.home.write_group(&home_group.group, |tx| {
-        let version = GroupVersion::from_format(tx.record().format_version);
-        let operator = version.operator();
-        let roster = grant::require_roster_group_tx(tx)?;
-        let seat = judged_seat(session.as_ref(), &home_group.caller, |id| {
-            tx.seats().by_session(id)
-        })?;
-        let claimant = keeper::Claimant::of(&home_group.caller, seat.as_deref());
-        keeper::require(tx, claimant, CARRY, keeper::Disclose::Holder)?;
-        let mut carried = Vec::new();
-        for mut request in open {
-            if tx.requests().get(&request.id)?.is_some() {
-                continue;
-            }
-            if let RequestState::Open { holder } = &mut request.state {
-                *holder = Some(carried_holder_group(
-                    holder.as_deref(),
-                    &request.asker,
-                    &roster,
-                ));
-            }
-            tx.requests().insert(&request)?;
-            let held_by_operator = matches!(
-                &request.state,
-                RequestState::Open { holder: Some(holder) } if holder == operator
-            );
-            if held_by_operator {
-                mail_group_operator_request(
-                    tx, operator, &request, operator, "carried", now, false,
-                )?;
-            }
-            carried.push(request);
-        }
-        Ok(carried)
-    })
-}
-
-/// The seat a carry judges in one room/group: the recorded binding of the invoking session there,
-/// or, with no session, the name an explicit caller asserts.
-///
-/// A session never falls back to a named seat: a session with no binding holds none.
-fn judged_seat(
-    session: Option<&SessionId>,
-    caller: &Caller,
-    bound: impl FnOnce(&SessionId) -> Result<Option<String>, Error>,
-) -> Result<Option<String>, Error> {
-    if let Some(session) = session {
-        return bound(session);
-    }
-    Ok(match caller {
-        Caller::Session(session) => bound(session)?,
-        Caller::Explicit(name) => Some(name.clone()),
-        Caller::Admiral | Caller::None => None,
-    })
-}
-
-/// Choose who holds a carried request inside a versioned platoon-command group.
-///
-/// Never implicitly carries an unauthorized or former-parent holder across groups: operator-held
-/// requests go to `general`; a seat holder is retained only when it is still the group's colonel
-/// or remains on the asker's current `reports_to` chain in the destination roster; otherwise the
-/// request goes to the destination group's colonel (when the asker is staffed) or to `general`.
-fn carried_holder_group(prior: Option<&str>, asker: &str, roster: &[RosterSeat]) -> String {
-    match prior {
-        None | Some(ADMIRAL | GENERAL) => GENERAL.to_owned(),
-        Some(holder) => {
-            if let Some(holder_seat) = roster.iter().find(|seat| seat.name == holder) {
-                if holder_seat.role == Rank::Colonel.as_str() {
-                    return holder.to_owned();
-                }
-                if let Some(asker_seat) = roster.iter().find(|seat| seat.name == asker)
-                    && chain(roster, asker_seat).any(|name| name == holder)
-                {
-                    return holder.to_owned();
-                }
-            }
-            if roster.iter().any(|seat| seat.name == asker) {
-                rule::commander_of(GroupVersion::Platoon, asker, roster)
-                    .unwrap_or_else(|| GENERAL.to_owned())
-            } else {
-                GENERAL.to_owned()
-            }
-        }
-    }
 }
