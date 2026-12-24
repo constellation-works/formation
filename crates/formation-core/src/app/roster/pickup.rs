@@ -27,7 +27,7 @@ use std::time::Duration;
 
 use super::plan::ExpandedSeat;
 use super::seat;
-use super::staffing::{self, Checked};
+use super::staffing::{self, Checked, holds_session};
 use super::{AssignableKind, check_assignable};
 use crate::composition;
 use crate::runtime::Ctx;
@@ -485,7 +485,14 @@ impl Run<'_> {
                 None
             } else {
                 Some(start.map_or_else(
-                    || staffing::start_action(self.id, seat),
+                    || {
+                        staffing::start_action(
+                            self.id,
+                            &seat.name,
+                            seat.rank,
+                            seat.provider.as_deref(),
+                        )
+                    },
                     |start| start.action.clone(),
                 ))
             },
@@ -867,7 +874,12 @@ impl Run<'_> {
                 self.fail(seat, &token, &rejection, Authority::Start)
             }
             Reply::Refused(..) | Reply::Unsupported | Reply::Renamed | Reply::Unknown(_) => {
-                let action = staffing::start_action(self.id, seat);
+                let action = staffing::start_action(
+                    self.id,
+                    &seat.name,
+                    seat.rank,
+                    seat.provider.as_deref(),
+                );
                 self.write_admitted(Authority::Start, |tx| {
                     tx.release_start(&seat.name, &token, &action, self.now())
                 })?;
@@ -949,7 +961,12 @@ impl Run<'_> {
                 self.fail(seat, &token, &rejection, authority)
             }
             Reply::Unsupported => {
-                let action = staffing::start_action(self.id, seat);
+                let action = staffing::start_action(
+                    self.id,
+                    &seat.name,
+                    seat.rank,
+                    seat.provider.as_deref(),
+                );
                 self.write_admitted(authority, |tx| {
                     tx.release_start(&seat.name, &token, &action, self.now())
                 })?;
@@ -1805,18 +1822,9 @@ fn reason_code(raw: &str) -> String {
     }
 }
 
-/// Whether the start's verified session still holds the seat at the bound generation.
+/// Whether the start is online and its verified session still holds the seat.
 fn verified(start: &SeatStart, state: Option<&GroupSeatState>) -> bool {
-    start.state == SeatStartState::Online
-        && state.is_some_and(|state| {
-            holds_session(state)
-                && state.session_id == start.session_id
-                && Some(state.generation) == start.generation
-        })
-}
-
-fn holds_session(seat: &GroupSeatState) -> bool {
-    seat.retired_at.is_none() && seat.session_id.is_some()
+    start.state == SeatStartState::Online && staffing::start_holds_seat(start, state)
 }
 
 fn provider_name(seat: &ExpandedSeat) -> &str {

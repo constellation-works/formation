@@ -520,7 +520,7 @@ pub(super) fn open(ctx: &Ctx<'_>, request: OpenRequest) -> Result<GroupOpening, 
             .expanded
             .seats
             .iter()
-            .map(|seat| start_action(&record.id, seat))
+            .map(|seat| start_action(&record.id, &seat.name, seat.rank, seat.provider.as_deref()))
             .collect();
         let starts: Vec<NewSeatStart<'_>> = checked
             .expanded
@@ -699,7 +699,7 @@ pub(super) fn apply(ctx: &Ctx<'_>, request: ApplyRequest) -> Result<PlanApplicat
             .collect();
         let actions: Vec<String> = starts_to_plan
             .iter()
-            .map(|seat| start_action(&id, seat))
+            .map(|seat| start_action(&id, &seat.name, seat.rank, seat.provider.as_deref()))
             .collect();
         let starts: Vec<NewSeatStart<'_>> = starts_to_plan
             .iter()
@@ -942,13 +942,8 @@ fn staffing(
         .seats
         .iter()
         .map(|seat| {
-            let bound = seats.get(&seat.name).filter(|state| holds_session(state));
-            let joined = bound.is_some();
-            let start = starts.get(&seat.name);
-            let online = bound.zip(start).is_some_and(|(state, start)| {
-                start.state == SeatStartState::Online
-                    && start.session_id == state.session_id
-                    && start.generation == Some(state.generation)
+            let (start, action) = start_view(starts.get(&seat.name), seats.get(&seat.name), || {
+                start_action(&record.id, &seat.name, seat.rank, seat.provider.as_deref())
             });
             StaffedSeat {
                 name: seat.name.clone(),
@@ -960,23 +955,8 @@ fn staffing(
                 provider: seat.provider.clone(),
                 model: seat.model.clone(),
                 effort: seat.effort.clone(),
-                start: if online {
-                    "online".to_owned()
-                } else if joined {
-                    "joined".to_owned()
-                } else {
-                    start
-                        .map_or("planned", |start| start.state.as_str())
-                        .to_owned()
-                },
-                action: if joined {
-                    None
-                } else {
-                    Some(start.map_or_else(
-                        || start_action(&record.id, seat),
-                        |start| start.action.clone(),
-                    ))
-                },
+                start: start.to_owned(),
+                action,
             }
         })
         .collect();
@@ -1402,8 +1382,41 @@ fn check_title(title: &str) -> Result<&str, Error> {
     Ok(title)
 }
 
-fn holds_session(seat: &GroupSeatState) -> bool {
+/// Whether an unretired seat has a session bound to it.
+pub(in crate::app) fn holds_session(seat: &GroupSeatState) -> bool {
     seat.retired_at.is_none() && seat.session_id.is_some()
+}
+
+/// Whether the session verified for `start` still holds the seat at the bound generation.
+///
+/// The start's state is left to the caller: a failed replacement keeps that session bound.
+pub(in crate::app) fn start_holds_seat(start: &SeatStart, state: Option<&GroupSeatState>) -> bool {
+    state.is_some_and(|state| {
+        holds_session(state)
+            && state.session_id == start.session_id
+            && start.generation == Some(state.generation)
+    })
+}
+
+/// The start label a seat shows and the action it still owes, which is none once it has joined.
+pub(super) fn start_view(
+    start: Option<&SeatStart>,
+    state: Option<&GroupSeatState>,
+    fresh_action: impl FnOnce() -> String,
+) -> (&'static str, Option<String>) {
+    let joined = state.is_some_and(holds_session);
+    let online = start.is_some_and(|start| {
+        start.state == SeatStartState::Online && start_holds_seat(start, state)
+    });
+    let label = if online {
+        "online"
+    } else if joined {
+        "joined"
+    } else {
+        start.map_or("planned", |start| start.state.as_str())
+    };
+    let action = (!joined).then(|| start.map_or_else(fresh_action, |start| start.action.clone()));
+    (label, action)
 }
 
 fn seat_map(seats: Vec<GroupSeatState>) -> BTreeMap<String, GroupSeatState> {
@@ -1433,25 +1446,26 @@ fn refresh_preview_starts(
         if let Some(start) = starts.get_mut(&seat.name)
             && start.state == SeatStartState::Planned
         {
-            start.action = start_action(group, seat);
+            start.action = start_action(group, &seat.name, seat.rank, seat.provider.as_deref());
         }
     }
 }
 
-pub(super) fn start_action(group: &GroupId, seat: &ExpandedSeat) -> String {
-    let host = seat
-        .provider
-        .as_deref()
-        .map_or_else(|| "an agent".to_owned(), |provider| format!("a {provider}"));
-    let opener = if seat.rank == Rank::Colonel {
+/// How a seat that has no session yet is told to join.
+pub(super) fn start_action(
+    group: &GroupId,
+    seat: &str,
+    rank: Rank,
+    provider: Option<&str>,
+) -> String {
+    let opener = if rank == Rank::Colonel {
         "from the opening chat".to_owned()
     } else {
+        let host =
+            provider.map_or_else(|| "an agent".to_owned(), |provider| format!("a {provider}"));
         format!("in {host} session")
     };
-    format!(
-        "join {opener}: formation mail join {} --group {group}",
-        seat.name
-    )
+    format!("join {opener}: formation mail join {seat} --group {group}")
 }
 
 /// The applied roster record for one planned seat.

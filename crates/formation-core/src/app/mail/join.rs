@@ -1,7 +1,8 @@
-use formation_store::contract::{GroupSeatState, SeatStart, SeatStartState};
+use formation_store::contract::SeatStartState;
 use formation_store::{GroupId, GroupTx, HomeStore};
 
 use super::{Error, Outcome, SessionId};
+use crate::app::roster::start_holds_seat;
 
 /// Join a seat in `formation.sqlite3`.
 ///
@@ -56,7 +57,8 @@ fn guard_host_start(
         )),
         SeatStartState::Online | SeatStartState::Failed => {
             let current = tx.seats().get(name)?;
-            if start.state == SeatStartState::Failed && !holds_verified(&start, current.as_ref()) {
+            if start.state == SeatStartState::Failed && !start_holds_seat(&start, current.as_ref())
+            {
                 return Ok(());
             }
             let holder = current.as_ref().and_then(|seat| seat.session_id.as_ref());
@@ -79,14 +81,4 @@ fn guard_host_start(
             ))
         }
     }
-}
-
-fn holds_verified(start: &SeatStart, current: Option<&GroupSeatState>) -> bool {
-    current.is_some_and(|seat| {
-        seat.retired_at.is_none()
-            && seat.session_id.is_some()
-            && start.session_id.is_some()
-            && seat.session_id == start.session_id
-            && start.generation == Some(seat.generation)
-    })
 }
