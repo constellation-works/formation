@@ -542,6 +542,22 @@ fn authorize_structural(
     .into())
 }
 
+/// List what still ties a seat outside the roster to the group.
+pub(super) fn seat_obligations(
+    group: &GroupTx<'_>,
+    seat: &str,
+    now: i64,
+) -> Result<Vec<String>, cw_base::Error> {
+    occupied_obligations(
+        group,
+        &group.roster().seats()?,
+        seat,
+        &HashSet::new(),
+        &retired_set_tx(group)?,
+        now,
+    )
+}
+
 /// List what still ties `seat` to the group. `retiring_seats` leave in the same change, so their
 /// reporting lines do not count.
 fn occupied_obligations(

@@ -3,6 +3,7 @@
 mod ack;
 mod inbox;
 mod join;
+mod leave;
 mod log;
 mod send;
 mod sent;
@@ -31,6 +32,7 @@ pub(crate) struct Mail {
 #[derive(Subcommand)]
 enum Action {
     Join(join::Join),
+    Leave(leave::Leave),
     Who(who::Who),
     Send(send::Send),
     Inbox(inbox::Inbox),
@@ -55,6 +57,7 @@ pub(crate) fn run(
     let env = env.with_mail_options(target, args.seat);
     match args.action {
         Action::Join(args) => join::run(env, explicit_group, args, mode),
+        Action::Leave(_) => leave::run(&env, mode),
         Action::Who(_) => who::run(&env, mode),
         Action::Send(args) => send::run(&env, args, queue, mode),
         Action::Inbox(args) => inbox::run(&env, args, mode),

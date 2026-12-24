@@ -328,6 +328,8 @@ The same seat ID in two groups names two separate seats.
 
 `formation mail join [<seat>] --group <group>` binds this session to a seat of an existing group. It returns `group`, `seat`, `generation`, `rebound` and `replaced_session`. An unknown group refuses with `group_not_found`, because only `group add` opens one, and a directory path refuses with `invalid_group_id`. A session holds a seat in one group at a time.
 
+`formation mail leave` gives up this session's own seat when that seat is not on the group's roster, for example after a join under a mistyped name. It takes no `--as`. The seat and its history stay, and the session can then join another group. It refuses while the seat still has open requests, watches that mail it or a watch reader (`seat_obligations`). A seat on the roster refuses with `seat_on_roster`: the colonel hands it over or retires it.
+
 ### Switching platoon modes
 
 The colonel or general requests a handoff with
@@ -820,6 +822,7 @@ Group names stay unique across both kinds. The [changelog](../CHANGELOG.md) list
 | `opening_colonel_required` | Only the group's colonel or you from a terminal may load the house catalog, revoke a grant or carry requests over. Carrying needs that authority in both groups, each judged by its own records. Ask the colonel the refusal names, or run the command yourself from a terminal |
 | `colonel_required` | Only the colonel's session or you from a terminal may change the group, its units or its seats |
 | `unauthorized_session` | This session holds no active seat in the group: it never joined, its seat was retired or handed to another session, or `--as` names another seat. Run `formation mail join <seat> --group <group>` from the seat's chat |
+| `cross_group_conflict` | This session already holds a seat in another group. If that seat is not on its group's roster, give it up with `formation mail leave`, then join again. If it is, the colonel of that group hands it over or retires it |
 | `no_roster` | The group has no roster, so it has no colonel to mail `general` or to add a watch for it. In a legacy group that closed without one, lists are empty and only a command that needs a roster gives this refusal |
 | `group_state` | The group is suspended or closed. A closed group is read-only: read it with `group show`, `mail log`, `request list`, `watch list` and the other lists, and open a new group for new work. Its open requests stay open and move on with `request carry --from`. Its day grants no longer authorize anything |
 | `legacy_read_only` | The group is from before `formation.sqlite3` and can only be read. Use another group |

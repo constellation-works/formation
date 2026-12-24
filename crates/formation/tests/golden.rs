@@ -70,6 +70,7 @@ fn help_output() {
         ("help/mail.txt", vec!["mail", "--help"]),
         ("help/mail-join.txt", vec!["mail", "join", "--help"]),
         ("help/mail-who.txt", vec!["mail", "who", "--help"]),
+        ("help/mail-leave.txt", vec!["mail", "leave", "--help"]),
         ("help/mail-send.txt", vec!["mail", "send", "--help"]),
         ("help/mail-inbox.txt", vec!["mail", "inbox", "--help"]),
         ("help/mail-sent.txt", vec!["mail", "sent", "--help"]),

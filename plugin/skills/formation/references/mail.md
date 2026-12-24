@@ -20,6 +20,7 @@ Use your host's own messages between two seats on the same provider when that is
 | `mail log` | Read recent mail. A seat sees only its own. Try `--threads`, `--with <seat>`, `--since <time>` or `--limit <n>` |
 | `mail sent` | Read what you sent |
 | `mail who` | See which seats will read mail now, and unread counts |
+| `mail leave` | Give up your own seat when it is not on the roster, to join another group |
 
 Give each after `formation`. A joined session needs no `--group` or `--as`. Add `--json` if you read the output with a program.
 

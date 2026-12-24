@@ -3,6 +3,7 @@
 mod ack;
 pub(crate) mod inbox;
 mod join;
+mod leave;
 mod legacy;
 pub(crate) mod log;
 pub(super) mod reach;
@@ -33,6 +34,8 @@ pub(super) const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(15);
 pub enum Command<'a> {
     /// Register a seat.
     Join(String),
+    /// Give up the calling session's own seat.
+    Leave,
     /// List every joined seat.
     Who,
     /// Submit an envelope.
@@ -98,6 +101,13 @@ pub enum Outcome {
         generation: u64,
         /// Previous session id when a different session took over the seat.
         replaced_session: Option<String>,
+    },
+    /// The session gave up its seat.
+    Left {
+        /// Group the session left.
+        group: String,
+        /// Seat it held.
+        seat: String,
     },
     /// Every joined seat, ordered by name.
     Seats(Vec<SeatMailbox>),
@@ -211,7 +221,8 @@ impl<'a> App for Mail<'a> {
     fn room_access<'cmd>(cmd: &'cmd Command<'a>) -> RoomAccess<'cmd> {
         match cmd {
             Command::Join(name) => RoomAccess::Join(name),
-            Command::Who
+            Command::Leave
+            | Command::Who
             | Command::Send { .. }
             | Command::Inbox(_)
             | Command::Sent(_)
@@ -227,6 +238,7 @@ impl<'a> App for Mail<'a> {
                 "mail join",
                 [("seat", AuditInput::Redacted)],
             )),
+            Command::Leave => Some(AuditAction::new("mail leave", [])),
             Command::Ack(receipts) => Some(match receipts.as_slice() {
                 [receipt] => {
                     AuditAction::new("mail ack", [("receipt", AuditInput::Integer(*receipt))])
@@ -269,6 +281,7 @@ impl<'a> App for Mail<'a> {
                 [("wait", AuditInput::Duration(*wait))],
             )),
             Command::Join(_)
+            | Command::Leave
             | Command::Ack(_)
             | Command::Send { .. }
             | Command::Sent(_)
@@ -295,13 +308,13 @@ impl<'a> App for Mail<'a> {
 
         match ctx.target()? {
             Target::Legacy(mail) => {
-                if matches!(cmd, Command::Send { .. } | Command::Ack(_)) {
+                if matches!(cmd, Command::Leave | Command::Send { .. } | Command::Ack(_)) {
                     return Err(read_only());
                 }
                 let seat = caller_to_seat_ref(&mail.caller)?;
                 let snapshot = mail.store.read_compat()?;
                 match cmd {
-                    Command::Join(_) | Command::Send { .. } | Command::Ack(_) => {
+                    Command::Join(_) | Command::Leave | Command::Send { .. } | Command::Ack(_) => {
                         Err(missing_context())
                     }
                     Command::Who => legacy::who(&snapshot, seat, now),
@@ -315,6 +328,7 @@ impl<'a> App for Mail<'a> {
                 let seat = caller_to_seat_ref(&home_group.caller)?;
                 match cmd {
                     Command::Join(_) => Err(missing_context()),
+                    Command::Leave => leave::run(&home_group.home, &home_group.group, seat, now),
                     Command::Who => who::run(&home_group.home, &home_group.group, seat, now),
                     Command::Send {
                         to,
@@ -359,6 +373,7 @@ impl<'a> App for Mail<'a> {
     fn target(out: &Outcome) -> Option<String> {
         match out {
             Outcome::Sent { receipt, .. } => Some(receipt.to_string()),
+            Outcome::Left { seat, .. } => Some(seat.clone()),
             Outcome::Ack(receipts) => match receipts.as_slice() {
                 [receipt] => Some(receipt.to_string()),
                 _ => None,

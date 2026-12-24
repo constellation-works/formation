@@ -4,6 +4,7 @@ Usage: formation mail [OPTIONS] <COMMAND>
 
 Join:
   join   Register this seat, or rebind it to this session
+  leave  Give up this session's own seat when it is not on the roster
   who    List every joined seat: whether it will read mail now, when it was last active, unread counts
 
 Send:

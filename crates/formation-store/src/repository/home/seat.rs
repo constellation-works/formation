@@ -404,6 +404,23 @@ impl GroupSeats<'_> {
         })
     }
 
+    /// Release a seat's session at `expected_generation` and keep the seat and its history.
+    pub fn leave(
+        &self,
+        name: &str,
+        expected_generation: u64,
+        now: i64,
+    ) -> Result<GroupSeatState, Error> {
+        let _ = verify_generation(self.conn, self.group_id, name, expected_generation)?;
+        unbind_seat_in_group(
+            self.conn,
+            self.group_id,
+            name,
+            SeatHistoryEvent::Unbind,
+            now,
+        )
+    }
+
     /// Permanently retire a planned seat that has never joined, recording generation 1 with
     /// `retired_at = Some(now)` and a `Retire` history entry so the seat ID cannot be reused.
     pub fn retire_planned(&self, name: &str, now: i64) -> Result<GroupSeatState, Error> {
@@ -1072,7 +1089,7 @@ pub(super) fn bind_seat(
         for (holder_group, holder_seat) in holders {
             if holder_group != group_id.as_str() {
                 return Err(Failure::CrossGroupConflict(
-                    "session is already bound to another group; use an explicit cross-group transfer",
+                    "session already holds a seat in another group; if that seat is not on its roster, give it up first with `formation mail leave`",
                 )
                 .into());
             }

@@ -2,7 +2,7 @@
 title: Formation — Platoon command design
 owner: codex
 created_date: 2026-12-19
-updated_date: 2026-12-22
+updated_date: 2026-12-24
 status: Accepted
 feature: platoon-command
 doc_role: design
@@ -364,6 +364,13 @@ formation unit move canon --parent tools --generation 1 --authorize-expansion \
   --revision 6 --reason "Shared releases" --group g-23
 formation unit list --deployed --group g-23
 ```
+
+A session can also sit in a seat that never gets on the roster, for example after a
+join under a mistyped name. Nobody can retire such a seat, so the session gives it up
+itself with `formation mail leave`. That keeps the seat and its history, advances the
+occupant generation and frees the session for another group. It refuses while open
+requests, watches or a reader lease are tied to the seat, and for every seat on the
+roster, which only the colonel hands over or retires.
 
 Bulk changes preview the affected seats and require `--confirm` to apply.
 Retirement and close require confirmation. Keep validation and bulk application
