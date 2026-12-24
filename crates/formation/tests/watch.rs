@@ -779,12 +779,9 @@ fn concurrent_long_probes_keep_the_reader_lease_and_enforce_the_timeout() {
     assert_eq!(status["watches"][0]["last_result"], "ok, 1 item");
     let inbox = group.inbox("sentry");
     let messages = inbox["messages"].as_array().unwrap();
-    assert_eq!(messages.len(), 2);
+    // The first failed read shows in the list only; a repeated one is mailed.
+    assert_eq!(messages.len(), 1);
     assert_eq!(messages[0]["body"], "overlap | completed");
-    assert_eq!(
-        messages[1]["body"],
-        "slow | read failed: probe timed out after 60 seconds"
-    );
 
     reader.terminate().unwrap();
     assert_reader_exited_cleanly(reader.wait_within(Duration::from_secs(5)));
@@ -1119,14 +1116,14 @@ fn replacing_a_failed_watch_mails_the_new_failure_once() {
         &["add", "ci", "--every", "10", "--", first.to_str().unwrap()],
     );
     let mut reader = group.start_reader("alpha");
-    reader.until(Duration::from_secs(10), || {
+    reader.until(Duration::from_secs(20), || {
         (group.inbox("alpha")["messages"].as_array().unwrap().len() == 1).then_some(())
     });
     group.set_ok(
         "alpha",
         &["add", "ci", "--every", "10", "--", second.to_str().unwrap()],
     );
-    reader.until(Duration::from_secs(10), || {
+    reader.until(Duration::from_secs(20), || {
         (group.inbox("alpha")["messages"].as_array().unwrap().len() == 2).then_some(())
     });
     let first_read = group.watches("alpha")[0]["last_read"].clone();
@@ -1147,6 +1144,60 @@ fn replacing_a_failed_watch_mails_the_new_failure_once() {
     );
     assert!(row.status.success(), "{row:?}");
     assert_eq!(String::from_utf8(row.stdout).unwrap(), "second failure\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_change_to_another_seats_watch_is_mailed_to_the_seats_that_own_it() {
+    let group = Group::new();
+    for seat in ["alpha", "beta", "gamma"] {
+        group.join(seat);
+    }
+    let edits: [(&str, &[&str], &str); 7] = [
+        ("alpha", &["add", "ci", "--to", "beta", "--", "true"], ""),
+        ("alpha", &["pause", "ci", "--to", "beta"], "alpha paused"),
+        ("gamma", &["pause", "ci", "--to", "beta"], ""),
+        ("gamma", &["resume", "ci", "--to", "beta"], "gamma resumed"),
+        ("beta", &["add", "ci", "--", "false"], "beta replaced"),
+        ("gamma", &["remove", "ci", "--to", "beta"], "gamma removed"),
+        ("beta", &["add", "own", "--", "true"], ""),
+    ];
+    let mut expected: Vec<(String, String)> = Vec::new();
+    for (caller, args, act) in edits {
+        group.set_ok(caller, args);
+        if act.is_empty() {
+            continue;
+        }
+        // `alpha` added the watch and `beta` receives it, until `beta` replaces it.
+        let owners: &[&str] = if act == "gamma removed" {
+            &["beta"]
+        } else {
+            &["alpha", "beta"]
+        };
+        for owner in owners.iter().filter(|owner| **owner != caller) {
+            let body = format!("{act} the watch ci, which mails beta.");
+            expected.push(((*owner).to_owned(), body));
+        }
+    }
+    // After `watch stop` nothing is read, so clearing the set up tells nobody.
+    group.set_ok("alpha", &["stop"]);
+    group.set_ok("gamma", &["remove", "own", "--to", "beta"]);
+
+    for seat in ["alpha", "beta", "gamma"] {
+        let inbox = group.inbox(seat);
+        let got: Vec<_> = inbox["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|message| message["body"].as_str().unwrap())
+            .collect();
+        let want: Vec<_> = expected
+            .iter()
+            .filter(|(owner, _)| owner == seat)
+            .map(|(_, body)| body.as_str())
+            .collect();
+        assert_eq!(got, want, "{seat}");
+    }
 }
 
 #[test]
@@ -1242,7 +1293,7 @@ fn live_reader_picks_up_edits_and_honors_each_watch_schedule() {
     });
     assert!(fast_reads[1].saturating_sub(fast_reads[0]) >= 10);
     assert_eq!(reads(&slow).len(), 1);
-    group.set_ok("reader", &["pause", "test", "--to", "alpha"]);
+    group.set_ok("alpha", &["pause", "test"]);
     group.set_ok("reader", &["remove", "test", "--to", "beta"]);
     let fast_count = reads(&fast).len();
 
@@ -1899,7 +1950,7 @@ fn reader_mails_returning_conditions_after_two_omissions_scoped_by_watch() {
             .filter(|body| *body == "flaky | read failed: upstream down")
             .count(),
         1,
-        "alpha/flaky failure should mail once: {alpha_bodies:?}"
+        "alpha/flaky failed twice in a row and should mail once: {alpha_bodies:?}"
     );
 
     let beta_bodies: Vec<String> = group.inbox("beta")["messages"]
@@ -1929,8 +1980,8 @@ fn reader_mails_returning_conditions_after_two_omissions_scoped_by_watch() {
             .iter()
             .filter(|body| *body == "fail-gap | read failed: blip error")
             .count(),
-        1,
-        "beta/fail-gap failure should mail once: {beta_bodies:?}"
+        0,
+        "beta/fail-gap failed once between good reads and should stay quiet: {beta_bodies:?}"
     );
 }
 
@@ -2575,11 +2626,11 @@ fn group_watches_deliver_only_to_their_own_group_and_create_no_room() {
         );
         assert_eq!(added["to"], "orbit-sgt");
     }
-    home.ok("g-1-lt", &["watch", "pause", "ci", "--to", "orbit-sgt"]);
+    home.ok("g-1-sgt", &["watch", "pause", "ci"]);
     let listed = home.ok("g-1-lt", &["watch", "list", "--json"]);
     assert_eq!(listed["watches"][0]["state"], "paused", "{listed}");
     assert_eq!(listed["watches"].as_array().unwrap().len(), 1, "{listed}");
-    home.ok("g-1-lt", &["watch", "resume", "ci", "--to", "orbit-sgt"]);
+    home.ok("g-1-sgt", &["watch", "resume", "ci"]);
 
     let reader = home.reader("g-1-lt");
     let mail = home.await_mail("g-1-sgt");

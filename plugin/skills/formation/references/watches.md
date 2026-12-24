@@ -45,6 +45,7 @@ formation watch run
 - A change takes effect within about ten seconds, without a restart.
 - Only the colonel can add a watch for `general`.
 - A reader belongs to the session that started it. After a seat changes hands, the new session starts its own.
+- Pausing, resuming, replacing or removing another seat's watch mails that seat.
 - To stop one repository's watches, pause them. The reader serves the whole group.
 
 ## Read the results
@@ -55,7 +56,7 @@ Watch mail begins `Watch <name>, added by <seat>: probe output, not a seat's req
 | --- | --- |
 | `ok, …` | A complete read |
 | `partial, N item(s)` | The items are good, but the read was incomplete, usually because the CI source was down. No news does not mean no problem. Nothing already reported is forgotten |
-| `read failed` | Nothing can be concluded. You get one mail, then silence until it recovers |
+| `read failed` | Nothing can be concluded. After two in a row you get one mail, then silence until it recovers |
 
 If a hook says `watch: nothing has read…`, there is no reader. Check `watch list` and start `watch run`.
 
