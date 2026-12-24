@@ -4,7 +4,7 @@ summary: Persistence contracts, SQLite driver and transactional repositories in 
 reader: a contributor adding a record type, SQLite migration, repository query or filesystem adapter
 question: what does formation-store own, how are records and storage separated, and how do callers reach stored state?
 created_date: 2026-12-08
-updated_date: 2026-12-23
+updated_date: 2026-12-24
 ---
 
 # formation-store
@@ -68,7 +68,7 @@ store.rs
 ### Store facade methods
 
 - `Store`, the read-only facade for legacy rooms: `open`, `read_compat`, `is_closed`, `room_names`.
-- `HomeStore`, the facade for one versioned `formation.sqlite3` per home: `open`, `create`, `restore_home`, `with_lock_wait`, `root`, `db_path`, `preflight`, `check`, `wal_file_bytes`, `maintain_wal_passive`, `reclaim_idle_wal`, `open_group`, `close_group`, `read`, `read_strict`, `read_compat`, `write`, `write_group`, `save_artifact`, `verify_artifact`, `verify_group_artifacts`, `read_artifact_bytes`, `artifact_path`, `backup_home`.
+- `HomeStore`, the facade for one versioned `formation.sqlite3` per home: `open`, `create`, `restore_home`, `with_lock_wait`, `root`, `db_path`, `preflight`, `check`, `wal_file_bytes`, `maintain_wal_passive`, `reclaim_idle_wal`, `open_group`, `close_group`, `read`, `read_strict`, `read_compat`, `write`, `hold_seat_start`, `write_group`, `save_artifact`, `save_artifact_at_revision`, `stage_artifact_at_revision`, `verify_artifact`, `verify_group_artifacts`, `read_artifact_bytes`, `has_saved_files`, `artifact_path`, `backup_home`.
 
 ### Repository contents
 
@@ -79,6 +79,7 @@ store.rs
 | `repository/group.rs` | Group record and history rows. |
 | `repository/home.rs` and `repository/home/` | Per-home multi-group persistence, single-group scoped coordination repositories, explicit cross-group transfers and bounded WAL maintenance (`wal_file_bytes`, `maintain_wal_passive`, `reclaim_idle_wal`). |
 | `repository/artifact.rs` | Durable verification artifact staging, private publication, integrity verification and manifest-backed home backup and restore. |
+| `repository/start_hold.rs` | Per-seat advisory start lock files under `<home>/starts/<group id>/` backing `HomeStore::hold_seat_start`. |
 | Scaffold files | `scaffold` file operations, including `lstat`-only `file_len`, which bridges the `cw-fs` 0.1.1 gap where `inspect_file` returns no byte length. |
 
 `RosterSeat::assigned_workspace_names` borrows the primary-first workspace list that the owned `assigned_workspaces` deduplicates.
@@ -118,10 +119,10 @@ One module can create several tables. For example, `seat` creates `seats`, `hook
 
 | Entry point | Location | Purpose |
 | --- | --- | --- |
-| `HomeStore` | `store.rs` (re-exported in `lib.rs`) | `open`, `create`, `restore_home`, `with_lock_wait`, `root`, `db_path`, `preflight`, `check`, `wal_file_bytes`, `maintain_wal_passive`, `reclaim_idle_wal`, `open_group`, `close_group`, `read`, `read_strict`, `read_compat`, `write`, `write_group`, `save_artifact`, `verify_artifact`, `verify_group_artifacts`, `read_artifact_bytes`, `artifact_path` and `backup_home` |
-| `HomeSnapshot` | `repository/mod.rs` (re-exported in `lib.rs`) | Read-only accessors for `info`, ID-keyed `groups` (`HomeGroupRead`), single-group scoped `group` (`GroupSnapshot`), indexed `session_route`, `verify_session_route`, `session_history`, `transfers` (`HomeTransferRead`) and `artifacts` (`HomeArtifactRead`) |
-| `HomeTx` | `repository/mod.rs` (re-exported in `lib.rs`) | Transactional accessors for ID-keyed `groups` (`HomeGroupMut`), single-group scoped `group` (`GroupTx`), indexed `session_route`, `verify_session_route` and explicit cross-group `transfer` (`HomeTransferMut`) |
-| `GroupSnapshot` and `GroupTx` | `repository/mod.rs` (re-exported in `lib.rs`) | Single-group scoped read/write accessors for `seats`, `roster`, `cards`, `grants`, `rules`, `requests`, `messages`, `watch`, `watch_reader`, `hook_waiter`, `audit` duty history (`duty_history`, `append_duty`) and snapshot `artifacts` (`GroupArtifactRead`) |
+| `HomeStore` | `store.rs` (re-exported in `lib.rs`) | `open`, `create`, `restore_home`, `with_lock_wait`, `root`, `db_path`, `preflight`, `check`, `wal_file_bytes`, `maintain_wal_passive`, `reclaim_idle_wal`, `open_group`, `close_group`, `read`, `read_strict`, `read_compat`, `write`, `hold_seat_start`, `write_group`, `save_artifact`, `save_artifact_at_revision`, `stage_artifact_at_revision`, `verify_artifact`, `verify_group_artifacts`, `read_artifact_bytes`, `has_saved_files`, `artifact_path` and `backup_home` |
+| `HomeSnapshot` | `repository/mod.rs` (re-exported in `lib.rs`) | Read-only accessors for `predecessor`, `info`, ID-keyed `groups` (`HomeGroupRead`), single-group scoped `group` (`GroupSnapshot`), indexed `session_route`, `verify_session_route`, `session_history`, `transfers` (`HomeTransferRead`) and `artifacts` (`HomeArtifactRead`) |
+| `HomeTx` | `repository/mod.rs` (re-exported in `lib.rs`) | Transactional accessors for `predecessor`, ID-keyed `groups` (`HomeGroupMut`), single-group scoped `group` (`GroupTx`), `artifact_record`, `publish_staged_artifact`, indexed `session_route`, `verify_session_route` and explicit cross-group `transfer` (`HomeTransferMut`) |
+| `GroupSnapshot` and `GroupTx` | `repository/mod.rs` (re-exported in `lib.rs`) | Single-group scoped read/write accessors for `group_id`, `record`, `seats`, `roster`, `cards`, `grants`, `rules`, `requests`, `messages`, `watch`, `watch_reader` (`GroupTx`), `hook_waiter`, `audit`, duty history (`duty_history`, `append_duty`), `artifacts` (`GroupArtifactRead`), `pinned_duty`, `plan`, seat-start, unit, mode-checkpoint and handoff accessors |
 | `Store` | `store.rs` (re-exported in `lib.rs`) | Read-only legacy room entry points: `open`, `read_compat`, `is_closed` and `room_names` |
 | `Snapshot` | `repository/mod.rs` (re-exported in `lib.rs`) | Read-only accessors for `closure`, `first_join`, `roster`, `cards`, `grants`, `rules`, `requests`, `seats`, `watch` and `messages` |
 | `contract` and roster/group/session/artifact exports | `contract/mod.rs` (re-exported in `lib.rs`) | Record shapes plus `DecodeError`, `Role`, `Roster`, `decode`, `ArtifactFileName`, `ArtifactId`, `ArtifactOperationId`, `InvalidArtifactFileName`, `InvalidArtifactId`, `InvalidArtifactOperationId`, `GroupId`, `InvalidGroupId`, `OpeningAttempt`, `InvalidOpeningAttempt`, `InvalidSessionId` and `SessionId` |
