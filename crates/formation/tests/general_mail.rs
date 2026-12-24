@@ -893,6 +893,24 @@ fn a_session_leaves_only_its_own_seat_outside_the_roster_and_then_joins_elsewher
         let out = run("keeper-session", args);
         assert!(!out.status.success(), "{args:?}: {out:?}");
     }
+    // A session replaced on a roster seat holds nothing, and its successor keeps the seat.
+    ok(
+        "successor-session",
+        &["mail", "join", "lieutenant", "--group", "trial"],
+    );
+    let in_trial = ["mail", "leave", "--group", "trial"];
+    refused(
+        LIEUTENANT,
+        &in_trial,
+        "unauthorized_session",
+        "the group's colonel settles who holds it",
+    );
+    refused(
+        "successor-session",
+        &leave,
+        "seat_on_roster",
+        "its colonel hands it over",
+    );
     ok("stray-session", &["watch", "add", "ci", "--", "true"]);
     refused(
         "stray-session",
