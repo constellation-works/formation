@@ -56,8 +56,8 @@ pub enum Command<'a> {
     Log(LogOptions),
     /// Read one envelope and its thread.
     Show(i64),
-    /// Acknowledge a receipt.
-    Ack(i64),
+    /// Acknowledge these receipts, all or none.
+    Ack(Vec<i64>),
 }
 
 /// Filters for room history.
@@ -152,7 +152,7 @@ pub enum Outcome {
         thread: Vec<LogMessage>,
     },
     /// Handled receipt.
-    Ack(i64),
+    Ack(Vec<i64>),
 }
 
 /// One joined seat as `mail who` lists it.
@@ -227,10 +227,18 @@ impl<'a> App for Mail<'a> {
                 "mail join",
                 [("seat", AuditInput::Redacted)],
             )),
-            Command::Ack(receipt) => Some(AuditAction::new(
-                "mail ack",
-                [("receipt", AuditInput::Integer(*receipt))],
-            )),
+            Command::Ack(receipts) => Some(match receipts.as_slice() {
+                [receipt] => {
+                    AuditAction::new("mail ack", [("receipt", AuditInput::Integer(*receipt))])
+                }
+                _ => AuditAction::new(
+                    "mail ack",
+                    [(
+                        "receipts",
+                        AuditInput::Labels(receipts.iter().map(i64::to_string).collect()),
+                    )],
+                ),
+            }),
             Command::Send { reply_to, .. } => Some(AuditAction::new(
                 "mail send",
                 [
@@ -340,8 +348,8 @@ impl<'a> App for Mail<'a> {
                     Command::Show(receipt) => {
                         log::show_group(&home_group.home, &home_group.group, seat, receipt)
                     }
-                    Command::Ack(receipt) => {
-                        ack::run(&home_group.home, &home_group.group, seat, now, receipt)
+                    Command::Ack(receipts) => {
+                        ack::run(&home_group.home, &home_group.group, seat, now, receipts)
                     }
                 }
             }
@@ -350,7 +358,11 @@ impl<'a> App for Mail<'a> {
 
     fn target(out: &Outcome) -> Option<String> {
         match out {
-            Outcome::Sent { receipt, .. } | Outcome::Ack(receipt) => Some(receipt.to_string()),
+            Outcome::Sent { receipt, .. } => Some(receipt.to_string()),
+            Outcome::Ack(receipts) => match receipts.as_slice() {
+                [receipt] => Some(receipt.to_string()),
+                _ => None,
+            },
             Outcome::Joined { .. }
             | Outcome::Seats(_)
             | Outcome::Inbox { .. }

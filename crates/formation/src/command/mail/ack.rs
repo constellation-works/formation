@@ -8,15 +8,16 @@ use std::process::ExitCode;
 
 use crate::output::{self, Mode};
 
-/// Mark a receipt in this seat's inbox as handled.
+/// Mark receipts in this seat's inbox as handled, all or none.
 #[derive(Args)]
 pub(super) struct Ack {
-    /// Numeric receipt from the inbox.
-    receipt: i64,
+    /// Numeric receipts from the inbox.
+    #[arg(required = true, value_name = "RECEIPT")]
+    receipts: Vec<i64>,
 }
 
 pub(super) fn run(env: &Env, args: Ack, mode: Mode) -> ExitCode {
-    mail::exec(env, Command::Ack(args.receipt), |result| {
+    mail::exec(env, Command::Ack(args.receipts), |result| {
         output::mail_result(result, mode)
     })
 }

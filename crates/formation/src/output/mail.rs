@@ -97,7 +97,13 @@ fn payload(out: &Outcome) -> Value {
         Outcome::Show { selected, thread } => {
             json!({"message": thread[*selected], "thread": thread})
         }
-        Outcome::Ack(receipt) => json!({"acknowledged": receipt}),
+        Outcome::Ack(receipts) => json!({
+            "acknowledged": match receipts.as_slice() {
+                [receipt] => Some(receipt),
+                _ => None,
+            },
+            "receipts": receipts,
+        }),
     }
 }
 
@@ -146,7 +152,16 @@ fn write_human(out: &mut impl Write, outcome: &Outcome) -> io::Result<()> {
         Outcome::Log { .. } => unreachable!("rendered with log history"),
         Outcome::Threads { .. } => unreachable!("rendered with thread history"),
         Outcome::Show { .. } => unreachable!("rendered with envelopes"),
-        Outcome::Ack(receipt) => writeln!(out, "Acknowledged receipt {receipt}"),
+        Outcome::Ack(receipts) => writeln!(
+            out,
+            "Acknowledged receipt{} {}",
+            if receipts.len() == 1 { "" } else { "s" },
+            receipts
+                .iter()
+                .map(i64::to_string)
+                .collect::<Vec<_>>()
+                .join(", "),
+        ),
     }
 }
 

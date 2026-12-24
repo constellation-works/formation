@@ -13,8 +13,9 @@ Use your host's own messages between two seats on the same provider when that is
 | Command | Use |
 | --- | --- |
 | `mail send <seat> --id <id> --body "<text>"` | Send. Add `--re <receipt>` to answer |
+| `mail send <seat> --id <id> --body-stdin < <file>` | Send text with quotes, backticks or line breaks |
 | `mail inbox` | Read what you have not acknowledged |
-| `mail ack <receipt>` | Mark one handled |
+| `mail ack <receipt>...` | Mark one or more handled |
 | `mail show <receipt>` | Read one message and its thread |
 | `mail log` | Read recent mail. A seat sees only its own. Try `--threads`, `--with <seat>`, `--since <time>` or `--limit <n>` |
 | `mail sent` | Read what you sent |

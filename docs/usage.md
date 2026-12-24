@@ -196,7 +196,8 @@ remain under external ownership. Suspension stops new assignments and retains ex
 The closing general or verified colonel supplies a saved inventory artifact pinned to the
 suspended revision. No command in this sequence changes an external drain or deletes evidence.
 
-From the joined closing seat, save an owned JSON inventory file of at most 64 KiB.
+From the joined closing seat, save an owned JSON inventory file of at most 64 KiB. A file with a
+missing, unknown or mistyped field is refused with the reason and its line.
 Use the suspended revision returned by `group update`. For verified closure the inventory
 has this shape:
 
@@ -395,7 +396,7 @@ formation mail show 42
 
 The answer and `formation mail who` say when the seat will read its mail: `listening` means now, `working` means when its turn ends, and `away` means somebody has to wake it. While a watch reader runs, a sender gets one mail when its message lies unread for 10 minutes at a seat that is away, or for 60 minutes at one that is working and shows no activity.
 
-Each message is stored with a numeric **receipt** (such as `42` above). Use `--id` with a fresh identifier per new message, and reuse the same ID if you retry a send.
+Each message is stored with a numeric **receipt** (such as `42` above). Use `--id` with a fresh identifier per new message, and reuse the same ID if you retry a send. For text with quotes, backticks or line breaks, pass `--body-stdin` instead of `--body` and give the text on standard input, for example `< note.md`. `formation mail ack 42 43 44` acknowledges several receipts, all or none.
 
 ## Requests and authority
 

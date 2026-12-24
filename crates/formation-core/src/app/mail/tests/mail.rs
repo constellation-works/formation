@@ -47,7 +47,7 @@ fn absence_holds_new_mail_and_preserves_replays() -> Result<(), Box<dyn std::err
     let replay = send(190, "first", "hello")?;
     assert!(matches!(replay, (Outcome::Sent { receipt: id, .. }, false) if id == receipt));
 
-    ack::run(&store, &group, captain, 190, receipt)?;
+    ack::run(&store, &group, captain, 190, vec![receipt])?;
     assert_eq!(
         store
             .read()?
