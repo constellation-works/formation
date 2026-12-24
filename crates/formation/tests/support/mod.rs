@@ -14,6 +14,8 @@ pub(crate) mod bare_group;
 #[cfg(unix)]
 pub(crate) mod general;
 pub(crate) mod process_guard;
+#[cfg(unix)]
+pub(crate) mod request;
 #[allow(dead_code, reason = "each suite uses a subset of the group fixtures")]
 pub(crate) mod staffed;
 
