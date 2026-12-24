@@ -984,11 +984,15 @@ print(json.dumps({{"items": items}}))
     };
     let script = repo_root().join("plugin/skills/formation/scripts/attention-read.sh");
 
-    let ok_out = Command::new(&script)
-        .arg("hm_host/ws_demo")
-        .env("PATH", &path_env)
-        .output()
-        .unwrap();
+    let read = || {
+        Command::new(&script)
+            .arg("hm_host/ws_demo")
+            .env("PATH", &path_env)
+            .output()
+            .unwrap()
+    };
+
+    let ok_out = read();
     assert!(
         ok_out.status.success(),
         "{}",
@@ -1021,21 +1025,13 @@ print(json.dumps({{"items": items}}))
 
     // Another reason keeps an item's fingerprint; another severity changes it.
     fs::write(&mode_file, "flipped").unwrap();
-    let flipped_out = Command::new(&script)
-        .arg("hm_host/ws_demo")
-        .env("PATH", &path_env)
-        .output()
-        .unwrap();
+    let flipped_out = read();
     let flipped = String::from_utf8(flipped_out.stdout).unwrap();
     assert!(flipped.contains("att_warn_1:medium\tpilot_warning | medium | TASK-12 | another"));
     assert!(flipped.contains("att_ci_1:critical\tci_red | critical | "));
 
     fs::write(&mode_file, "fail").unwrap();
-    let fail_out = Command::new(&script)
-        .arg("hm_host/ws_demo")
-        .env("PATH", &path_env)
-        .output()
-        .unwrap();
+    let fail_out = read();
     assert!(!fail_out.status.success());
     assert!(fail_out.stdout.is_empty());
     let fail_err = String::from_utf8(fail_out.stderr).unwrap();
