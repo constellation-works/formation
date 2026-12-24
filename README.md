@@ -33,7 +33,7 @@ formation init
 3. Say `formation <repository> defend`. Your chat becomes the colonel and starts a lieutenant.
 4. Run `formation status` in a terminal to see the sessions, your inbox and open requests.
 
-Later, `formation update` updates a supported installation and refreshes the skill and hooks. See [updating](docs/usage.md#plugin-package) for its limits.
+Later, `formation update` updates a supported installation and refreshes the skill and hooks. See [updating](docs/usage.md#updating-formation) for its limits.
 
 <details>
 <summary>Install without npm</summary>
