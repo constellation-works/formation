@@ -1136,7 +1136,8 @@ pub(super) fn bind_seat(
                             session_id = ?4,
                             hook_provider = NULL,
                             hook_busy = NULL,
-                            wake_requested = 0
+                            wake_requested = 0,
+                            seen = 0
                       WHERE group_id = ?1 AND name = ?2",
                     params![
                         group_id.as_str(),
