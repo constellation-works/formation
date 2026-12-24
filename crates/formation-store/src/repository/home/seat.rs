@@ -1200,7 +1200,8 @@ pub(super) fn unbind_seat_in_group(
                 session_id = NULL,
                 hook_provider = NULL,
                 hook_busy = NULL,
-                wake_requested = 0
+                wake_requested = 0,
+                seen = 0
           WHERE group_id = ?1 AND name = ?2",
         params![group_id.as_str(), name, generation_to_sql(next_gen)?],
     )
@@ -1219,6 +1220,7 @@ pub(super) fn unbind_seat_in_group(
     Ok(GroupSeatState {
         generation: next_gen,
         session_id: None,
+        seen: 0,
         hook_provider: None,
         hook_busy: None,
         wake_requested: false,

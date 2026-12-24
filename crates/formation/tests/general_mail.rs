@@ -957,3 +957,195 @@ fn a_session_leaves_only_its_own_seat_outside_the_roster_and_then_joins_elsewher
     );
     assert_eq!(again["generation"], 3);
 }
+
+#[test]
+fn leaving_a_recently_active_seat_reports_away_and_preserves_history() {
+    use formation_store::contract::SeatHistoryEvent;
+    use formation_store::{GroupId, HomeStore};
+
+    let home = Home::new();
+    let home_dir = home.dir();
+    let gid = GroupId::try_new("trial").unwrap();
+    let run_as = |env_key: &str, session: &str, args: &[&str]| {
+        let mut command = home.command(None);
+        command
+            .env(env_key, session)
+            .args(args)
+            .env("FORMATION_FORMAT", "json");
+        support::SpawnedChild::spawn(&mut command).wait_within(Duration::from_secs(10))
+    };
+    let ok_as = |env_key: &str, session: &str, args: &[&str]| -> Value {
+        let out = run_as(env_key, session, args);
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    let who_row = |seat: &str| -> Value {
+        home.ok(COLONEL, &["who"])["seats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == seat)
+            .cloned()
+            .unwrap()
+    };
+
+    for (provider, env_key, seat, before_state) in [
+        (
+            "claude",
+            "CLAUDE_CODE_SESSION_ID",
+            "stray-claude",
+            "working",
+        ),
+        ("codex", "CODEX_THREAD_ID", "stray-codex", "working"),
+        (
+            "antigravity",
+            "ANTIGRAVITY_CONVERSATION_ID",
+            "stray-antigravity",
+            "working",
+        ),
+        ("unhooked", "CODEX_THREAD_ID", "stray-unhooked", "listening"),
+    ] {
+        let session = format!("sess-{seat}");
+        ok_as(
+            env_key,
+            &session,
+            &["mail", "join", seat, "--group", "trial"],
+        );
+
+        if provider == "unhooked" {
+            ok_as(env_key, &session, &["mail", "who", "--group", "trial"]);
+        } else {
+            let input = if provider == "antigravity" {
+                json!({
+                    "conversationId": session,
+                    "invocationNum": 0,
+                    "workspacePaths": ["/project"],
+                })
+            } else {
+                json!({
+                    "session_id": session,
+                    "hook_event_name": "UserPromptSubmit",
+                    "prompt": "Check the build.",
+                    "cwd": "/project",
+                })
+            };
+            let mut hook = home.command(None);
+            hook.env(env_key, &session).args([
+                "hook",
+                "--provider",
+                provider,
+                "--event",
+                "user-prompt",
+            ]);
+            let out =
+                support::output_with_input(&mut hook, &home_dir, input.to_string().as_bytes());
+            assert!(out.status.success(), "{provider}: {out:?}");
+        }
+
+        let before = who_row(seat);
+        assert_eq!(before["held"], true, "{provider}: {before}");
+        assert_eq!(
+            before["recipient_state"], before_state,
+            "{provider}: {before}"
+        );
+        assert!(before["seen"].is_string(), "{provider}: {before}");
+
+        let left = ok_as(env_key, &session, &["mail", "leave", "--group", "trial"]);
+        assert_eq!(left, json!({"group": "trial", "seat": seat}));
+
+        let after_who = who_row(seat);
+        assert_eq!(after_who["held"], false, "{provider}: {after_who}");
+        assert_eq!(
+            after_who["recipient_state"], "away",
+            "{provider}: {after_who}"
+        );
+        assert_eq!(after_who["seen"], Value::Null, "{provider}: {after_who}");
+
+        let msg_id = format!("after-leave-{provider}");
+        let after_send = home.ok(
+            COLONEL,
+            &["send", seat, "--id", &msg_id, "--body", "Anyone home?"],
+        );
+        assert_eq!(after_send["held"], false, "{provider}: {after_send}");
+        assert_eq!(
+            after_send["recipient_state"], "away",
+            "{provider}: {after_send}"
+        );
+        assert_eq!(
+            after_send["recipient_seen"],
+            Value::Null,
+            "{provider}: {after_send}"
+        );
+
+        let history = HomeStore::open(&home_dir)
+            .unwrap()
+            .read()
+            .unwrap()
+            .group(&gid)
+            .unwrap()
+            .seats()
+            .history(seat)
+            .unwrap();
+        assert_eq!(
+            history
+                .iter()
+                .map(|entry| (entry.generation, entry.event))
+                .collect::<Vec<_>>(),
+            vec![(1, SeatHistoryEvent::Join), (2, SeatHistoryEvent::Unbind)],
+            "{provider}: {history:?}"
+        );
+    }
+
+    // A headless seat polling via `--as <seat>` without a bound session is still listening.
+    let mut poll = home.command(None);
+    poll.args([
+        "mail",
+        "inbox",
+        "--group",
+        "trial",
+        "--as",
+        "stray-unhooked",
+        "--wait",
+        "0",
+        "--json",
+    ]);
+    let polled = support::SpawnedChild::spawn(&mut poll).wait_within(Duration::from_secs(10));
+    assert!(polled.status.success(), "{polled:?}");
+
+    let headless_who = who_row("stray-unhooked");
+    assert_eq!(headless_who["held"], true, "{headless_who}");
+    assert_eq!(
+        headless_who["recipient_state"], "listening",
+        "{headless_who}"
+    );
+    assert!(headless_who["seen"].is_string(), "{headless_who}");
+
+    let headless_send = home.ok(
+        COLONEL,
+        &[
+            "send",
+            "stray-unhooked",
+            "--id",
+            "while-polling",
+            "--body",
+            "Headless check.",
+        ],
+    );
+    assert_eq!(headless_send["held"], true, "{headless_send}");
+    assert_eq!(
+        headless_send["recipient_state"], "listening",
+        "{headless_send}"
+    );
+    assert!(
+        headless_send["recipient_seen"].is_string(),
+        "{headless_send}"
+    );
+
+    // Re-joining a vacated seat continues generation numbering from the history.
+    let rejoined = ok_as(
+        "CODEX_THREAD_ID",
+        "sess-stray-claude-2",
+        &["mail", "join", "stray-claude", "--group", "trial"],
+    );
+    assert_eq!(rejoined["generation"], 3);
+}
