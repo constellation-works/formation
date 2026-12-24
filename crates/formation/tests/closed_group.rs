@@ -327,6 +327,7 @@ fn assert_reads_and_refusals(home: &Home) {
     let who = home.read(&["mail", "who", "--as", "demo-capt"]);
     assert_eq!(who["seats"][2]["unacknowledged"], 1, "{who}");
     assert_eq!(who["seats"][2]["held"], false, "{who}");
+    assert_eq!(who["seats"][2]["recipient_state"], "away", "{who}");
     for args in [
         &["mail", "log", "--as", "demo-capt"][..],
         &["mail", "sent", "--as", "demo-capt"],

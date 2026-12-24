@@ -1,6 +1,7 @@
 use formation_store::HomeStore;
+use formation_store::contract::{GroupSeatState, HookProvider};
 
-use crate::app::mail::{Outcome, SeatRef, ack, join, send, who};
+use crate::app::mail::{Outcome, Reach, SeatRef, ack, join, reach, send, who};
 use crate::composition::open_group;
 
 #[test]
@@ -25,7 +26,7 @@ fn absence_holds_new_mail_and_preserves_replays() -> Result<(), Box<dyn std::err
     let (
         Outcome::Sent {
             receipt,
-            held: false,
+            recipient: Some(Reach::Away),
             ..
         },
         true,
@@ -35,9 +36,13 @@ fn absence_holds_new_mail_and_preserves_replays() -> Result<(), Box<dyn std::err
     };
     who::run(&store, &group, captain, 100)?;
     let near = send(150, "second", "more")?;
-    assert!(matches!(near, (Outcome::Sent { held: true, .. }, true)));
+    let state = |sent: &(Outcome, bool)| match sent {
+        (Outcome::Sent { recipient, .. }, true) => *recipient,
+        _ => None,
+    };
+    assert_eq!(state(&near), Some(Reach::Listening));
     let late = send(190, "third", "again")?;
-    assert!(matches!(late, (Outcome::Sent { held: false, .. }, true)));
+    assert_eq!(state(&late), Some(Reach::Away));
 
     let replay = send(190, "first", "hello")?;
     assert!(matches!(replay, (Outcome::Sent { receipt: id, .. }, false) if id == receipt));
@@ -52,5 +57,45 @@ fn absence_holds_new_mail_and_preserves_replays() -> Result<(), Box<dyn std::err
             .len(),
         2
     );
+    Ok(())
+}
+
+/// The states a host decides, which no fixture of the executable reaches for every provider.
+#[test]
+fn a_seats_reach_follows_its_host_and_its_waiter() -> Result<(), Box<dyn std::error::Error>> {
+    use HookProvider::{Antigravity, Claude, Codex};
+    use Reach::{Away, Listening, Working};
+
+    // Provider, busy, live waiter, seconds since the last activity, reach.
+    let rows = [
+        (Some(Claude), Some(false), true, 10, Listening),
+        (Some(Claude), Some(false), false, 10, Away),
+        (Some(Claude), Some(true), false, 4_000, Working),
+        (Some(Codex), Some(false), false, 4_000, Listening),
+        (Some(Codex), Some(true), false, 10, Working),
+        (Some(Antigravity), Some(false), false, 10, Listening),
+        (Some(Antigravity), Some(false), false, 4_000, Away),
+        (None, None, false, 10, Listening),
+        (None, None, false, 4_000, Away),
+    ];
+    let root = cw_testkit::TempRoot::new("FORMATION")?;
+    let group = open_group(root.path(), "g-1");
+    for (hook_provider, hook_busy, waiter, idle, expected) in rows {
+        let mut seat = GroupSeatState {
+            group_id: group.clone(),
+            name: "captain".into(),
+            generation: 1,
+            session_id: None,
+            seen: 10_000 - idle,
+            hook_provider,
+            hook_busy,
+            wake_requested: false,
+            retired_at: None,
+        };
+        let row = format!("{hook_provider:?} busy {hook_busy:?} waiter {waiter} idle {idle}");
+        assert_eq!(reach::of(&seat, waiter, 10_000), expected, "{row}");
+        seat.retired_at = Some(9_999);
+        assert_eq!(reach::of(&seat, waiter, 10_000), Away, "retired {row}");
+    }
     Ok(())
 }

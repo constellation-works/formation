@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added
+
+- `mail send` and `mail who` say when a seat will read its mail: `listening`, `working` or
+  `away`. JSON has it as `recipient_state`, and `mail send` adds `recipient_seen`. `held` stays.
+- The watch reader tells a sender once when its mail lies unread for 10 minutes at a seat that
+  is away, or for 60 minutes at one that is in a turn and shows no activity.
+
 ## 0.7.0 - 2026-12-22
 
 Formation has one command line. A shift runs as a **group** in one database per home, and

@@ -1,7 +1,7 @@
 use formation_store::contract::{GENERAL, rfc3339};
 use formation_store::{GroupId, HomeStore};
 
-use super::{ADMIRAL, Error, Outcome, SeatRef, SeatStatus, touch_group};
+use super::{ADMIRAL, Error, Outcome, SeatMailbox, SeatRef, SeatStatus, reach, touch_group};
 use crate::runtime;
 
 pub(super) fn run(
@@ -17,9 +17,23 @@ pub(super) fn run(
             mailboxes.push(tx.messages().operator_mailbox(GENERAL)?);
             mailboxes.sort_by(|left, right| left.name.cmp(&right.name));
         }
-        let seats = statuses(mailboxes, now);
+        let seats = statuses(mailboxes, now)
+            .into_iter()
+            .map(|status| {
+                let reach = reach::read(tx, &status.name, now)?;
+                Ok(SeatMailbox {
+                    status,
+                    recipient_state: reach.map(|(_, state)| state),
+                })
+            })
+            .collect::<Result<_, Error>>()?;
         Ok(Outcome::Seats(seats))
     })
+}
+
+/// When a seat was last active, or `None` when it never was.
+pub(super) fn active_at(seen: i64) -> Option<String> {
+    (seen > 0).then(|| rfc3339(seen)).flatten()
 }
 
 pub(crate) fn statuses(
@@ -36,11 +50,7 @@ pub(crate) fn statuses(
                 undelivered: mailbox.undelivered,
                 unacknowledged: mailbox.unacknowledged,
                 held,
-                seen: if mailbox.seen > 0 {
-                    rfc3339(mailbox.seen)
-                } else {
-                    None
-                },
+                seen: active_at(mailbox.seen),
             }
         })
         .collect()

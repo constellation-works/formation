@@ -2,7 +2,7 @@
 title: Formation — Shift messaging design
 owner: codex
 created_date: 2026-11-29
-updated_date: 2026-12-21
+updated_date: 2026-12-24
 last_validated: 2026-11-27
 status: Draft
 feature: shift-messaging
@@ -63,6 +63,22 @@ The hook marks what it hands over as delivered, which is the receipt the sender 
 
 Claude's Stop hook uses `asyncRewake` and exits with code 2 when mail arrives, waking the session with a system reminder. When the hold expires, later mail waits for the next hook, which [a longer hold](#a-claude-seat-after-its-hold) addresses. Both providers ignore hook input naming a subagent.
 
+### When a seat will read its mail
+
+`mail send` and `mail who` name one state for a seat, and the time it was last active.
+
+| State | Meaning | How Formation knows |
+| --- | --- | --- |
+| `listening` | It reads new mail now | A Claude seat has a live hook waiter. An idle Codex seat can be woken by the sender. An Antigravity seat, or one without a hook, was active in the last 90 seconds, as it is while it polls its inbox |
+| `working` | It reads its mail when its turn ends | Its host reported the start of a turn and not the end |
+| `away` | Somebody has to wake it | None of the above |
+
+A waiter that died counts until its 45-second lease ends. A chat that was closed in the middle of a turn still looks like `working`.
+
+**Unread mail is reported.** The watch reader looks every 30 seconds for undelivered mail older than 10 minutes at a seat that is `away`, or older than 60 minutes at one that is `working` and was not active in those 60 minutes. Activity is the start of a turn, a hook or a mail command, so a turn shorter than an hour never causes a notice. It mails the sender, or for watch mail the seat that added the watch, one line that names the oldest receipt, the seat's last activity and how to wake it. A sender gets one notice for each absence of a seat. A notice is never reported itself, `general` gets none, and a retired seat causes none. The notices are watch mail named `unread_mail`. They need no stored state: the notice for a receipt is the record that it was sent. Without a reader there are no notices.
+
+In group g-27, mail waited more than 30 minutes on 26 occasions, the longest for over 12 hours, and nothing told the senders.
+
 ### Typed input during a Codex hold
 
 On 2026-11-26 the operator reported that mailbox delivery worked while typed messages to Codex captains appeared to stall.
@@ -77,7 +93,7 @@ The queued line explicitly attributes itself to Formation and carries no envelop
 
 ### A Claude seat after its hold
 
-The operator approved the longer hold and Trials 6 to 9 on 2026-11-26 ([Decided](#decided), 6). The 3,300-second single-waiter hold is built and shipped in `plugin/hooks/claude.json` and `crates/formation-core/src/app/hook.rs`. Items 3 and 5 below remain proposals for the operator's review; Claude hook runtime changes beyond the 3,300-second hold, host-token storage, rollout, and live-shift trials wait on separate authorization, and the approved Codex `codex queue` cutover stays unchanged.
+The operator approved the longer hold and Trials 6 to 9 on 2026-11-26 ([Decided](#decided), 6). The 3,300-second single-waiter hold is built and shipped in `plugin/hooks/claude.json` and `crates/formation-core/src/app/hook.rs`. Item 5 below remains a proposal for the operator's review; Claude hook runtime changes beyond the 3,300-second hold, host-token storage, rollout, and live-shift trials wait on separate authorization, and the approved Codex `codex queue` cutover stays unchanged.
 
 **Observed on 2026-11-26 (UTC), by the chief.** A Claude sergeant ended its turn at 03:53. Its seat was last seen at 04:02, when the 540-second hold ended. Three sentry-report envelopes then sat unread in the room (delayed roughly an hour) until the chief sent that chat a native Claude session message at about 05:02. Seats that take turns on a timer, such as the sentry and the chief, were not affected.
 
@@ -93,15 +109,15 @@ The operator approved the longer hold and Trials 6 to 9 on 2026-11-26 ([Decided]
 | Busy recipient | `UserPromptSubmit` on the next prompt or `Stop` at turn end hands over unread mail | The same; how a socket post behaves while busy and in each permission mode (including bypass mode holding cross-session messages for approval) is unqualified until Trial 9 |
 | App closed or chat not loaded | Mail waits durably in SQLite for the chat's next prompt; unlike `codex queue`, native session messages do not queue across an app close or unloaded chat | The same: session-bound sockets exit with the chat or app, so the operator must reopen the chat and start a turn |
 | Durability | `mail send` commits the envelope to the group's SQLite inbox regardless of waiter state; the `asyncRewake` waiter and native message are volatile triggers only | The same: losing a socket trigger never loses the stored envelope |
-| Terminal failure | Dead waiter (`SIGTERM`/crash), expired hold, closed chat, or missing Claude relay leaves mail `stored` (`undelivered`); `mail who` shows `held: no` and `undelivered > 0`. Recovery is explicit, never a standing model polling loop | Also fails if the socket or token is missing, stale, or held by a permission mode; recovery falls back to native-message relay or operator reopen |
-| Sender's reply confirmation | `mail send` returns `id`, `receipt`, and `held`. `receipt` confirms durable storage; `held` only checks 90-second `seen` presence (`presence::held`), not a live waiter lease or future wake. Hook handoff is confirmed only later via `mail sent` (`delivered`) or `mail who` (`undelivered: 0`) | The same: neither native-message fallback nor socket wake can confirm turn execution in the `mail send` reply; delivery is observed afterward via `mail sent` or `mail who` |
+| Terminal failure | Dead waiter (`SIGTERM`/crash), expired hold, closed chat, or missing Claude relay leaves mail `stored` (`undelivered`); `mail who` shows `away` and `undelivered > 0`, and the reader tells the sender after 10 minutes. Recovery is explicit, never a standing model polling loop | Also fails if the socket or token is missing, stale, or held by a permission mode; recovery falls back to native-message relay or operator reopen |
+| Sender's reply confirmation | `mail send` returns `id`, `receipt`, `held`, `recipient_state` and `recipient_seen`. `held` still means active in the last 90 seconds. `receipt` confirms durable storage; [the state](#when-a-seat-will-read-its-mail) says when the mail will be read, not that it was. Hook handoff is confirmed only later via `mail sent` (`delivered`) or `mail who` (`undelivered: 0`) | The same: neither native-message fallback nor socket wake can confirm turn execution in the `mail send` reply; delivery is observed afterward via `mail sent` or `mail who` |
 
 **Recommended end-to-end delivery and fallback model.** Keep the bounded 3,300-second leased Stop hold plus explicit native-session-message fallback as the verified baseline without standing model turns, run controlled disposable-chat Trials 6 to 9 under separate trial authority, and adopt post-expiry socket wake plus the 10-minute sender notice only after Trial 9 qualifies them and the operator separately approves host-token handling:
 
 1. **The hold spans the shift (built at 3,300s / 3,600s; longer hold pending Trial 6).** `plugin/hooks/claude.json` uses `--hold 3300` with a 3,600-second timeout, the range Trial 1 qualified. Raising it to a full shift's length waits for Trial 6 to qualify longer timeouts in Claude Desktop.
 2. **One waiter per seat (built).** Stop fires at every turn end and each would otherwise start a waiter. `hook_waiter` holds one 45-second lease per seat renewed every 15 seconds, and a later Stop seeing a live lease exits silently without replacing the waiter or consuming mail. Live multi-turn Desktop behavior awaits Trial 7.
-3. **The sender is told (proposed).** `send` already returns `held`, which reflects 90-second `seen` presence rather than waiter liveness, and on 2026-11-26 senders waited an hour unaware. Under this proposal, a sender whose mail to an unheld seat stays undelivered after ten minutes gets one notice through its own hook so recovery stays event-driven.
-4. **The fallback is a native session message (in use).** A Claude desktop sender that reads `held: false` (or sees `held: no` with `undelivered > 0`) follows with one authorized native line, `Formation mail waiting`, to that open chat, and `UserPromptSubmit` hands over the mail. A Codex seat or a process has no such route: it tells the colonel or the seat's lieutenant, who sends the line. Closed or unloaded chats wait for the operator to reopen them and start a turn. The plugin's mail reference carries this procedure.
+3. **The sender is told (built on 2026-12-24).** `mail send` names the recipient's state, and the watch reader reports mail that stays unread, as [When a seat will read its mail](#when-a-seat-will-read-its-mail) describes. The first proposal delivered the notice through the sender's own hook. The reader does it instead, because it runs while the sender is idle.
+4. **The fallback is a native session message (in use).** A Claude desktop sender that reads `away` follows with one authorized native line, `Formation mail waiting`, to that open chat, and `UserPromptSubmit` hands over the mail. A Codex seat or a process has no such route: it tells the colonel or the seat's lieutenant, who sends the line. Closed or unloaded chats wait for the operator to reopen them and start a turn. The plugin's mail reference carries this procedure.
 5. **A wake from any process (recommended post-expiry tier if Trial 9 passes and the operator approves).** Claude Code documents a session messaging socket (`CLAUDE_CODE_MESSAGING_SOCKET` and `CLAUDE_CODE_MESSAGING_TOKEN`) that a local script can post to, starting a turn in an idle open session. This would give Codex lieutenants and `watch run` a direct post-expiry or dead-waiter recovery path parallel to `codex queue`. Because `CLAUDE_CODE_MESSAGING_TOKEN` is a host-minted credential (`STD-05 §R15`), keeping or passing it through Formation state requires separate operator approval and owner-only (`0700`/`0600`) storage, apart from the 3,300-second hold and the Codex cutover.
 
 | Passed over | Why |
@@ -139,7 +155,7 @@ The binary runs probes without a model. New sources use new scripts. A caller th
 | First build | Proposal | Why |
 | --- | --- | --- |
 | A seat is proven by a key file, named on every call | A seat is a name, found from the session id | The group serves sessions under one OS account, and any of them can read the keys. The key only prevents a slip, and the session id prevents the same slip with no file to pass |
-| `send` refuses a recipient not seen for 90 seconds | `send` stores it. The reply's receipt proves storage, and `held` only says the seat was seen in the last 90 seconds. `mail sent` shows later whether a hook delivered it | A lieutenant between two turns is the usual case, and its mail must wait for it |
+| `send` refuses a recipient not seen for 90 seconds | `send` stores it. The reply's receipt proves storage, and `recipient_state` says when it will be read. `mail sent` shows later whether a hook delivered it | A lieutenant between two turns is the usual case, and its mail must wait for it |
 | A sentry child waits on the inbox for its parent | Claude Stop waits in the background. Formation queues a wake for an idle Codex seat | The local sentry trial found that an idle Codex parent started no turn on its child's report |
 | An envelope has no time | An envelope carries when it was sent | Mail can wait for hours, and its reader needs its age |
 
@@ -208,7 +224,7 @@ On 2026-11-25 the operator approved the four recommendations in the initial desi
 3. The operator approved replacing the Codex hold with plain queue after trial 5 on 2026-11-26.
 4. The relay and grants are outside this scope.
 5. **A Codex seat holds nothing and is woken by `codex queue`,** as [Typed input during a Codex hold](#typed-input-during-a-codex-hold) describes. The Claude hold stays.
-6. **The Claude hold spans the shift, with one waiter per seat,** and trials 6 to 9 run, as [A Claude seat after its hold](#a-claude-seat-after-its-hold) describes. The line to a sender and the socket wake are not decided.
+6. **The Claude hold spans the shift, with one waiter per seat,** and trials 6 to 9 run, as [A Claude seat after its hold](#a-claude-seat-after-its-hold) describes. The socket wake is not decided. The colonel of g-27 approved the notice to a sender on 2026-12-24, under the operator authority the operator gave for that week.
 
 The operator assigned the Codex trials to the Astra crew. On 2026-11-26 (UTC) the operator confirmed the queue cutover after trial 5 and approved building the longer Claude hold and running its four trials.
 

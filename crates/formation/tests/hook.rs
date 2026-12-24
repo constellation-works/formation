@@ -1112,7 +1112,7 @@ fn stop_hold_delivers_a_send_from_another_process() {
                 .unwrap()
                 .iter()
                 .find(|seat| seat["name"] == "captain");
-            if captain.is_some_and(|seat| seat["held"] == true) {
+            if captain.is_some_and(|seat| seat["recipient_state"] == "listening") {
                 break Some(group.send("notice", "While held."));
             }
             if start.elapsed() >= Duration::from_secs(5) {
@@ -1121,7 +1121,7 @@ fn stop_hold_delivers_a_send_from_another_process() {
             std::thread::sleep(Duration::from_millis(50));
         };
         let out = hold.wait_with_output().unwrap();
-        assert_eq!(sent.unwrap()["held"], true);
+        assert_eq!(sent.unwrap()["recipient_state"], "listening");
         let inbox = group.mail("receiver", &["inbox"]);
         assert_delivery(
             &rendered(provider, "stop", &out),

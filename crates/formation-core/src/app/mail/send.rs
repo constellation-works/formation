@@ -2,7 +2,7 @@ use formation_store::contract::GENERAL;
 use formation_store::contract::roster::Rank;
 use formation_store::{GroupId, GroupTx, HomeStore};
 
-use super::{ADMIRAL, Error, Outcome, SeatRef, refused, rule, touch_group};
+use super::{ADMIRAL, Error, Outcome, SeatRef, reach, refused, rule, touch_group, who};
 use crate::runtime;
 
 /// Joined seats named in an `unknown_recipient` refusal.
@@ -78,16 +78,19 @@ fn deliver(
         ));
     }
 
-    let held = if to == GENERAL {
+    let (held, recipient, seen) = if to == GENERAL {
         if sender != GENERAL {
             only_colonel_or_direct_answer(tx, &roster, !roster.is_empty(), &sender, reply_to)?;
         }
-        false
+        (false, None, None)
     } else {
-        let Some(seen) = tx.seats().active_seen(to)? else {
+        let Some((seat, state)) =
+            reach::read(tx, to, now)?.filter(|(seat, _)| seat.retired_at.is_none())
+        else {
             return Err(unknown_recipient(tx, to));
         };
-        runtime::held(seen, now)
+        let held = runtime::held(seat.seen, now);
+        (held, Some(state), who::active_at(seat.seen))
     };
 
     let messages = tx.messages();
@@ -98,6 +101,8 @@ fn deliver(
                     id,
                     receipt: prior.receipt,
                     held,
+                    recipient,
+                    seen,
                 },
                 false,
             ));
@@ -125,7 +130,14 @@ fn deliver(
     if matches!(caller, SeatRef::Admiral) {
         messages.mark_terminal(receipt)?;
     }
-    Ok((Outcome::Sent { id, receipt, held }, true))
+    let sent = Outcome::Sent {
+        id,
+        receipt,
+        held,
+        recipient,
+        seen,
+    };
+    Ok((sent, true))
 }
 
 /// Only the colonel initiates mail to the general in a group; another seat may reply
