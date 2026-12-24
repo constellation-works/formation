@@ -7915,6 +7915,40 @@ fn close_port_fixture_entry() {
     std::fs::write(fixture["result_path"].as_str().unwrap(), value.to_string()).unwrap();
 }
 
+/// Whether this host lets the built program reach the plain close at all.
+///
+/// The program first checks the real `/etc`, and refuses every close when `/` or `/etc` is not
+/// protected and owned by root. Some sandboxes map those to other owners. A test that needs the
+/// check then says so and stops, because the program has no way to move or skip it. Hosted CI
+/// always runs these tests, so an unsuitable runner fails there.
+#[expect(
+    clippy::explicit_write,
+    reason = "the harness hides what a passing test prints through eprintln"
+)]
+fn runs_the_host_fence_check(test: &str) -> bool {
+    use std::io::Write as _;
+    use std::os::unix::fs::MetadataExt as _;
+
+    if std::env::var_os("GITHUB_ACTIONS").is_some() {
+        return true;
+    }
+    let system = Path::new("/etc").canonicalize().unwrap();
+    let unprotected = system.ancestors().find(|path| {
+        let meta = std::fs::symlink_metadata(path).unwrap();
+        meta.uid() != 0 || meta.mode() & 0o022 != 0
+    });
+    let Some(path) = unprotected else {
+        return true;
+    };
+    writeln!(
+        std::io::stderr(),
+        "SKIPPED {test}: {} is not a protected directory owned by root on this host",
+        path.display()
+    )
+    .unwrap();
+    false
+}
+
 fn plain_close(home: &Home, extra: &[&str]) -> support::OnTerminal {
     let mut command = home.command(None);
     command.args(["group", "close", "g-23"]).args(extra);
@@ -7949,6 +7983,9 @@ fn assert_full_close(home: &Home, found: &str) {
 
 #[test]
 fn an_unused_group_closes_on_the_generals_plain_confirmation() {
+    if !runs_the_host_fence_check("an_unused_group_closes_on_the_generals_plain_confirmation") {
+        return;
+    }
     let home = Home::new();
     home.open("opening-1", PLAN);
     let opened = home.show("g-23");
@@ -8013,6 +8050,11 @@ fn an_unused_group_closes_on_the_generals_plain_confirmation() {
 
 #[test]
 fn a_seat_joined_or_a_message_sent_after_the_preview_stops_the_plain_close() {
+    if !runs_the_host_fence_check(
+        "a_seat_joined_or_a_message_sent_after_the_preview_stops_the_plain_close",
+    ) {
+        return;
+    }
     let home = Home::new();
     home.open("opening-1", PLAN);
     assert!(plain_close(&home, &[]).status.success());
@@ -8037,6 +8079,11 @@ fn a_seat_joined_or_a_message_sent_after_the_preview_stops_the_plain_close() {
 
 #[test]
 fn every_table_of_a_group_is_classified_and_any_work_needs_the_full_close() {
+    if !runs_the_host_fence_check(
+        "every_table_of_a_group_is_classified_and_any_work_needs_the_full_close",
+    ) {
+        return;
+    }
     let home = Home::new();
     home.open("opening-1", PLAN);
     let database = home.path().join("formation.sqlite3");
@@ -8134,6 +8181,9 @@ fn every_table_of_a_group_is_classified_and_any_work_needs_the_full_close() {
 
 #[test]
 fn each_sign_of_work_in_a_planned_row_needs_the_full_close() {
+    if !runs_the_host_fence_check("each_sign_of_work_in_a_planned_row_needs_the_full_close") {
+        return;
+    }
     let home = Home::new();
     home.open("opening-1", PLAN);
     let seat = "g-23' AND seat = 'orbit-lt";
@@ -8202,6 +8252,9 @@ fn each_sign_of_work_in_a_planned_row_needs_the_full_close() {
 
 #[test]
 fn one_failed_start_attempt_needs_the_full_close() {
+    if !runs_the_host_fence_check("one_failed_start_attempt_needs_the_full_close") {
+        return;
+    }
     let home = Home::new();
     home.install_fake_hosts();
     home.open("opening-1", PLAN);
@@ -8215,6 +8268,9 @@ fn one_failed_start_attempt_needs_the_full_close() {
 
 #[test]
 fn an_advisors_subject_is_a_task_on_any_other_seat() {
+    if !runs_the_host_fence_check("an_advisors_subject_is_a_task_on_any_other_seat") {
+        return;
+    }
     let home = Home::new();
     home.open("opening-1", PLAN);
     // The planned subject is no task on that advisor's own seat, and one on any other.
@@ -8226,6 +8282,10 @@ fn an_advisors_subject_is_a_task_on_any_other_seat() {
 
 #[test]
 fn a_unit_with_anything_a_plan_does_not_write_needs_the_full_close() {
+    if !runs_the_host_fence_check("a_unit_with_anything_a_plan_does_not_write_needs_the_full_close")
+    {
+        return;
+    }
     let home = Home::new();
     home.open("opening-1", PLAN);
     let clean = "temporary = 0, scopes = '[]', worktree = NULL, reason = NULL, \
@@ -8262,6 +8322,9 @@ fn a_unit_with_anything_a_plan_does_not_write_needs_the_full_close() {
 
 #[test]
 fn a_number_given_out_needs_the_full_close_after_its_row_is_gone() {
+    if !runs_the_host_fence_check("a_number_given_out_needs_the_full_close_after_its_row_is_gone") {
+        return;
+    }
     let home = Home::new();
     home.open("opening-1", PLAN);
     // A number that was given out shows a record whose row is gone.
@@ -8283,6 +8346,9 @@ fn a_number_given_out_needs_the_full_close_after_its_row_is_gone() {
 
 #[test]
 fn a_seat_counts_as_held_until_its_history_says_it_was_left() {
+    if !runs_the_host_fence_check("a_seat_counts_as_held_until_its_history_says_it_was_left") {
+        return;
+    }
     let home = Home::new();
     home.open("opening-1", PLAN);
     let id = GroupId::try_new("g-23").unwrap();
@@ -8308,6 +8374,11 @@ fn a_seat_counts_as_held_until_its_history_says_it_was_left() {
 /// A host that cannot start a seat releases the start. Its trace outlives the seat.
 #[test]
 fn a_released_start_needs_the_full_close_after_its_seat_left_the_plan() {
+    if !runs_the_host_fence_check(
+        "a_released_start_needs_the_full_close_after_its_seat_left_the_plan",
+    ) {
+        return;
+    }
     let home = Home::new();
     home.install_fake_hosts();
     let host = home.root.bin().join("formation-host-codex");
@@ -8344,6 +8415,11 @@ fn a_released_start_needs_the_full_close_after_its_seat_left_the_plan() {
 
 #[test]
 fn a_full_close_without_its_arguments_names_them_and_the_next_command() {
+    if !runs_the_host_fence_check(
+        "a_full_close_without_its_arguments_names_them_and_the_next_command",
+    ) {
+        return;
+    }
     let home = Home::new();
     home.open("opening-1", PLAN);
     let partial = plain_close(&home, &["--revision", "1"]);
