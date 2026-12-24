@@ -63,7 +63,7 @@ fn list(conn: &Connection, has_reader: bool) -> Result<Vec<WatchEntry>, Error> {
         .map_err(error::sql)
 }
 
-fn entry(row: &Row<'_>) -> cw_sqlite::rusqlite::Result<WatchEntry> {
+pub(super) fn entry(row: &Row<'_>) -> cw_sqlite::rusqlite::Result<WatchEntry> {
     let token: String = row.get(5)?;
     let state = WatchState::parse(&token).ok_or_else(|| {
         cw_sqlite::rusqlite::Error::FromSqlConversionFailure(

@@ -51,7 +51,7 @@ pub(super) fn readers(conn: &Connection, now: i64) -> Result<WatchLeaseStatus, E
     Ok(readers)
 }
 
-fn participant(row: &Row<'_>) -> cw_sqlite::rusqlite::Result<WatchParticipant> {
+pub(super) fn participant(row: &Row<'_>) -> cw_sqlite::rusqlite::Result<WatchParticipant> {
     Ok(WatchParticipant {
         id: row.get(0)?,
         seat: row.get(1)?,
