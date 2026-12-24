@@ -3111,3 +3111,173 @@ fn a_turn_the_hook_just_started_does_not_raise_unread_mail() {
         "unread_mail fired for a turn that just started: {notices:?}"
     );
 }
+
+/// An idle Codex seat whose wake fails or is never consumed raises one `unread_mail` notice after
+/// 10 minutes telling the sender to ask its superior to have the chat opened; an idle Codex seat
+/// that consumes its mail before 10 minutes (or whose mail is newer than 10 minutes) raises none.
+#[cfg(unix)]
+#[test]
+fn idle_codex_seat_with_failed_or_unconsumed_wake_raises_unread_mail() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let group = Group::new();
+    // Simulate a failed `codex queue` wake so `wake_requested` stays claimed through the real path.
+    let codex = group.0.bin().join("codex");
+    std::fs::write(&codex, "#!/bin/sh\nexit 1\n").unwrap();
+    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    let run = |session: Option<&str>, args: &[&str], stdin: &[u8]| {
+        let mut cmd = group.formation();
+        cmd.env_remove("CLAUDE_CODE_SESSION_ID")
+            .env_remove("CODEX_THREAD_ID")
+            .env_remove("ANTIGRAVITY_CONVERSATION_ID")
+            .env_remove("FORMATION_GROUP");
+        if let Some(session) = session {
+            cmd.env("CODEX_THREAD_ID", session);
+        }
+        cmd.args(args);
+        support::output_with_input(&mut cmd, group.path(), stdin)
+    };
+    let codex_hook = |session: &str, event: &str| {
+        let input = if event == "stop" {
+            serde_json::json!({
+                "session_id": session,
+                "hook_event_name": "Stop",
+                "cwd": "/project",
+            })
+        } else {
+            serde_json::json!({
+                "session_id": session,
+                "hook_event_name": "UserPromptSubmit",
+                "prompt": "Check mail.",
+                "cwd": "/project",
+            })
+        };
+        let bytes = serde_json::to_vec(&input).unwrap();
+        let out = run(
+            None,
+            &["hook", "--provider", "codex", "--event", event],
+            &bytes,
+        );
+        assert!(out.status.success(), "{session} {event}: {out:?}");
+    };
+    let send = |to: &str, id: &str| -> Value {
+        let out = run(
+            None,
+            &[
+                "mail", "--group", "trial", "--as", "sender", "send", to, "--id", id, "--body",
+                "hello",
+            ],
+            b"",
+        );
+        assert!(out.status.success(), "{to} {id}: {out:?}");
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+
+    for seat in ["reader", "sender"] {
+        let joined = run(None, &["mail", "--group", "trial", "join", seat], b"");
+        assert!(joined.status.success(), "{seat}: {joined:?}");
+    }
+    for (session, seat) in [
+        ("closed-session", "closed"),
+        ("unclaimed-session", "unclaimed"),
+        ("woken-session", "woken"),
+        ("fresh-session", "fresh"),
+    ] {
+        let joined = run(
+            Some(session),
+            &["mail", "--group", "trial", "join", seat],
+            b"",
+        );
+        assert!(joined.status.success(), "{seat}: {joined:?}");
+        codex_hook(session, "stop");
+    }
+
+    // Two messages to `closed`: the first claims the wake while still listening; the second sees
+    // `away` because the idle period's wake claim was already spent.
+    let first_closed = send("closed", "closed-1");
+    assert_eq!(
+        first_closed["recipient_state"], "listening",
+        "{first_closed}"
+    );
+    let second_closed = send("closed", "closed-2");
+    assert_eq!(second_closed["recipient_state"], "away", "{second_closed}");
+
+    // One message to `unclaimed` (we clear `wake_requested` below to test missed-wake defense),
+    // one to `woken` (consumed via user-prompt hook before AWAY_SECONDS), and one to `fresh`
+    // (unconsumed but still within AWAY_SECONDS).
+    let _ = send("unclaimed", "unclaimed-1");
+    let _ = send("woken", "woken-1");
+    codex_hook("woken-session", "user-prompt");
+    codex_hook("woken-session", "stop");
+    let _ = send("fresh", "fresh-1");
+
+    let update = |sql: &str| {
+        let out = group.sql_fixture(
+            "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.executescript(sys.argv[2])",
+            sql,
+        );
+        assert!(out.status.success(), "{out:?}");
+    };
+    // Age `closed` and `unclaimed` past AWAY_SECONDS (10 minutes) with deterministic `seen`;
+    // keep `fresh` recent.
+    update(
+        "UPDATE group_message SET sent = unixepoch() - 660
+          WHERE recipient IN ('closed', 'unclaimed');
+         UPDATE group_seat SET seen = 1000000000
+          WHERE name IN ('closed', 'unclaimed');
+         UPDATE group_seat SET wake_requested = 0
+          WHERE name = 'unclaimed';",
+    );
+
+    let who = run(
+        None,
+        &["mail", "--group", "trial", "--as", "sender", "who"],
+        b"",
+    );
+    assert!(who.status.success(), "{who:?}");
+    let who: Value = serde_json::from_slice(&who.stdout).unwrap();
+    let state_of = |name: &str| -> String {
+        who["seats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|seat| seat["name"] == name)
+            .unwrap()["recipient_state"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(state_of("closed"), "away", "{who}");
+    assert_eq!(state_of("woken"), "listening", "{who}");
+
+    let expected = [
+        "closed has not read your 2 messages from receipt 1. It is away since \
+         2001-09-09T01:46:40Z. Ask your superior to have its chat opened.",
+        "unclaimed has not read your receipt 3. It is away since \
+         2001-09-09T01:46:40Z. Ask your superior to have its chat opened.",
+    ];
+    let notices = || {
+        let inbox = group.inbox("sender");
+        inbox["messages"].as_array().unwrap().clone()
+    };
+    for _ in 0..2 {
+        group.set_ok("reader", &["add", "tick", "--", "true"]);
+        let mut reader = group.start_reader("reader");
+        reader.until(Duration::from_secs(10), || {
+            group.watches("reader")[0]["last_read"]
+                .is_string()
+                .then_some(())
+        });
+        group.set_ok("reader", &["stop"]);
+        assert_reader_exited_cleanly(reader.wait_within(Duration::from_secs(5)));
+
+        let got = notices();
+        let bodies: Vec<_> = got.iter().map(|mail| mail["body"].clone()).collect();
+        assert_eq!(bodies, expected, "{got:?}");
+        assert!(
+            got.iter().all(|mail| mail["watch_name"] == "unread_mail"),
+            "{got:?}"
+        );
+    }
+}

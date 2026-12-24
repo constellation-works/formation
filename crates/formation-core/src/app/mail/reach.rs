@@ -32,15 +32,16 @@ impl Reach {
 /// The reach of `seat` at `now`, given whether a live hook waiter holds its mailbox.
 ///
 /// Only a Claude seat has a waiter, so its last activity proves nothing once the waiter is gone.
-/// Codex seats are woken by the sender. The others are listening while they poll their inbox.
+/// An idle Codex seat is woken by the sender once per idle period; after a wake is claimed without
+/// starting a turn, no later send wakes it. The others are listening while they poll their inbox.
 pub(super) fn of(seat: &GroupSeatState, waiter: bool, now: i64) -> Reach {
     let polls = runtime::held(seat.seen, now);
     match (seat.hook_provider, seat.hook_busy) {
         _ if seat.retired_at.is_some() => Reach::Away,
         _ if waiter => Reach::Listening,
         (Some(_), Some(true)) => Reach::Working,
-        (Some(HookProvider::Codex), _) => Reach::Listening,
-        (Some(HookProvider::Claude), _) => Reach::Away,
+        (Some(HookProvider::Codex), Some(false)) if !seat.wake_requested => Reach::Listening,
+        (Some(HookProvider::Codex | HookProvider::Claude), _) => Reach::Away,
         (Some(HookProvider::Antigravity) | None, _) if polls => Reach::Listening,
         (Some(HookProvider::Antigravity) | None, _) => Reach::Away,
     }
