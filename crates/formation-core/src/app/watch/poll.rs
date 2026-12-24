@@ -39,6 +39,13 @@ impl ProbeVerdict {
     }
 }
 
+/// What a read has to tell that was not told before.
+#[derive(Default)]
+struct Changes {
+    items: Vec<Item>,
+    failures: Vec<Failure>,
+}
+
 /// What to do with an incomplete read that has not been reported yet.
 #[derive(Clone, Copy)]
 enum Failures {
@@ -186,7 +193,10 @@ fn commit_report(
         tx.ensure_current(occupant)?;
         let caller_seat = occupant.seat.as_str();
 
-        let (mut new_items, new_failures) = collect_changes(tx, caller_seat, verdicts, now)?;
+        let Changes {
+            items: mut new_items,
+            failures: new_failures,
+        } = collect_changes(tx, caller_seat, verdicts, now)?;
         let total_new = new_items.len();
         let remaining = total_new.saturating_sub(rule::MAX_BATCH_ITEMS);
         new_items.truncate(rule::MAX_BATCH_ITEMS);
@@ -240,8 +250,7 @@ pub(super) fn send_changes(
     } else {
         Failures::AwaitRepeat
     };
-    let mut new_items = Vec::new();
-    let mut new_failures = Vec::new();
+    let mut changes = Changes::default();
     collect_change(
         tx,
         recipient,
@@ -249,12 +258,11 @@ pub(super) fn send_changes(
         verdict,
         failures,
         now,
-        &mut new_items,
-        &mut new_failures,
+        &mut changes,
     )?;
-    let mut entries = Vec::with_capacity(new_items.len() + new_failures.len());
-    entries.extend(new_items.into_iter().map(MailEntry::Item));
-    entries.extend(new_failures.into_iter().map(MailEntry::Failure));
+    let mut entries = Vec::with_capacity(changes.items.len() + changes.failures.len());
+    entries.extend(changes.items.into_iter().map(MailEntry::Item));
+    entries.extend(changes.failures.into_iter().map(MailEntry::Failure));
 
     if entries.is_empty() {
         return Ok(false);
@@ -286,9 +294,8 @@ fn collect_changes(
     target_seat: &str,
     verdicts: &[(&str, ProbeVerdict)],
     now: i64,
-) -> Result<(Vec<Item>, Vec<Failure>), Error> {
-    let mut new_items = Vec::new();
-    let mut new_failures = Vec::new();
+) -> Result<Changes, Error> {
+    let mut changes = Changes::default();
 
     for (probe_name, verdict) in verdicts {
         collect_change(
@@ -298,12 +305,11 @@ fn collect_changes(
             verdict,
             Failures::Report,
             now,
-            &mut new_items,
-            &mut new_failures,
+            &mut changes,
         )?;
     }
 
-    Ok((new_items, new_failures))
+    Ok(changes)
 }
 
 fn collect_change(
@@ -313,8 +319,7 @@ fn collect_change(
     verdict: &ProbeVerdict,
     failures: Failures,
     now: i64,
-    new_items: &mut Vec<Item>,
-    new_failures: &mut Vec<Failure>,
+    changes: &mut Changes,
 ) -> Result<(), Error> {
     let failure = match verdict {
         ProbeVerdict::Read(read) => {
@@ -322,7 +327,7 @@ fn collect_change(
             let handed = reconcile_remembered(tx, target_seat, probe_name, &read.items, complete)?;
             for line in &read.items {
                 if !handed.contains(&line.fingerprint) {
-                    new_items.push(Item {
+                    changes.items.push(Item {
                         probe: probe_name.to_owned(),
                         fingerprint: line.fingerprint.clone(),
                         text: line.text.clone(),
@@ -337,7 +342,7 @@ fn collect_change(
         if matches!(failures, Failures::Report)
             && tx.record_failure(target_seat, probe_name, error, now)?
         {
-            new_failures.push(Failure {
+            changes.failures.push(Failure {
                 probe: probe_name.to_owned(),
                 error: error.clone(),
             });

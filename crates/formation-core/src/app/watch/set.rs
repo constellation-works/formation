@@ -269,6 +269,9 @@ impl<'a> App for Set<'a> {
     }
 }
 
+/// An edit's outcome and the seats that were told about it.
+type Edited = (Outcome, Vec<String>);
+
 struct Request {
     name: String,
     to: Option<String>,
@@ -291,9 +294,6 @@ fn audit_watch_target(command: &'static str, has_recipient: bool) -> AuditAction
         ],
     )
 }
-
-/// An edit's outcome and the seats that were told about it.
-type Edited = (Outcome, Vec<String>);
 
 /// Commit one edit of the set, then wake the seats it told.
 fn edit(
