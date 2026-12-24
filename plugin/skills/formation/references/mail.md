@@ -35,7 +35,7 @@ In `mail who`, `undelivered` above 0 for long means the hook is not reaching tha
 
 - Use a new `--id` for each message. To retry, repeat the same ID, recipient and body.
 - A receipt proves the message is stored, not read. `recipient_state` says when it will be: `listening` now, `working` when the turn ends, `away` only after somebody [wakes the seat](#wake-a-seat).
-- Watch mail named `unread_mail` tells you that your message still lies unread at a seat that is away. Wake it.
+- Watch mail named `unread_mail` says your message has waited unread too long. At an `away` seat, wake it. A `working` seat that has shown no activity for an hour may still be working and read your mail when its turn ends, or its chat may be closed. Do not wake it blindly. If it still has not read your mail, tell your superior.
 - `unknown_recipient` lists the seats that have joined. Do not guess another name.
 - Put the outcome first. `mail log` shows only the first line.
 - Send only what your brief or the general allows.
