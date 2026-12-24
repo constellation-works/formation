@@ -1,7 +1,9 @@
 //! Room-scoped requests, advice, delegated settlements and routing.
 
+mod carry;
 mod change;
 mod list;
+mod operator;
 mod rule;
 
 use cw_base::Error;
@@ -10,6 +12,7 @@ use formation_store::contract::AuditInput;
 use formation_store::contract::roster::Rank;
 
 use crate::Env;
+use crate::app::mail;
 use crate::composition::Caller;
 use crate::runtime;
 use crate::runtime::{App, AuditAction, Ctx, RoomAccess, Target};
@@ -164,10 +167,18 @@ impl<'a> App for RequestApp<'a> {
 
     fn run(ctx: &Ctx<'_>, cmd: Command<'a>) -> Result<Outcome, Error> {
         match cmd {
-            Command::Change { change, queue } => {
-                change::run(ctx, change, queue).map(|request| Outcome::Record(Box::new(request)))
-            }
-            Command::Carry(from) => change::carry(ctx, &from).map(Outcome::List),
+            Command::Change { change, queue } => match ctx.target()? {
+                Target::Legacy(_) => Err(mail::read_only()),
+                Target::Home(home_group) => {
+                    if operator::is_operator_change(&home_group.caller, &change) {
+                        operator::group_operator_change(ctx, home_group, change, queue)
+                    } else {
+                        change::run_group(ctx, home_group, change, queue)
+                    }
+                    .map(|request| Outcome::Record(Box::new(request)))
+                }
+            },
+            Command::Carry(from) => carry::run(ctx, &from).map(Outcome::List),
             Command::List(filter) => match ctx.target()? {
                 Target::Legacy(_) => {
                     let snapshot = read_snapshot(ctx)?;

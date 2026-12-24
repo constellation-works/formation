@@ -1,0 +1,174 @@
+//! Operator settlement, reopen and operator-addressed request mail for a group.
+
+use cw_base::Error;
+use formation_store::GroupTx;
+use formation_store::contract::roster::Rank;
+use formation_store::contract::{GENERAL, Request, RequestSettlement, RequestState};
+use time::OffsetDateTime;
+
+use super::change;
+use super::rule::{self, Failure};
+use super::{Action, Change};
+use crate::app::grant;
+use crate::app::roster::catalog::GroupVersion;
+use crate::app::wake;
+use crate::composition::{Caller, HomeGroupContext};
+use crate::runtime::{self, Ctx};
+
+pub(super) fn is_operator_change(caller: &Caller, change: &Change) -> bool {
+    matches!(
+        (caller, change),
+        (
+            _,
+            Change::Existing {
+                action: Action::Settle {
+                    source: Some(_),
+                    ..
+                } | Action::Reopen { .. },
+                ..
+            }
+        ) | (
+            Caller::Admiral,
+            Change::Existing {
+                action: Action::Settle { .. },
+                ..
+            }
+        )
+    )
+}
+
+pub(super) fn group_operator_change(
+    ctx: &Ctx<'_>,
+    home_group: &HomeGroupContext,
+    change: Change,
+    queue: &dyn Fn(&str) -> bool,
+) -> Result<Request, Error> {
+    let (request, recipients) = home_group.home.write_group(&home_group.group, |tx| {
+        let version = GroupVersion::from_format(tx.record().format_version);
+        let operator = version.operator();
+        let roster = grant::require_roster_group_tx(tx)?;
+        let (entered_by, terminal) = if matches!(home_group.caller, Caller::Admiral) {
+            (None, true)
+        } else {
+            let entered = change::joined_group_caller(tx, &home_group.caller)?;
+            let seat = grant::find_roster_seat(&roster, &entered)?;
+            if seat.role == Rank::Private.as_str() {
+                return Err(Failure::PrivateNoSeat.into());
+            }
+            (Some(entered), false)
+        };
+        let Change::Existing { id, action } = change else {
+            unreachable!()
+        };
+        let mut request = rule::require_request(&id, tx.requests().get(&id)?)?;
+        let now = (ctx.clock)();
+        let mut recipients = Vec::new();
+        let verb = match action {
+            Action::Settle {
+                option,
+                note,
+                source,
+            } => {
+                if terminal && source.is_some() {
+                    return Err(Failure::AdmiralSourceFromTerminal(operator).into());
+                }
+                if matches!(request.state, RequestState::Settled(_)) {
+                    return Err(Failure::Settled(id).into());
+                }
+                rule::require_option(&request.options, &option)?;
+                let source = source
+                    .as_deref()
+                    .map(|value| rule::text("source", value).map(str::to_owned))
+                    .transpose()?;
+                request.state = RequestState::Settled(RequestSettlement {
+                    option,
+                    seat: operator.to_owned(),
+                    grant_id: None,
+                    limit: None,
+                    workspaces: Vec::new(),
+                    note: change::checked_note(note)?,
+                    source,
+                    entered_by,
+                    terminal,
+                    at: now,
+                });
+                tx.messages().ack_request(operator, &request.id)?;
+                recipients =
+                    change::joined_group_settlement_recipients(tx, version, &request, &roster)?;
+                "settled"
+            }
+            Action::Reopen { admiral } => {
+                if !terminal && !admiral {
+                    return Err(Failure::AdmiralRequired.into());
+                }
+                let RequestState::Settled(settlement) = request.state else {
+                    return Err(Failure::NotSettled(id).into());
+                };
+                if request.asker != operator && tx.seats().active_seen(&request.asker)?.is_some() {
+                    recipients.push(request.asker.clone());
+                }
+                if settlement.seat != operator
+                    && settlement.seat != request.asker
+                    && tx.seats().active_seen(&settlement.seat)?.is_some()
+                {
+                    recipients.push(settlement.seat.clone());
+                }
+                request.overturned.push(settlement);
+                request.state = RequestState::Open {
+                    holder: Some(operator.to_owned()),
+                };
+                "reopened"
+            }
+            Action::Advise { .. } | Action::Pass { .. } => unreachable!(),
+        };
+        request.updated_at = now;
+        tx.requests().update(&request)?;
+        for recipient in &recipients {
+            mail_group_operator_request(tx, operator, &request, recipient, verb, now, terminal)?;
+        }
+        if verb == "reopened" {
+            mail_group_operator_request(tx, operator, &request, operator, verb, now, terminal)?;
+        }
+        Ok((request, recipients))
+    })?;
+    for recipient in recipients {
+        if recipient != GENERAL {
+            wake::after_commit(ctx, &recipient, queue);
+        }
+    }
+    Ok(request)
+}
+
+pub(super) fn mail_group_operator_request(
+    tx: &GroupTx<'_>,
+    operator: &str,
+    request: &Request,
+    recipient: &str,
+    action: &str,
+    now: OffsetDateTime,
+    terminal: bool,
+) -> Result<(), Error> {
+    let mut sequence = tx.messages().next_receipt()?;
+    let id = runtime::reserve_envelope_id(tx, operator, &mut sequence, "request")?;
+    let body = format!(
+        "Request {} {action}. Run `formation request show {}` for details.",
+        request.id, request.id
+    );
+    let messages = tx.messages();
+    let receipt = messages.insert(operator, recipient, &id, &body, now.unix_timestamp())?;
+    mark_group_request_message(tx, receipt, &request.id, terminal)
+}
+
+fn mark_group_request_message(
+    tx: &GroupTx<'_>,
+    receipt: i64,
+    request_id: &str,
+    terminal: bool,
+) -> Result<(), Error> {
+    let messages = tx.messages();
+    messages.mark_request(receipt, request_id)?;
+    if terminal {
+        messages.mark_terminal(receipt)?;
+    }
+    Ok(())
+}
