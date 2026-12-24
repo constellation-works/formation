@@ -9,7 +9,8 @@ use time::OffsetDateTime;
 use crate::contract::{Request, RequestSettlement, RequestState};
 use crate::error;
 
-const COLUMNS: &str = "id, asker, class, workspace, record, ask, options, recommendation,
+pub(super) const COLUMNS: &str =
+    "id, asker, class, workspace, record, ask, options, recommendation,
     blocking, opened_at, updated_at, holder, settlement, advice, overturned, binds";
 
 /// Requests visible in a room snapshot.
@@ -65,7 +66,7 @@ impl RequestRead<'_> {
     }
 }
 
-fn decode(row: &Row<'_>) -> Result<Request, SqlError> {
+pub(super) fn decode(row: &Row<'_>) -> Result<Request, SqlError> {
     let settlement = row
         .get::<_, Option<String>>(12)?
         .map(|raw| decode_json::<RequestSettlement>(&raw, 12))

@@ -8,8 +8,9 @@ use crate::contract::{
 };
 use crate::error;
 
-const SELECT_COLUMNS: &str = "id, effect, target_kind, target, class, workspace, limit_text, \
-    lifetime, source, entered_by, entered_at, entered_at_ns, revoked_at, revoked_by, origin";
+pub(super) const SELECT_COLUMNS: &str = "id, effect, target_kind, target, class, workspace, \
+    limit_text, lifetime, source, entered_by, entered_at, entered_at_ns, revoked_at, \
+    revoked_by, origin";
 
 /// The same columns for a room from before the house grants file, where every grant is the room's.
 const SELECT_COLUMNS_ROOM_ONLY: &str = "id, effect, target_kind, target, class, workspace, \
@@ -69,20 +70,22 @@ fn house_classes(conn: &Connection) -> Result<Vec<HouseClass>, Error> {
                   note FROM room_house_catalog ORDER BY name ASC",
         )
         .map_err(error::sql)?;
-    stmt.query_map([], |row| {
-        Ok(HouseClass {
-            name: row.get(0)?,
-            covers: row.get(1)?,
-            holder: row.get(2)?,
-            note: row.get(3)?,
-        })
-    })
-    .map_err(error::sql)?
-    .collect::<Result<_, _>>()
-    .map_err(error::sql)
+    stmt.query_map([], house_class)
+        .map_err(error::sql)?
+        .collect::<Result<_, _>>()
+        .map_err(error::sql)
 }
 
-fn map_row(row: &Row<'_>) -> cw_sqlite::rusqlite::Result<GrantRecord> {
+pub(super) fn house_class(row: &Row<'_>) -> cw_sqlite::rusqlite::Result<HouseClass> {
+    Ok(HouseClass {
+        name: row.get(0)?,
+        covers: row.get(1)?,
+        holder: row.get(2)?,
+        note: row.get(3)?,
+    })
+}
+
+pub(super) fn map_row(row: &Row<'_>) -> cw_sqlite::rusqlite::Result<GrantRecord> {
     let effect_raw: String = row.get(1)?;
     let target_kind_raw: String = row.get(2)?;
     let lifetime_raw: String = row.get(7)?;

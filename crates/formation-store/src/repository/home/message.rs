@@ -1,17 +1,15 @@
 //! Group-scoped mail envelopes, per-group monotonic receipts and thread links.
 
 use cw_base::Error;
-use cw_sqlite::rusqlite::{Connection, OptionalExtension, Row, params};
+use cw_sqlite::rusqlite::{Connection, OptionalExtension, params};
 
 use super::seat;
-use crate::contract::{
-    DeliveryState, GroupId, LogMessage, Mailbox, Message, SentMessage, ThreadLink, rfc3339,
-};
+use crate::contract::{GroupId, LogMessage, Mailbox, Message, SentMessage, ThreadLink};
 use crate::error;
 use crate::error::Failure;
-use crate::repository::message::{LogQuery, PriorDelivery};
-
-const INBOX_PAGE_SIZE: i64 = 32;
+use crate::repository::message::{
+    INBOX_PAGE_SIZE, LogQuery, PriorDelivery, envelope, log_message, sent_message,
+};
 
 /// Envelopes visible in one group's committed snapshot.
 pub struct GroupMessages<'a> {
@@ -88,20 +86,10 @@ impl GroupMessages<'_> {
             )
             .map_err(error::sql)?;
         let messages = stmt
-            .query_map(params![self.group_id.as_str(), seat_name, limit], |row| {
-                let state = match (row.get(4)?, row.get(5)?) {
-                    (true, _) => DeliveryState::Acked,
-                    (false, true) => DeliveryState::Delivered,
-                    (false, false) => DeliveryState::Stored,
-                };
-                Ok(SentMessage {
-                    receipt: row.get(0)?,
-                    id: row.get(1)?,
-                    recipient: row.get(2)?,
-                    sent: row.get::<_, Option<i64>>(3)?.and_then(rfc3339),
-                    state,
-                })
-            })
+            .query_map(
+                params![self.group_id.as_str(), seat_name, limit],
+                sent_message,
+            )
             .map_err(error::sql)?
             .collect::<Result<_, _>>()
             .map_err(error::sql)?;
@@ -483,46 +471,4 @@ fn operator_mailbox(conn: &Connection, group_id: &GroupId, name: &str) -> Result
         },
     )
     .map_err(error::sql)
-}
-
-fn envelope(row: &Row<'_>) -> cw_sqlite::rusqlite::Result<Message> {
-    Ok(Message {
-        receipt: row.get(0)?,
-        id: row.get(1)?,
-        sender: row.get(2)?,
-        body: row.get(3)?,
-        watch_name: row.get(6)?,
-        watch_added_by: row.get(7)?,
-        terminal: row.get(8)?,
-        reply_to: row.get(9)?,
-        request_id: row.get(10)?,
-        sent: row.get::<_, Option<i64>>(4)?.and_then(rfc3339),
-        delivered: row.get::<_, Option<i64>>(5)?.and_then(rfc3339),
-    })
-}
-
-fn log_message(row: &Row<'_>) -> cw_sqlite::rusqlite::Result<LogMessage> {
-    let ack: bool = row.get(6)?;
-    let delivered: Option<i64> = row.get(7)?;
-    Ok(LogMessage {
-        receipt: row.get(0)?,
-        id: row.get(1)?,
-        sender: row.get(2)?,
-        recipient: row.get(3)?,
-        body: row.get(4)?,
-        sent: row.get::<_, Option<i64>>(5)?.and_then(rfc3339),
-        state: if ack {
-            DeliveryState::Acked
-        } else if delivered.is_some() {
-            DeliveryState::Delivered
-        } else {
-            DeliveryState::Stored
-        },
-        watch_name: row.get(8)?,
-        watch_added_by: row.get(9)?,
-        terminal: row.get(10)?,
-        reply_to: row.get(11)?,
-        request_id: row.get(12)?,
-        delivered: delivered.and_then(rfc3339),
-    })
 }

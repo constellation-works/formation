@@ -6,9 +6,9 @@ use cw_sqlite::rusqlite::{Connection, OptionalExtension, Row};
 use crate::contract::{HouseSubject, RuleLifetime, RuleOrigin, RuleRecord};
 use crate::error;
 
-const SELECT_COLUMNS: &str = "seq, id, rule, targets, workspaces, about, source, supersedes, \
-    instead_of, beside, enforced_by, lifetime, origin, entered_by, entered_at, entered_at_ns, \
-    retired_at, retired_by";
+pub(super) const SELECT_COLUMNS: &str = "seq, id, rule, targets, workspaces, about, source, \
+    supersedes, instead_of, beside, enforced_by, lifetime, origin, entered_by, entered_at, \
+    entered_at_ns, retired_at, retired_by";
 
 /// Read house subjects and room rules in a committed snapshot.
 pub struct RuleRead<'a> {
@@ -75,15 +75,17 @@ fn subjects(conn: &Connection) -> Result<Vec<HouseSubject>, Error> {
     let mut stmt = conn
         .prepare("SELECT name, covers FROM room_house_subject ORDER BY name ASC")
         .map_err(error::sql)?;
-    stmt.query_map([], |row| {
-        Ok(HouseSubject {
-            name: row.get(0)?,
-            covers: row.get(1)?,
-        })
+    stmt.query_map([], house_subject)
+        .map_err(error::sql)?
+        .collect::<Result<_, _>>()
+        .map_err(error::sql)
+}
+
+pub(super) fn house_subject(row: &Row<'_>) -> cw_sqlite::rusqlite::Result<HouseSubject> {
+    Ok(HouseSubject {
+        name: row.get(0)?,
+        covers: row.get(1)?,
     })
-    .map_err(error::sql)?
-    .collect::<Result<_, _>>()
-    .map_err(error::sql)
 }
 
 fn select_rules(conn: &Connection, sql: &str) -> Result<Vec<RuleRecord>, Error> {
@@ -94,7 +96,7 @@ fn select_rules(conn: &Connection, sql: &str) -> Result<Vec<RuleRecord>, Error> 
         .map_err(error::sql)
 }
 
-fn map_row(row: &Row<'_>) -> cw_sqlite::rusqlite::Result<RuleRecord> {
+pub(super) fn map_row(row: &Row<'_>) -> cw_sqlite::rusqlite::Result<RuleRecord> {
     let lifetime_raw: String = row.get(11)?;
     let origin_raw: String = row.get(12)?;
     let lifetime = RuleLifetime::from_wire(&lifetime_raw).ok_or_else(|| {

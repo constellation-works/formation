@@ -8,7 +8,7 @@ use crate::contract::roster::{Workspace, merge_workspaces};
 use crate::contract::{GroupId, GroupLifecycleState};
 use crate::error;
 use crate::error::Failure;
-use crate::repository::roster::{RosterCardContext, RosterSeat};
+use crate::repository::roster::{RosterCardContext, RosterSeat, seat_row, workspace_row};
 
 /// Applied roster records visible in one group's snapshot.
 pub struct GroupRosterRead<'a> {
@@ -34,32 +34,10 @@ impl GroupRosterRead<'_> {
                   ORDER BY name ASC",
             )
             .map_err(error::sql)?;
-        let rows: Vec<RosterSeat> = stmt
-            .query_map([self.group_id.as_str()], |row| {
-                let name: String = row.get(0)?;
-                let workspace: Option<String> = row.get(2)?;
-                Ok(RosterSeat {
-                    name,
-                    role: row.get(1)?,
-                    workspace,
-                    workspaces: Vec::new(),
-                    model: row.get(4)?,
-                    effort: row.get(5)?,
-                    record: row.get(6)?,
-                    reports_to: row.get(3)?,
-                })
-            })
+        stmt.query_map([self.group_id.as_str()], |row| seat_row(row, &mut extra))
             .map_err(error::sql)?
             .collect::<Result<_, _>>()
-            .map_err(error::sql)?;
-        Ok(rows
-            .into_iter()
-            .map(|mut seat| {
-                let listed = extra.remove(&seat.name);
-                seat.workspaces = merge_workspaces(seat.workspace.as_deref(), listed.as_deref());
-                seat
-            })
-            .collect())
+            .map_err(error::sql)
     }
 
     /// Application time and seat for this group, if recorded.
@@ -133,19 +111,10 @@ impl GroupRosterRead<'_> {
                   ORDER BY name ASC",
             )
             .map_err(error::sql)?;
-        let rows = stmt
-            .query_map([self.group_id.as_str()], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    Workspace {
-                        selector: row.get(1)?,
-                        repo: row.get(2)?,
-                        base: row.get(3)?,
-                    },
-                ))
-            })
-            .map_err(error::sql)?;
-        rows.collect::<Result<_, _>>().map_err(error::sql)
+        stmt.query_map([self.group_id.as_str()], workspace_row)
+            .map_err(error::sql)?
+            .collect::<Result<_, _>>()
+            .map_err(error::sql)
     }
 
     /// Read roster values shown on a seat card strictly within this group.

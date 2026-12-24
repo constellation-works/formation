@@ -6,7 +6,7 @@ use cw_sqlite::rusqlite::{Connection, Row, params};
 use crate::contract::{DeliveryState, LogMessage, Message, SentMessage, ThreadLink, rfc3339};
 use crate::error;
 
-const INBOX_PAGE_SIZE: i64 = 32;
+pub(super) const INBOX_PAGE_SIZE: i64 = 32;
 
 /// Constraints on a room history query.
 pub struct LogQuery<'a> {
@@ -90,20 +90,7 @@ impl Messages<'_> {
             ))
             .map_err(error::sql)?;
         let messages = statement
-            .query_map(params![seat, limit], |row| {
-                let state = match (row.get(4)?, row.get(5)?) {
-                    (true, _) => DeliveryState::Acked,
-                    (false, true) => DeliveryState::Delivered,
-                    (false, false) => DeliveryState::Stored,
-                };
-                Ok(SentMessage {
-                    receipt: row.get(0)?,
-                    id: row.get(1)?,
-                    recipient: row.get(2)?,
-                    sent: row.get::<_, Option<i64>>(3)?.and_then(rfc3339),
-                    state,
-                })
-            })
+            .query_map(params![seat, limit], sent_message)
             .map_err(error::sql)?
             .collect::<Result<_, _>>()
             .map_err(error::sql)?;
@@ -238,7 +225,22 @@ pub struct PriorDelivery {
     pub reply_to: Option<i64>,
 }
 
-fn envelope(row: &Row<'_>) -> cw_sqlite::rusqlite::Result<Message> {
+pub(super) fn sent_message(row: &Row<'_>) -> cw_sqlite::rusqlite::Result<SentMessage> {
+    let state = match (row.get(4)?, row.get(5)?) {
+        (true, _) => DeliveryState::Acked,
+        (false, true) => DeliveryState::Delivered,
+        (false, false) => DeliveryState::Stored,
+    };
+    Ok(SentMessage {
+        receipt: row.get(0)?,
+        id: row.get(1)?,
+        recipient: row.get(2)?,
+        sent: row.get::<_, Option<i64>>(3)?.and_then(rfc3339),
+        state,
+    })
+}
+
+pub(super) fn envelope(row: &Row<'_>) -> cw_sqlite::rusqlite::Result<Message> {
     Ok(Message {
         receipt: row.get(0)?,
         id: row.get(1)?,
@@ -254,7 +256,7 @@ fn envelope(row: &Row<'_>) -> cw_sqlite::rusqlite::Result<Message> {
     })
 }
 
-fn log_message(row: &Row<'_>) -> cw_sqlite::rusqlite::Result<LogMessage> {
+pub(super) fn log_message(row: &Row<'_>) -> cw_sqlite::rusqlite::Result<LogMessage> {
     let ack: bool = row.get(6)?;
     let delivered: Option<i64> = row.get(7)?;
     Ok(LogMessage {

@@ -1,14 +1,14 @@
 //! Group-scoped watch definitions, handovers, probe failures and reader leases.
 
 use cw_base::Error;
-use cw_sqlite::rusqlite::types::Type;
-use cw_sqlite::rusqlite::{Connection, OptionalExtension, Row, params};
+use cw_sqlite::rusqlite::{Connection, OptionalExtension, params};
 
 use crate::contract::{
-    GroupId, NewWatch, WatchEntry, WatchHandover, WatchLeaseStatus, WatchParticipant, WatchRole,
-    WatchState,
+    GroupId, NewWatch, WatchEntry, WatchHandover, WatchLeaseStatus, WatchRole, WatchState,
 };
 use crate::error;
+use crate::repository::watch::entry;
+use crate::repository::watch_reader::participant;
 
 /// SQL: an enabled watch in group `?1` names seat `?2`, and no stop or live lease blocks a notice
 /// at `?3`.
@@ -660,16 +660,6 @@ fn readers(conn: &Connection, group_id: &GroupId, now: i64) -> Result<WatchLease
     Ok(status)
 }
 
-fn participant(row: &Row<'_>) -> cw_sqlite::rusqlite::Result<WatchParticipant> {
-    Ok(WatchParticipant {
-        id: row.get(0)?,
-        seat: row.get(1)?,
-        pid: row.get(2)?,
-        heartbeat: row.get(3)?,
-        expires_at: row.get(4)?,
-    })
-}
-
 fn list(conn: &Connection, group_id: &GroupId) -> Result<Vec<WatchEntry>, Error> {
     let mut stmt = conn
         .prepare(
@@ -689,29 +679,4 @@ fn list(conn: &Connection, group_id: &GroupId) -> Result<Vec<WatchEntry>, Error>
         .map_err(error::sql)?
         .collect::<Result<_, _>>()
         .map_err(error::sql)
-}
-
-fn entry(row: &Row<'_>) -> cw_sqlite::rusqlite::Result<WatchEntry> {
-    let token: String = row.get(5)?;
-    let state = WatchState::parse(&token).ok_or_else(|| {
-        cw_sqlite::rusqlite::Error::FromSqlConversionFailure(
-            5,
-            Type::Text,
-            format!("unknown watch state `{token}`").into(),
-        )
-    })?;
-    Ok(WatchEntry {
-        recipient: row.get(0)?,
-        name: row.get(1)?,
-        command: row.get(2)?,
-        cwd: row.get(3)?,
-        every: row.get(4)?,
-        state,
-        added_by: row.get(6)?,
-        added_at: row.get(7)?,
-        last_read: row.get(8)?,
-        last_result: row.get(9)?,
-        remembered: row.get(10)?,
-        revision: row.get(11)?,
-    })
 }
