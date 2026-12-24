@@ -11,6 +11,13 @@ updated_date: 2026-12-23
 
 `formation-store` separates pure record shapes in `contract/` from SQLite and file mechanics in `driver/` and `repository/`, exposing stored state to callers only through `Store`, `Snapshot`, `Tx` and `scaffold`.
 
+**Contents**
+
+- [What it owns](#what-it-owns)
+- [Main modules](#main-modules)
+- [Dependencies](#dependencies)
+- [Entry points](#entry-points)
+
 ## What it owns
 
 `formation-store` owns Formation record contracts and transactional storage and may import `cw-base`, `cw-fs`, `cw-sqlite`, `time`, `serde`, `serde_json`, `sha2` and `thiserror`.
@@ -55,8 +62,21 @@ store.rs
 | `contract/` | Pure record shapes (`artifact`, `audit`, `card`, `duty`, `grant`, `group`, `handoff`, `home`, `message`, `redaction`, `request`, `roster`, `rule`, `watch`), `HookProvider`, `ADMIRAL`, home store constants and coordination/transfer/artifact/WAL-maintenance records (`HOME_DB_FILENAME`, `HOME_FORMAT_VERSION`, `HomeStoreInfo`, `HomeWalFileBytes`, `WalCheckpointMode`, `WalCheckpointFrames`, `WalMaintenanceOutcome`, `WalMaintenanceReport`, `CloseGroupMaintenance`, `CloseGroupOutcome`, `OpeningAttemptRecord`, `GroupSeatState`, `SeatBindResult`, `SeatHistoryEvent`, `SeatHistoryEntry`, `TransferKind`, `TransferAuthorization`, `TransferSession`, `SessionTransferOutcome`, `TransferRequest`, `TransferRecord`, `ArtifactRecord`, `ArtifactRef`, `ArtifactAttribution`, `ArtifactVisibility`, `ArtifactAccess`, `ArtifactVerification`, `HomeBackupManifest`, `HomeRestoreReport`) and identifier validators (`ArtifactId`, `ArtifactOperationId`, `ArtifactFileName`, `GroupId`, `OpeningAttempt`, `SessionId`, `identifier`, `bounded_identifier`, `artifact_id`, `artifact_operation_id`, `artifact_file_name`, `group_id`, `opening_attempt`, `session_id`, `is_valid_sha256_hex`). `contract/roster.rs` holds the one primary-plus-list workspace traversal that the owned and borrowed roster views share |
 | `driver/` | SQLite opening (`driver/sqlite/mod.rs`) with a bounded write lock wait (5 seconds by default, configurable on `HomeStore`) for both per-room `inbox.sqlite3` and per-home `formation.sqlite3`, schema version checks, ordered migrations under `driver/sqlite/schema/`, `PRAGMA synchronous=FULL` verification and WAL checkpoint helpers (`checkpoint_passive` via `cw_sqlite::Writer::connection()` and `checkpoint_truncate` via `cw_sqlite::Writer::checkpoint_truncate()`, documenting `cw-sqlite` 0.1.0 gaps: no passive checkpoint wrapper, no frame-count return from `checkpoint_truncate`, and no public `open_existing_writer`) |
 | `error.rs` | `Failure` enum mapping file, SQLite, missing-room/home, invalid-home-path, seat-folder, JSON-encoding, procedure-state (also used for roster position overflow), request-timestamp, scaffold, home/group fencing/format/plan/revision/lifecycle, seat-generation/retirement, cross-group conflict, transfer-authorization, artifact authorization/conflict/verification and backup/restore errors to `cw_base::Error` |
-| `repository/` | Per-record SQLite readers and writers behind `Snapshot`, `Tx`, `HomeSnapshot`, `HomeTx`, `GroupSnapshot` and `GroupTx`, legacy-room closure in `repository/room.rs`, group record and history rows in `repository/group.rs`, per-home multi-group persistence, single-group scoped coordination repositories, explicit cross-group transfers and bounded WAL maintenance (`wal_file_bytes`, `maintain_wal_passive`, `reclaim_idle_wal`) in `repository/home.rs` and `repository/home/`, durable verification artifact staging, private publication, integrity verification and manifest-backed home backup/restore in `repository/artifact.rs`, private `seat_dir` setup and `scaffold` file operations (including `lstat`-only `file_len`, bridging the `cw-fs` 0.1.1 gap where `inspect_file` returns no byte length). `RosterSeat::assigned_workspace_names` borrows the primary-first workspace list that the owned `assigned_workspaces` deduplicates |
+| `repository/` | Record readers and writers, legacy-room closure, group rows, per-home persistence, WAL maintenance, verification artifacts, seat folders and scaffold files. Each file is listed under [Repository contents](#repository-contents). |
 | `store.rs` | The `Store` facade for rooms (`open`, `create`, `read`, `read_strict`, `read_compat`, `is_closed`, `write`, `write_closing`, `room_names`, `seat_dir`) and the `HomeStore` facade for one versioned `formation.sqlite3` per home (`open`, `create`, `restore_home`, `with_lock_wait`, `root`, `db_path`, `preflight`, `check`, `wal_file_bytes`, `maintain_wal_passive`, `reclaim_idle_wal`, `open_group`, `close_group`, `read`, `read_strict`, `read_compat`, `write`, `write_group`, `save_artifact`, `verify_artifact`, `verify_group_artifacts`, `read_artifact_bytes`, `artifact_path`, `backup_home`) |
+
+### Repository contents
+
+| Part | Holds |
+| --- | --- |
+| Record access | Per-record SQLite readers and writers behind `Snapshot`, `Tx`, `HomeSnapshot`, `HomeTx`, `GroupSnapshot` and `GroupTx`. |
+| `repository/room.rs` | Legacy-room closure. |
+| `repository/group.rs` | Group record and history rows. |
+| `repository/home.rs` and `repository/home/` | Per-home multi-group persistence, single-group scoped coordination repositories, explicit cross-group transfers and bounded WAL maintenance (`wal_file_bytes`, `maintain_wal_passive`, `reclaim_idle_wal`). |
+| `repository/artifact.rs` | Durable verification artifact staging, private publication, integrity verification and manifest-backed home backup and restore. |
+| Seat folders and scaffold files | Private `seat_dir` setup and `scaffold` file operations, including `lstat`-only `file_len`, which bridges the `cw-fs` 0.1.1 gap where `inspect_file` returns no byte length. |
+
+`RosterSeat::assigned_workspace_names` borrows the primary-first workspace list that the owned `assigned_workspaces` deduplicates.
 
 ### Schema migrations
 
