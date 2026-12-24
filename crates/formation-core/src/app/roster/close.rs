@@ -190,7 +190,7 @@ pub(super) fn save_evidence(
             let bytes = formation_store::scaffold::read_owned(&path, MAX_INVENTORY_BYTES)?
                 .ok_or_else(|| refusal("close inventory file does not exist"))?;
             let inventory: Inventory = serde_json::from_slice(&bytes)
-                .map_err(|_| refusal("inventory file does not have the documented JSON fields"))?;
+                .map_err(|error| refusal(&format!("inventory file: {error}")))?;
             validate_inventory(&inventory, request.revision)?;
             ("close-inventory.json", bytes, CloseEvidenceKind::Inventory)
         }

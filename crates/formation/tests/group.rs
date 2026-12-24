@@ -7673,6 +7673,27 @@ fn a_group_closes_on_the_closers_confirmation_and_hands_off_to_its_successor() {
         write_inventory(&path, &inventory(wrong));
         home.refused_as(Some(OPENING), &save_args, b"", "group_close_refused");
     }
+    for (field, value, reason) in [
+        ("reconciled", None, "missing field `reconciled`"),
+        (
+            "evidence",
+            Some(json!("none")),
+            "invalid type: string \"none\"",
+        ),
+        ("notes", Some(json!([])), "unknown field `notes`"),
+    ] {
+        let mut document = inventory(confirmed.clone());
+        let fields = document.as_object_mut().unwrap();
+        match value {
+            Some(value) => fields.insert(field.to_owned(), value),
+            None => fields.remove(field),
+        };
+        write_inventory(&path, &document);
+        let out = home.run_as(Some(OPENING), &save_args, b"");
+        assert_eq!(out.status.code(), Some(1), "{field}: {out:?}");
+        let error = String::from_utf8(out.stderr).unwrap().replace("\\\"", "\"");
+        assert!(error.contains(reason), "{field}: {error}");
+    }
     let save = |document: &Value| {
         write_inventory(&path, document);
         let saved = home.ok_as(Some(OPENING), &save_args, b"");

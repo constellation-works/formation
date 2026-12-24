@@ -309,6 +309,56 @@ fn send_to_a_name_nobody_joined_lists_the_joined_seats() {
 }
 
 #[test]
+fn ack_takes_a_batch_and_handles_all_of_it_or_none() {
+    let group = Group::new();
+    group.ok("chief", &["join", "chief"]);
+    group.ok("captain", &["join", "captain"]);
+    for id in ["b-1", "b-2", "b-3"] {
+        group.ok("chief", &["send", "captain", "--id", id, "--body", "batch"]);
+    }
+    let waiting = || {
+        let inbox = group.ok("captain", &["inbox"]);
+        inbox["messages"].as_array().unwrap().len()
+    };
+
+    let refused = group.run("captain", &["ack", "1", "2", "9"]);
+    expect_refusal(&refused, "unknown_receipt", Some("receipt 9"));
+    assert_eq!(waiting(), 3);
+
+    let ack = group.ok("captain", &["ack", "1", "2", "3"]);
+    assert_eq!(
+        ack,
+        serde_json::json!({"acknowledged": null, "receipts": [1, 2, 3]})
+    );
+    assert_eq!(waiting(), 0);
+}
+
+#[test]
+fn send_reads_its_body_unchanged_from_standard_input() {
+    let group = Group::new();
+    group.ok("chief", &["join", "chief"]);
+    group.ok("captain", &["join", "captain"]);
+    let send = |id: &str, body: &[u8]| {
+        let mut command = group.command("chief");
+        command.args(["send", "captain", "--id", id, "--body-stdin"]);
+        support::output_with_input(&mut command, group.0.path(), body)
+    };
+
+    let text = "run `make ci`\nthen \"$HOME\"\n";
+    assert!(send("s-1", text.as_bytes()).status.success());
+    let inbox = group.ok("captain", &["inbox"]);
+    assert_eq!(inbox["messages"][0]["body"], text);
+
+    let long = vec![b'x'; 8193];
+    for (body, code) in [(&b"\xff"[..], 2), (&long, 2), (b" \n", 1)] {
+        let refused = send("s-2", body);
+        assert_eq!(refused.status.code(), Some(code));
+        let error: Value = serde_json::from_slice(&refused.stderr).unwrap();
+        assert_eq!(error["code"], "invalid_body");
+    }
+}
+
+#[test]
 fn who_lists_every_joined_seat_with_undelivered_unacknowledged_held_and_seen() {
     let group = Group::new();
     group.ok("chief", &["join", "chief"]);

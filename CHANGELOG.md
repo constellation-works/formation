@@ -8,6 +8,10 @@
   `away`. JSON has it as `recipient_state`, and `mail send` adds `recipient_seen`. `held` stays.
 - The watch reader tells a sender once when its mail lies unread for 10 minutes at a seat that
   is away, or for 60 minutes at one that is in a turn and shows no activity.
+- `mail ack` takes several receipts and acknowledges all or none. JSON lists them in `receipts`;
+  `acknowledged` stays the receipt when there is one, and is `null` for several.
+- `mail send --body-stdin` reads the message text from standard input.
+- `group close --inventory-file` says which field of the file is wrong.
 
 ## 0.7.0 - 2026-12-22
 
