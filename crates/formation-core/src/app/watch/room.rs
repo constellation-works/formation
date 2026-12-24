@@ -239,6 +239,20 @@ impl RoomTx<'_, '_> {
         self.0.messages().mark_watch(receipt, name, by)
     }
 
+    /// Whether `seat` is joined and not retired.
+    pub(super) fn active(&self, seat: &str) -> Result<bool, Error> {
+        Ok(self.0.seats().active_seen(seat)?.is_some())
+    }
+
+    pub(super) fn watches(&self) -> Result<Vec<WatchEntry>, Error> {
+        self.0.watch().list()
+    }
+
+    /// Whether `watch stop` ended the reading of this group's set.
+    pub(super) fn reading_stopped(&self, now: i64) -> Result<bool, Error> {
+        Ok(self.0.watch().readers(now)?.stopped_at.is_some())
+    }
+
     pub(super) fn put(&self, watch: &NewWatch<'_>) -> Result<bool, Error> {
         self.0.watch().put(watch)
     }

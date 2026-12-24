@@ -2,7 +2,7 @@
 title: Formation — Watch set design
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-22
+updated_date: 2026-12-24
 status: Accepted
 feature: watch
 doc_role: design
@@ -49,6 +49,8 @@ formation watch remove release --to <seat>
 
 `add` with a name that exists replaces that watch and keeps its remembered fingerprints. `remove` forgets them. A change takes effect at the reader's next pass, at most ten seconds later, and nothing restarts. Adding or replacing a watch for `general` requires the colonel's rank in the applied roster, as the `to` row says; the general's terminal can still remove such a watch with an explicit `--to general`.
 
+A seat may change another seat's watch, so a change is not silent. The seat that receives the watch and the seat that added it are each mailed one line that names the watch, the change and the seat that made it. The seat making the change gets none, and neither does `general`. Adding the same watch again changes nothing and mails nobody. Neither does removing a paused watch, or any watch after `watch stop`, because nothing was being read.
+
 ### Groups
 
 A watch command acts on one group, selected by the session's seat or `--group`. The set, the lease and the remembered fingerprints live in the group's records in `formation.sqlite3`, so nothing is shared between groups. Three rules follow from that:
@@ -70,7 +72,7 @@ A session from another group, an unbound session and a replaced session are refu
 
 Each lieutenant starts `formation watch run` in the background at the start of a shift. The first one reads and the others stand by, so the set is read for as long as any one of them is alive.
 
-A probe runs in the reader's environment, which may be another seat's shell. A probe that needs a tool or a token the reader lacks fails there, and that shows as `read failed` in the list and in the recipient's mail.
+A probe runs in the reader's environment, which may be another seat's shell. A probe that needs a tool or a token the reader lacks fails there, and that shows as `read failed` in the list. The recipient is mailed when the next read of that watch fails too.
 
 ### Seeing what is watched
 
@@ -101,7 +103,7 @@ Each seat gets the line once per stoppage. A seat that neither receives nor adde
 
 A probe prints one line per item as `<fingerprint><TAB><text>`. Exit 0 with no output reports a complete empty read. A non-zero exit reports a failed read.
 
-Exit 0 may carry a first line `!formation-watch-partial <warning>` without a tab before one or more usable item lines. The reader delivers new items and one failure notice per episode. A partial read cannot prove absence. `watch list` reports a partial result and `watch check` carries a JSON `warning` with the inspected items. A reader that predates partial results rejects the control line as invalid probe output.
+Exit 0 may carry a first line `!formation-watch-partial <warning>` without a tab before one or more usable item lines. The reader delivers new items and one failure notice per episode, from the second incomplete read in a row. The first one shows only in `watch list`, because many are gone at the next read. A partial read cannot prove absence. `watch list` reports a partial result and `watch check` carries a JSON `warning` with the inspected items. A reader that predates partial results rejects the control line as invalid probe output.
 
 `formation watch check -- <command>` runs the command once under the reader's limits and prints the parsed items, or the line that broke the contract. It hands nothing over and mails nobody, so a seat can test a script before adding it.
 
@@ -110,6 +112,8 @@ Exit 0 may carry a first line `!formation-watch-partial <warning>` without a tab
 Today a fingerprint that was sent once is never sent again. In this design a fingerprint missing from two successful reads in a row is forgotten, and if the item comes back it is mailed as new. A failed or partial read cannot age an unseen fingerprint. A fingerprint seen during a partial read clears its prior absence count. An item that flickers for a single complete read stays quiet.
 
 The cost falls on probes that list only part of a condition, because an unlisted item looks cleared. The shipped attention probe reads the first 20 items, so it changes to read them all.
+
+That probe's fingerprint is Orbit's item ID and the severity. Orbit's own fingerprint also covers the reason and the next command. In group g-27 one item whose suggested command alternated between two texts was mailed eight times.
 
 ### Watch mail is data
 

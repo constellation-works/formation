@@ -1,6 +1,7 @@
 //! Polling loop, transactional handover deduplication, and mail delivery for `formation watch`.
 
 use cw_base::Kind;
+use formation_store::contract::WatchEntry;
 use std::collections::HashSet;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -32,19 +33,26 @@ impl ProbeVerdict {
 
     pub(super) fn summary(&self) -> String {
         match self {
-            Self::Read(read) => {
-                let count = read.items.len();
-                let unit = if count == 1 { "item" } else { "items" };
-                let state = if read.warning.is_some() {
-                    "partial"
-                } else {
-                    "ok"
-                };
-                format!("{state}, {count} {unit}")
-            }
-            Self::Failed(_) => "read failed".to_owned(),
+            Self::Read(read) => rule::read_result(read.items.len(), read.warning.is_some()),
+            Self::Failed(_) => rule::READ_FAILED.to_owned(),
         }
     }
+}
+
+/// What a read has to tell that was not told before.
+#[derive(Default)]
+struct Changes {
+    items: Vec<Item>,
+    failures: Vec<Failure>,
+}
+
+/// What to do with an incomplete read that has not been reported yet.
+#[derive(Clone, Copy)]
+enum Failures {
+    /// Report it now.
+    Report,
+    /// Say nothing: many failures are gone at the next read.
+    AwaitRepeat,
 }
 
 enum MailEntry {
@@ -185,7 +193,10 @@ fn commit_report(
         tx.ensure_current(occupant)?;
         let caller_seat = occupant.seat.as_str();
 
-        let (mut new_items, new_failures) = collect_changes(tx, caller_seat, verdicts, now)?;
+        let Changes {
+            items: mut new_items,
+            failures: new_failures,
+        } = collect_changes(tx, caller_seat, verdicts, now)?;
         let total_new = new_items.len();
         let remaining = total_new.saturating_sub(rule::MAX_BATCH_ITEMS);
         new_items.truncate(rule::MAX_BATCH_ITEMS);
@@ -211,32 +222,47 @@ pub(super) fn operator_delivery_refusal(
     }
 }
 
+/// Mail what one read of `watch` changed, as the reader's seat `caller_seat`.
+///
+/// `watch` is the entry as it stood before this read, so its last result tells a first failure,
+/// which stays in `watch list`, from a repeated one, which is mailed.
 pub(super) fn send_changes(
     tx: &RoomTx<'_, '_>,
     caller_seat: &str,
-    recipient: &str,
-    added_by: &str,
-    probe_name: &str,
+    watch: &WatchEntry,
     verdict: &ProbeVerdict,
     now: i64,
 ) -> Result<bool, Error> {
+    let (recipient, added_by, probe_name) = (
+        watch.recipient.as_str(),
+        watch.added_by.as_str(),
+        watch.name.as_str(),
+    );
     if operator_delivery_refusal(tx, recipient, added_by)?.is_some() {
         return Ok(false);
     }
-    let mut new_items = Vec::new();
-    let mut new_failures = Vec::new();
+    let failures = if watch
+        .last_result
+        .as_deref()
+        .is_some_and(rule::was_incomplete)
+    {
+        Failures::Report
+    } else {
+        Failures::AwaitRepeat
+    };
+    let mut changes = Changes::default();
     collect_change(
         tx,
         recipient,
         probe_name,
         verdict,
+        failures,
         now,
-        &mut new_items,
-        &mut new_failures,
+        &mut changes,
     )?;
-    let mut entries = Vec::with_capacity(new_items.len() + new_failures.len());
-    entries.extend(new_items.into_iter().map(MailEntry::Item));
-    entries.extend(new_failures.into_iter().map(MailEntry::Failure));
+    let mut entries = Vec::with_capacity(changes.items.len() + changes.failures.len());
+    entries.extend(changes.items.into_iter().map(MailEntry::Item));
+    entries.extend(changes.failures.into_iter().map(MailEntry::Failure));
 
     if entries.is_empty() {
         return Ok(false);
@@ -268,9 +294,8 @@ fn collect_changes(
     target_seat: &str,
     verdicts: &[(&str, ProbeVerdict)],
     now: i64,
-) -> Result<(Vec<Item>, Vec<Failure>), Error> {
-    let mut new_items = Vec::new();
-    let mut new_failures = Vec::new();
+) -> Result<Changes, Error> {
+    let mut changes = Changes::default();
 
     for (probe_name, verdict) in verdicts {
         collect_change(
@@ -278,13 +303,13 @@ fn collect_changes(
             target_seat,
             probe_name,
             verdict,
+            Failures::Report,
             now,
-            &mut new_items,
-            &mut new_failures,
+            &mut changes,
         )?;
     }
 
-    Ok((new_items, new_failures))
+    Ok(changes)
 }
 
 fn collect_change(
@@ -292,9 +317,9 @@ fn collect_change(
     target_seat: &str,
     probe_name: &str,
     verdict: &ProbeVerdict,
+    failures: Failures,
     now: i64,
-    new_items: &mut Vec<Item>,
-    new_failures: &mut Vec<Failure>,
+    changes: &mut Changes,
 ) -> Result<(), Error> {
     let failure = match verdict {
         ProbeVerdict::Read(read) => {
@@ -302,7 +327,7 @@ fn collect_change(
             let handed = reconcile_remembered(tx, target_seat, probe_name, &read.items, complete)?;
             for line in &read.items {
                 if !handed.contains(&line.fingerprint) {
-                    new_items.push(Item {
+                    changes.items.push(Item {
                         probe: probe_name.to_owned(),
                         fingerprint: line.fingerprint.clone(),
                         text: line.text.clone(),
@@ -314,8 +339,10 @@ fn collect_change(
         ProbeVerdict::Failed(error) => Some(error),
     };
     if let Some(error) = failure {
-        if tx.record_failure(target_seat, probe_name, error, now)? {
-            new_failures.push(Failure {
+        if matches!(failures, Failures::Report)
+            && tx.record_failure(target_seat, probe_name, error, now)?
+        {
+            changes.failures.push(Failure {
                 probe: probe_name.to_owned(),
                 error: error.clone(),
             });

@@ -147,15 +147,7 @@ impl<'a> Reader<'a> {
                 return Ok(false);
             }
             if tx.record_read(watch, now, &verdict.summary())? {
-                return send_changes(
-                    tx,
-                    &self.occupant.seat,
-                    &watch.recipient,
-                    &watch.added_by,
-                    &watch.name,
-                    verdict,
-                    now,
-                );
+                return send_changes(tx, &self.occupant.seat, watch, verdict, now);
             }
             Ok(false)
         })?;

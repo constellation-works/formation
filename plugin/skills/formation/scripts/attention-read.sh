@@ -4,6 +4,9 @@
 #
 #   <fingerprint><TAB><kind> | <severity> | <id> | <reason> | <next command>
 #
+# The fingerprint is Orbit's item id and the severity, so an item is mailed again when its
+# severity changes or it comes back, and not when only its reason or next command does.
+#
 # Usage: attention-read.sh hm_<owner>/ws_<name>
 #
 # Both reads are pinned to the selector's owner host. This probe holds no Operator
@@ -299,6 +302,19 @@ def next_command(item: dict) -> str:
     return "-"
 
 
+def item_key(item: dict) -> str:
+    """What the watch remembers: the item and its severity.
+
+    Orbit's own fingerprint also covers the reason and the next command, so an item
+    whose suggested command alternates would be mailed at every change.
+    """
+    ident = one_line(str(item.get("id") or ""))
+    if not ident:
+        return one_line(str(item.get("fingerprint") or ""))
+    severity = one_line(str(item.get("severity") or "")).lower()
+    return f"{ident}:{severity}" if severity else ident
+
+
 def main() -> None:
     selector = sys.argv[1]
     owner = owner_host(selector)
@@ -329,7 +345,7 @@ def main() -> None:
             continue
         if warning and item.get("kind") == "ci_red":
             continue
-        fp = one_line(str(item.get("fingerprint") or item.get("id") or ""))
+        fp = item_key(item)
         if not fp or fp in seen:
             continue
         seen.add(fp)
@@ -347,7 +363,7 @@ def main() -> None:
         print(f"!formation-watch-partial {warning}")
 
     for item in merged:
-        fp = one_line(str(item.get("fingerprint") or item.get("id") or ""))
+        fp = item_key(item)
         kind = clean_field(str(item.get("kind") or "-")) or "-"
         severity = clean_field(str(item.get("severity") or "-")) or "-"
         ident = clean_field(item_id(item)) or "-"

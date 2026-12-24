@@ -923,6 +923,7 @@ import sys
 from pathlib import Path
 
 mode = Path("{mode_display}").read_text().strip()
+flipped = mode == "flipped"
 if mode == "fail":
     sys.stderr.write("owner unreachable\nsecond diagnostic line\n")
     sys.exit(1)
@@ -948,18 +949,18 @@ else:
     items = [
         {{
             "id": "att_warn_1",
-            "fingerprint": "fp_med_1",
+            "fingerprint": "fp_med_2" if flipped else "fp_med_1",
             "kind": "pilot_warning",
             "severity": "medium",
             "refs": {{"task_id": "TASK-12"}},
-            "reason": "criterion lacks an observable check",
+            "reason": "another reason" if flipped else "criterion lacks an observable check",
             "next": {{"command": "orbit --workspace ws_demo task repilot TASK-12"}},
         }},
         {{
             "id": "att_ci_1",
-            "fingerprint": "fp_high_1",
+            "fingerprint": "fp_high_2" if flipped else "fp_high_1",
             "kind": "ci_red",
-            "severity": "high",
+            "severity": "critical" if flipped else "high",
             "refs": {{"run_id": "98765"}},
             "reason": "ci failure with a very long reason " + ("x" * 120),
             "next": {{"command": "orbit tool run github.run.view --input '{{\"run\":\"98765\"}}'"}},
@@ -983,11 +984,15 @@ print(json.dumps({{"items": items}}))
     };
     let script = repo_root().join("plugin/skills/formation/scripts/attention-read.sh");
 
-    let ok_out = Command::new(&script)
-        .arg("hm_host/ws_demo")
-        .env("PATH", &path_env)
-        .output()
-        .unwrap();
+    let read = || {
+        Command::new(&script)
+            .arg("hm_host/ws_demo")
+            .env("PATH", &path_env)
+            .output()
+            .unwrap()
+    };
+
+    let ok_out = read();
     assert!(
         ok_out.status.success(),
         "{}",
@@ -1012,18 +1017,21 @@ print(json.dumps({{"items": items}}))
     }
     assert_eq!(
         lines[0],
-        "fp_crit_1\treview_waiting | critical | TASK-7 | critical review waiting \
+        "att_review_1:critical\treview_waiting | critical | TASK-7 | critical review waiting \
          | orbit task show TASK-7"
     );
-    assert!(lines[1].starts_with("fp_high_1\tci_red | high | 98765 | "));
-    assert!(lines[2].starts_with("fp_med_1\tpilot_warning | medium | TASK-12 | "));
+    assert!(lines[1].starts_with("att_ci_1:high\tci_red | high | 98765 | "));
+    assert!(lines[2].starts_with("att_warn_1:medium\tpilot_warning | medium | TASK-12 | "));
+
+    // Another reason keeps an item's fingerprint; another severity changes it.
+    fs::write(&mode_file, "flipped").unwrap();
+    let flipped_out = read();
+    let flipped = String::from_utf8(flipped_out.stdout).unwrap();
+    assert!(flipped.contains("att_warn_1:medium\tpilot_warning | medium | TASK-12 | another"));
+    assert!(flipped.contains("att_ci_1:critical\tci_red | critical | "));
 
     fs::write(&mode_file, "fail").unwrap();
-    let fail_out = Command::new(&script)
-        .arg("hm_host/ws_demo")
-        .env("PATH", &path_env)
-        .output()
-        .unwrap();
+    let fail_out = read();
     assert!(!fail_out.status.success());
     assert!(fail_out.stdout.is_empty());
     let fail_err = String::from_utf8(fail_out.stderr).unwrap();
@@ -1089,12 +1097,12 @@ if query.get("severity") == "critical":
             "next": {{"command": "orbit task show TASK-99"}},
         }},
         {{
-            "id": "att_dup",
-            "fingerprint": "fp_item_01",
+            "id": "att_03",
+            "fingerprint": "fp_item_03",
             "kind": "notice_open",
             "severity": "critical",
             "refs": {{"notice_id": "N-1"}},
-            "reason": "duplicate fingerprint should be deduplicated",
+            "reason": "duplicate item should be deduplicated",
             "next": {{"command": "orbit notice list"}},
         }},
     ]
@@ -1437,7 +1445,7 @@ else:
         lines.next(),
         Some("!formation-watch-partial incomplete CI read: Orbit CI source unavailable")
     );
-    assert!(lines.next().unwrap().starts_with("fp_item_26\tblocked | "));
+    assert!(lines.next().unwrap().starts_with("att_26:high\tblocked | "));
     assert_eq!(lines.next(), None);
 
     let mut check = formation();
@@ -1448,7 +1456,7 @@ else:
     let checked = support::output_with_input(&mut check, temp.path(), b"");
     assert!(checked.status.success(), "{checked:?}");
     let checked: serde_json::Value = serde_json::from_slice(&checked.stdout).unwrap();
-    assert_eq!(checked["items"][0]["fingerprint"], "fp_item_26");
+    assert_eq!(checked["items"][0]["fingerprint"], "att_26:high");
     assert_eq!(
         checked["warning"],
         "incomplete CI read: Orbit CI source unavailable"
@@ -1513,7 +1521,7 @@ else:
     assert_eq!(returned["expired"], false);
     let items = returned["items"].as_array().unwrap();
     assert_eq!(items.len(), 1);
-    assert_eq!(items[0]["fingerprint"], "fp_item_25");
+    assert_eq!(items[0]["fingerprint"], "att_25:high");
 
     fs::write(&mode_file, "complete_seed_ci").unwrap();
     let seed = wait_once();
@@ -1539,7 +1547,7 @@ else:
     fs::write(&mode_file, "partial_ci").unwrap();
     let partial = wait_once();
     assert_eq!(partial["items"].as_array().unwrap().len(), 1);
-    assert_eq!(partial["items"][0]["fingerprint"], "fp_item_26");
+    assert_eq!(partial["items"][0]["fingerprint"], "att_26:high");
     assert_eq!(partial["failed"].as_array().unwrap().len(), 1);
     assert_eq!(partial["failed"][0]["error"], checked["warning"]);
     for _ in 0..2 {
@@ -1651,8 +1659,8 @@ print(json.dumps({{
     let stdout = String::from_utf8(out.stdout).unwrap();
     let lines: Vec<&str> = stdout.lines().collect();
     assert_eq!(lines.len(), 2, "expected the owner's two items: {stdout}");
-    assert!(lines[0].starts_with("fp_review_1\treview_waiting | critical | TASK-7 | "));
-    assert!(lines[1].starts_with("fp_blocked_1\tblocked | high | TASK-3 | "));
+    assert!(lines[0].starts_with("att_review_1:critical\treview_waiting | critical | TASK-7 | "));
+    assert!(lines[1].starts_with("att_blocked_1:high\tblocked | high | TASK-3 | "));
 
     let queries = read_queries(&queries_file);
     assert_eq!(queries.len(), 2);
@@ -1762,7 +1770,7 @@ print(json.dumps({{
     let lines: Vec<&str> = stdout.lines().collect();
     assert_eq!(lines.len(), 1, "expected the owner's finding: {stdout}");
     assert!(
-        lines[0].starts_with("fp_blocked_1\tblocked | high | TASK-3 | "),
+        lines[0].starts_with("att_blocked_1:high\tblocked | high | TASK-3 | "),
         "{stdout}"
     );
 
