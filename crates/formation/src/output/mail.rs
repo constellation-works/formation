@@ -76,6 +76,7 @@ fn payload(out: &Outcome) -> Value {
             "rebound": replaced_session.is_some(),
             "replaced_session": replaced_session,
         }),
+        Outcome::Left { group, seat } => json!({"group": group, "seat": seat}),
         Outcome::Seats(seats) => json!({"seats": seats}),
         Outcome::Sent {
             id,
@@ -126,6 +127,7 @@ fn write_human(out: &mut impl Write, outcome: &Outcome) -> io::Result<()> {
             ),
             None => writeln!(out, "Joined group {group} as {seat}"),
         },
+        Outcome::Left { group, seat } => writeln!(out, "Left seat {seat} in group {group}"),
         Outcome::Seats(_) => unreachable!("rendered with the seat table"),
         Outcome::Sent {
             id,

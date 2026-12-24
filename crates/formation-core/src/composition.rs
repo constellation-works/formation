@@ -760,7 +760,8 @@ fn compose_home_caller(
             None => {
                 if require_caller || as_seat.is_some() {
                     return Err(ComposeError::UnauthorizedSession(format!(
-                        "session is not bound to an active seat in group `{group}`"
+                        "session is not bound to an active seat in group `{group}`; if another \
+                         session took its seat over, the group's colonel settles who holds it"
                     ))
                     .into());
                 }

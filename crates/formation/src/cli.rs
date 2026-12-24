@@ -78,7 +78,7 @@ pub(crate) const NOUNS: &[(&str, &[Group<'_>])] = &[
         &[
             Group {
                 heading: "Join",
-                commands: &["join", "who"],
+                commands: &["join", "leave", "who"],
             },
             Group {
                 heading: "Send",

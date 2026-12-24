@@ -16,8 +16,8 @@ use serde_json::{Value, json};
 use std::process::Stdio;
 use std::time::Duration;
 
-use support::bare_group;
 use support::general::{COLONEL, Home, LIEUTENANT, general_row, json_of, refused};
+use support::{bare_group, staffed};
 
 #[test]
 fn only_the_colonel_mails_the_general_and_he_reads_and_acknowledges_it() {
@@ -851,4 +851,90 @@ fn group_mail_uses_general_operator_mailbox_and_enforces_direct_answer_rule() {
             .any(|thread| thread["count"] == 2),
         "{log}"
     );
+}
+
+#[test]
+fn a_session_leaves_only_its_own_seat_outside_the_roster_and_then_joins_elsewhere() {
+    let home = Home::new();
+    home.apply_roster("trial");
+    staffed::join(&home.dir(), "trial", "stray", Some("stray-session"));
+    staffed::join(&home.dir(), "other", "keeper", Some("keeper-session"));
+    let run = |session: &str, args: &[&str]| {
+        let mut command = home.command(Some(session));
+        command.args(args).env("FORMATION_FORMAT", "json");
+        support::SpawnedChild::spawn(&mut command).wait_within(Duration::from_secs(10))
+    };
+    let ok = |session: &str, args: &[&str]| -> Value {
+        let out = run(session, args);
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    let refused = |session: &str, args: &[&str], code: &str, text: &str| {
+        let out = run(session, args);
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {out:?}");
+        let error: Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(error["code"], code, "{error}");
+        assert!(error["error"].as_str().unwrap().contains(text), "{error}");
+    };
+    let leave = ["mail", "leave"];
+    let move_on = ["mail", "join", "stray", "--group", "other"];
+
+    refused(
+        "stray-session",
+        &move_on,
+        "cross_group_conflict",
+        "formation mail leave",
+    );
+    refused(LIEUTENANT, &leave, "seat_on_roster", "seat lieutenant");
+    for args in [
+        &["mail", "leave", "--as", "stray"][..],
+        &["mail", "leave", "--as", "lieutenant", "--group", "trial"],
+    ] {
+        let out = run("keeper-session", args);
+        assert!(!out.status.success(), "{args:?}: {out:?}");
+    }
+    // A session replaced on a roster seat holds nothing, and its successor keeps the seat.
+    ok(
+        "successor-session",
+        &["mail", "join", "lieutenant", "--group", "trial"],
+    );
+    let in_trial = ["mail", "leave", "--group", "trial"];
+    refused(
+        LIEUTENANT,
+        &in_trial,
+        "unauthorized_session",
+        "the group's colonel settles who holds it",
+    );
+    refused(
+        "successor-session",
+        &leave,
+        "seat_on_roster",
+        "its colonel hands it over",
+    );
+    ok("stray-session", &["watch", "add", "ci", "--", "true"]);
+    refused(
+        "stray-session",
+        &leave,
+        "seat_obligations",
+        "watches targeting seat: ci",
+    );
+    let removed = run("stray-session", &["watch", "remove", "ci"]);
+    assert!(removed.status.success(), "{removed:?}");
+
+    let left = ok("stray-session", &leave);
+    assert_eq!(left, json!({"group": "trial", "seat": "stray"}));
+    let event = home.audit().pop().unwrap();
+    assert_eq!(
+        (&event["command"], &event["target"], &event["status"]),
+        (&json!("mail leave"), &json!("stray"), &json!("success"))
+    );
+    assert!(!run("stray-session", &leave).status.success());
+
+    assert_eq!(ok("stray-session", &move_on)["group"], "other");
+    // The seat kept its history: joined, left and joined again.
+    let again = ok(
+        "next-session",
+        &["mail", "join", "stray", "--group", "trial"],
+    );
+    assert_eq!(again["generation"], 3);
 }

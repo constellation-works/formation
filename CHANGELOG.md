@@ -12,6 +12,8 @@
   `acknowledged` stays the receipt when there is one, and is `null` for several.
 - `mail send --body-stdin` reads the message text from standard input.
 - `group close --inventory-file` says which field of the file is wrong.
+- `mail leave` gives up a session's own seat when that seat is not on the roster, so the session
+  can join another group.
 
 ## 0.7.0 - 2026-12-22
 
