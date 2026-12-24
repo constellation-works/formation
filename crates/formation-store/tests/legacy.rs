@@ -174,7 +174,8 @@ fn a_pre_input_audit_event_remains_readable() -> Result<(), serde_json::Error> {
 }
 
 #[test]
-fn upgrade_retains_seats_and_pending_receipts() -> Result<(), Box<dyn std::error::Error>> {
+fn unversioned_room_read_requires_private_mode_and_exposes_seats_and_pending_mail()
+-> Result<(), Box<dyn std::error::Error>> {
     let root = cw_testkit::TempRoot::new("FORMATION")?;
     let path = root.path().join("inbox.sqlite3");
     let old = cw_sqlite::rusqlite::Connection::open(&path)?;
@@ -1744,7 +1745,8 @@ fn upgrade_v9_home_database_protects_pending_replacement_against_incumbent()
 }
 
 #[test]
-fn upgrade_to_the_watch_set_retains_mail_and_handovers() -> Result<(), Box<dyn std::error::Error>> {
+fn a_version_seven_room_reads_empty_watch_list_and_retains_unread_mail()
+-> Result<(), Box<dyn std::error::Error>> {
     let root = cw_testkit::TempRoot::new("FORMATION")?;
     let store = seed_room(
         root.path(),
@@ -1774,7 +1776,8 @@ fn upgrade_to_the_watch_set_retains_mail_and_handovers() -> Result<(), Box<dyn s
 }
 
 #[test]
-fn upgrade_to_the_reader_retains_existing_watch_rows() -> Result<(), Box<dyn std::error::Error>> {
+fn a_version_eight_room_reads_watch_rows_with_no_reader_without_migrating()
+-> Result<(), Box<dyn std::error::Error>> {
     let root = cw_testkit::TempRoot::new("FORMATION")?;
     let store = seed_room(
         root.path(),
@@ -1805,7 +1808,8 @@ fn upgrade_to_the_reader_retains_existing_watch_rows() -> Result<(), Box<dyn std
 }
 
 #[test]
-fn upgrade_keeps_binding_without_granting_a_wake() -> Result<(), Box<dyn std::error::Error>> {
+fn a_version_nine_room_reads_session_binding_and_unread_mail()
+-> Result<(), Box<dyn std::error::Error>> {
     let root = cw_testkit::TempRoot::new("FORMATION")?;
     let session = SessionId::try_new("receiver")?;
     let store = seed_room(
@@ -1831,7 +1835,7 @@ fn upgrade_keeps_binding_without_granting_a_wake() -> Result<(), Box<dyn std::er
 }
 
 #[test]
-fn upgrade_to_watch_absence_retains_handovers_with_zero_missed_reads()
+fn a_version_eleven_room_reads_watch_handover_count_without_migrating()
 -> Result<(), Box<dyn std::error::Error>> {
     let root = cw_testkit::TempRoot::new("FORMATION")?;
     let store = seed_room(
@@ -1865,7 +1869,8 @@ fn upgrade_to_watch_absence_retains_handovers_with_zero_missed_reads()
 }
 
 #[test]
-fn upgrade_to_hook_waiter_retains_mail_and_seat_links() -> Result<(), Box<dyn std::error::Error>> {
+fn a_version_twelve_room_reads_seat_binding_and_unread_mail_without_migrating()
+-> Result<(), Box<dyn std::error::Error>> {
     let root = cw_testkit::TempRoot::new("FORMATION")?;
     let session = SessionId::try_new("claude-receiver")?;
     let store = seed_room(
@@ -1901,7 +1906,8 @@ fn upgrade_to_hook_waiter_retains_mail_and_seat_links() -> Result<(), Box<dyn st
 }
 
 #[test]
-fn upgrade_to_roster_preserves_room_records() -> Result<(), Box<dyn std::error::Error>> {
+fn a_version_thirteen_room_reads_empty_roster_and_existing_records()
+-> Result<(), Box<dyn std::error::Error>> {
     let root = cw_testkit::TempRoot::new("FORMATION")?;
     let session = SessionId::try_new("session")?;
     let store = seed_room(
@@ -1932,7 +1938,8 @@ fn upgrade_to_roster_preserves_room_records() -> Result<(), Box<dyn std::error::
 }
 
 #[test]
-fn upgrade_to_grant_preserves_room_records() -> Result<(), Box<dyn std::error::Error>> {
+fn a_version_fourteen_room_reads_empty_grants_and_existing_records()
+-> Result<(), Box<dyn std::error::Error>> {
     let root = cw_testkit::TempRoot::new("FORMATION")?;
     let session = SessionId::try_new("grant-session")?;
     let store = seed_room(
@@ -1962,7 +1969,8 @@ fn upgrade_to_grant_preserves_room_records() -> Result<(), Box<dyn std::error::E
 }
 
 #[test]
-fn upgrade_to_request_preserves_room_records() -> Result<(), Box<dyn std::error::Error>> {
+fn a_version_fifteen_room_reads_empty_requests_and_existing_records_without_migrating()
+-> Result<(), Box<dyn std::error::Error>> {
     let root = cw_testkit::TempRoot::new("FORMATION")?;
     let store = seed_room(
         root.path(),
@@ -1992,7 +2000,7 @@ fn upgrade_to_request_preserves_room_records() -> Result<(), Box<dyn std::error:
 }
 
 #[test]
-fn request_history_upgrade_reads_version_sixteen_before_and_after_write()
+fn a_version_sixteen_room_reads_request_with_empty_overturned_and_default_binds()
 -> Result<(), Box<dyn std::error::Error>> {
     let root = cw_testkit::TempRoot::new("FORMATION")?;
     let store = seed_room(
@@ -2022,7 +2030,7 @@ fn request_history_upgrade_reads_version_sixteen_before_and_after_write()
 }
 
 #[test]
-fn room_close_upgrades_version_eighteen_after_reading_it_as_active()
+fn a_version_eighteen_room_reads_as_active_without_migrating()
 -> Result<(), Box<dyn std::error::Error>> {
     let root = cw_testkit::TempRoot::new("FORMATION")?;
     let store = seed_room(
@@ -2050,7 +2058,7 @@ fn room_close_upgrades_version_eighteen_after_reading_it_as_active()
 }
 
 #[test]
-fn a_release_nineteen_room_gains_the_admiral_seat_on_its_next_write()
+fn a_release_nineteen_room_keeps_existing_admiral_binding_and_plain_mail_on_read()
 -> Result<(), Box<dyn std::error::Error>> {
     let root = cw_testkit::TempRoot::new("FORMATION")?;
     let session = SessionId::try_new("taken-admiral")?;
@@ -2121,7 +2129,7 @@ fn a_new_room_has_the_admiral_seat_from_the_start() -> Result<(), Box<dyn std::e
 }
 
 #[test]
-fn a_release_twenty_two_room_upgrades_for_request_mail_and_keeps_plain_mail()
+fn a_release_twenty_two_room_reads_plain_mail_without_request_links()
 -> Result<(), Box<dyn std::error::Error>> {
     let root = cw_testkit::TempRoot::new("FORMATION")?;
     let store = seed_room(
@@ -2146,7 +2154,7 @@ fn a_release_twenty_two_room_upgrades_for_request_mail_and_keeps_plain_mail()
 }
 
 #[test]
-fn upgrade_admits_antigravity_without_granting_a_codex_wake()
+fn a_version_twenty_four_room_reads_codex_seat_binding_without_migrating()
 -> Result<(), Box<dyn std::error::Error>> {
     let root = cw_testkit::TempRoot::new("FORMATION")?;
     let session = SessionId::try_new("receiver")?;
@@ -2191,7 +2199,7 @@ fn upgrade_admits_antigravity_without_granting_a_codex_wake()
 }
 
 #[test]
-fn a_release_twenty_five_room_upgrades_for_rules_and_keeps_grants()
+fn a_release_twenty_five_room_reads_empty_rules_and_keeps_grants()
 -> Result<(), Box<dyn std::error::Error>> {
     let root = cw_testkit::TempRoot::new("FORMATION")?;
     let store = seed_room(
@@ -2364,7 +2372,7 @@ fn an_audit_event_names_a_request_and_rows_without_one_still_read() -> Result<()
 }
 
 #[test]
-fn a_release_twenty_eight_room_reads_without_migrating_and_backfills_seat_workspaces()
+fn a_release_twenty_eight_room_reads_seat_workspace_without_migrating()
 -> Result<(), Box<dyn std::error::Error>> {
     let root = cw_testkit::TempRoot::new("FORMATION")?;
     let store = seed_room(
