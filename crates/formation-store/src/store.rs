@@ -1,5 +1,5 @@
-//! Owns the room facade over snapshots and transactions and may import contract, driver, error,
-//! repository, cw-base, cw-fs and cw-sqlite.
+//! Owns the store facades over read-only legacy room snapshots and home transactions and may
+//! import contract, driver, error, repository, cw-base, cw-fs and cw-sqlite.
 
 use cw_base::Error;
 use std::path::{Component, Path, PathBuf};
@@ -14,12 +14,12 @@ use crate::contract::{
 use crate::driver::sqlite;
 use crate::error::Failure;
 use crate::repository::{
-    GroupTx, HomeSnapshot, HomeTx, Snapshot, SnapshotReader, Tx, artifact, group, home,
+    GroupTx, HomeSnapshot, HomeTx, Snapshot, SnapshotReader, artifact, group, home,
 };
 
 const DEFAULT_HOME_LOCK_WAIT: Duration = Duration::from_secs(5);
 
-/// A private, same-user local room or versioned group store.
+/// A private, same-user local legacy room opened read-only.
 pub struct Store {
     root: PathBuf,
 }
@@ -38,45 +38,9 @@ impl Store {
         })
     }
 
-    /// Open an existing private room or create it with owner-only permissions.
-    pub fn create(root: &Path) -> Result<Self, Error> {
-        if !cw_fs::inspect_dir(root).map_err(Failure::from)? {
-            cw_fs::create_private_dir(root).map_err(Failure::from)?;
-            let _ = cw_fs::inspect_dir(root).map_err(Failure::from)?;
-        }
-        Ok(Self {
-            root: root.to_owned(),
-        })
-    }
-
     /// List room directory entries under the supplied rooms root without creating it.
     pub fn room_names(rooms: &Path) -> Result<Vec<String>, Error> {
         cw_fs::list(rooms).map_err(|error| Failure::from(error).into())
-    }
-
-    /// Create the seat's private folder in this room if missing and return its absolute path.
-    ///
-    /// The seat name must already be a valid identifier. Existing contents are never touched.
-    pub fn seat_dir(&self, seat: &str) -> Result<PathBuf, Error> {
-        crate::repository::seat_dir::ensure(&self.root, seat).map_err(Into::into)
-    }
-
-    /// Open one committed snapshot.
-    pub fn read(&self) -> Result<Snapshot, Error> {
-        let reader = sqlite::open(&self.root).read().map_err(Failure::from)?;
-        Ok(Snapshot {
-            reader: SnapshotReader::Room(reader),
-        })
-    }
-
-    /// Open one committed snapshot without creating or updating WAL sidecars.
-    pub fn read_strict(&self) -> Result<Snapshot, Error> {
-        let reader = sqlite::open(&self.root)
-            .read_strict()
-            .map_err(Failure::from)?;
-        Ok(Snapshot {
-            reader: SnapshotReader::Room(reader),
-        })
     }
 
     /// Open one committed read-only compatibility snapshot without migrating it.
@@ -120,54 +84,6 @@ impl Store {
     /// Whether this room is closed. Creates and changes no file when the sidecars are intact.
     pub fn is_closed(&self) -> Result<bool, Error> {
         Ok(self.read_compat()?.closure()?.is_some())
-    }
-
-    /// Refuse a closed room. A room not created yet, or one the reader refuses, passes: it is the
-    /// writer's to create or report.
-    pub fn require_open(&self) -> Result<(), Error> {
-        if matches!(self.is_closed(), Ok(true)) {
-            return Err(Failure::RoomClosed.into());
-        }
-        Ok(())
-    }
-
-    /// Commit one legacy room operation atomically; application refusals roll it back.
-    ///
-    /// Refuses a closed room before it opens the database for writing: closing a writer can
-    /// move the write-ahead log into the main file even when nothing was committed.
-    pub fn write<T>(&self, apply: impl FnOnce(&Tx<'_>) -> Result<T, Error>) -> Result<T, Error> {
-        self.require_open()?;
-        self.write_closing(|tx| {
-            if tx.closure()?.is_some() {
-                return Err(Failure::RoomClosed.into());
-            }
-            apply(tx)
-        })
-    }
-
-    /// Commit the operation that closes this room, or the audit of a committed operation.
-    ///
-    /// Unlike [`Store::write`], it accepts a closed room. Every other writer uses `write`.
-    pub fn write_closing<T>(
-        &self,
-        apply: impl FnOnce(&Tx<'_>) -> Result<T, Error>,
-    ) -> Result<T, Error> {
-        self.write_raw(|conn| apply(&Tx { conn }))
-    }
-
-    fn write_raw<T>(
-        &self,
-        apply: impl FnOnce(&cw_sqlite::rusqlite::Connection) -> Result<T, Error>,
-    ) -> Result<T, Error> {
-        struct Abort(Error);
-        impl From<cw_sqlite::Error> for Abort {
-            fn from(error: cw_sqlite::Error) -> Self {
-                Self(Failure::from(error).into())
-            }
-        }
-        sqlite::open(&self.root)
-            .write(|conn| apply(conn).map_err(Abort))
-            .map_err(|error| error.0)
     }
 }
 

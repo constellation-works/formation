@@ -1,11 +1,10 @@
 //! Room grant queries and row mapping.
 
 use cw_base::Error;
-use cw_sqlite::rusqlite::{Connection, OptionalExtension, Row, params};
+use cw_sqlite::rusqlite::{Connection, Row};
 
 use crate::contract::{
-    GrantEffect, GrantLifetime, GrantOrigin, GrantRecord, GrantTargetKind, HouseClass, NewGrant,
-    RevokeStatus,
+    GrantEffect, GrantLifetime, GrantOrigin, GrantRecord, GrantTargetKind, HouseClass,
 };
 use crate::error;
 
@@ -59,135 +58,6 @@ impl GrantRead<'_> {
             return Ok(Vec::new());
         }
         house_classes(self.conn)
-    }
-}
-
-/// Mutate room grants inside a write transaction.
-pub struct GrantMut<'a> {
-    pub(crate) conn: &'a Connection,
-}
-
-impl GrantMut<'_> {
-    /// Active (non-revoked) grants ordered by id ascending.
-    pub fn active(&self) -> Result<Vec<GrantRecord>, Error> {
-        GrantRead {
-            conn: self.conn,
-            available: true,
-            house: true,
-        }
-        .active()
-    }
-
-    /// Classes the house grants file added, ordered by name.
-    pub fn house_classes(&self) -> Result<Vec<HouseClass>, Error> {
-        house_classes(self.conn)
-    }
-
-    /// Replace the classes the house grants file added.
-    pub fn replace_house_classes(&self, classes: &[HouseClass]) -> Result<(), Error> {
-        self.conn
-            .execute("DELETE FROM room_house_catalog", [])
-            .map_err(error::sql)?;
-        for class in classes {
-            self.conn
-                .execute(
-                    "INSERT INTO room_house_catalog(name, covers, holder, note)
-                     VALUES (?1, ?2, ?3, ?4)",
-                    params![class.name, class.covers, class.holder, class.note],
-                )
-                .map_err(error::sql)?;
-        }
-        Ok(())
-    }
-
-    /// Revoke every active house entry and return how many there were.
-    pub fn revoke_house(&self, revoked_by: Option<&str>, revoked_at: i64) -> Result<usize, Error> {
-        self.conn
-            .execute(
-                "UPDATE room_grant SET revoked_at = ?1, revoked_by = ?2
-                  WHERE origin = 'house_file' AND revoked_at IS NULL",
-                params![revoked_at, revoked_by],
-            )
-            .map_err(error::sql)
-    }
-
-    /// Insert a new grant or withhold and return the stored record.
-    pub fn insert(&self, entry: &NewGrant<'_>) -> Result<GrantRecord, Error> {
-        self.conn
-            .execute(
-                "INSERT INTO room_grant(
-                    effect, target_kind, target, class, workspace, limit_text,
-                    lifetime, source, entered_by, entered_at, entered_at_ns, origin
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
-                params![
-                    entry.effect.as_str(),
-                    entry.target_kind.as_str(),
-                    entry.target,
-                    entry.class,
-                    entry.workspace,
-                    entry.limit,
-                    entry.lifetime.as_str(),
-                    entry.source,
-                    entry.entered_by,
-                    entry.entered_at,
-                    entry.entered_at_ns,
-                    entry.origin.as_str(),
-                ],
-            )
-            .map_err(error::sql)?;
-        let id = self.conn.last_insert_rowid();
-        Ok(GrantRecord {
-            id,
-            effect: entry.effect,
-            target_kind: entry.target_kind,
-            target: entry.target.to_owned(),
-            class: entry.class.to_owned(),
-            workspace: entry.workspace.to_owned(),
-            limit: entry.limit.map(str::to_owned),
-            lifetime: entry.lifetime,
-            origin: entry.origin,
-            source: entry.source.to_owned(),
-            entered_by: entry.entered_by.map(str::to_owned),
-            entered_at: entry.entered_at,
-            entered_at_ns: entry.entered_at_ns,
-            revoked_at: None,
-            revoked_by: None,
-        })
-    }
-
-    /// Mark an active grant revoked, or distinguish already-revoked from missing.
-    pub fn revoke(
-        &self,
-        id: i64,
-        revoked_by: Option<&str>,
-        revoked_at: i64,
-    ) -> Result<RevokeStatus, Error> {
-        let Some(existing) = self
-            .conn
-            .query_row(
-                &format!("SELECT {SELECT_COLUMNS} FROM room_grant WHERE id = ?1"),
-                [id],
-                map_row,
-            )
-            .optional()
-            .map_err(error::sql)?
-        else {
-            return Ok(RevokeStatus::NotFound);
-        };
-        if existing.revoked_at.is_some() {
-            return Ok(RevokeStatus::AlreadyRevoked);
-        }
-        self.conn
-            .execute(
-                "UPDATE room_grant SET revoked_at = ?2, revoked_by = ?3 WHERE id = ?1",
-                params![id, revoked_at, revoked_by],
-            )
-            .map_err(error::sql)?;
-        Ok(RevokeStatus::Revoked(Box::new(GrantRecord {
-            revoked_at: Some(revoked_at),
-            revoked_by: revoked_by.map(str::to_owned),
-            ..existing
-        })))
     }
 }
 

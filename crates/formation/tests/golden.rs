@@ -10,6 +10,8 @@
 
 #[path = "support/evidence.rs"]
 mod evidence;
+#[path = "support/legacy_room.rs"]
+mod legacy_room;
 mod support;
 
 use cw_testkit::{Goldens, TempRoot, redact_timestamps};
@@ -863,19 +865,7 @@ fn seed_legacy_room(
     mail: &[(&str, &str, &str, &str)],
 ) -> formation_store::Store {
     let path = root.home().join(".formation/rooms").join(room);
-    let store = formation_store::Store::create(&path).unwrap();
-    store
-        .write(|tx| {
-            for seat in seats {
-                tx.seats().bind(seat, None)?;
-            }
-            for (from, to, id, body) in mail {
-                tx.messages().insert(from, to, id, body, 1_700_000_000)?;
-            }
-            Ok(())
-        })
-        .unwrap();
-    store
+    legacy_room::seed_mail(&path, seats, mail)
 }
 
 /// Run `formation <args>` against a shared room from a fixed working directory.
@@ -2908,7 +2898,7 @@ fn legacy_status_output_is_read_only() {
             ("chief", "other", "two", "hello"),
         ],
     );
-    let before = store.read().unwrap().seats().mailboxes().unwrap();
+    let before = store.read_compat().unwrap().seats().mailboxes().unwrap();
     let args = ["status", "--group", room, "--as", "worker"];
     let text = in_room(&root, &cwd, &args);
     let json = in_room(
@@ -2921,7 +2911,7 @@ fn legacy_status_output_is_read_only() {
     assert_eq!(value["recent"].as_array().unwrap().len(), 1);
     assert_eq!(value["recent"][0]["id"], "one");
     assert!(!value["roster"]["roster_applied"].as_bool().unwrap());
-    let after = store.read().unwrap().seats().mailboxes().unwrap();
+    let after = store.read_compat().unwrap().seats().mailboxes().unwrap();
     assert_eq!(
         before
             .iter()
@@ -3114,10 +3104,7 @@ fn legacy_status_shows_control_characters_as_escapes_and_json_keeps_them() {
     // A room given by path is shown with its controls escaped too, on the header's one line.
     let path = root.path().join("path\u{1b}[31m\u{202e}room\npart\tleaf");
     let path = path.to_str().unwrap();
-    let store = formation_store::Store::create(std::path::Path::new(path)).unwrap();
-    store
-        .write(|tx| tx.seats().bind("chief", None).map(|_| ()))
-        .unwrap();
+    let _ = legacy_room::seed_mail(std::path::Path::new(path), &["chief"], &[]);
     let out = in_room_env(
         &root,
         &cwd,
@@ -3465,121 +3452,50 @@ fn rank_and_unit_definitions_match_platoon_rules() {
 }
 
 fn seed_divided_legacy_room(root: &TempRoot, room: &str, stamp: i64, close: bool) {
-    use formation_store::Store;
-
     let room_dir = root.home().join(".formation").join("rooms").join(room);
-    let store = Store::create(&room_dir).unwrap();
-    let roster_bytes = serde_json::to_vec(&serde_json::json!({
-        "version": 3,
-        "workspaces": {
-            "orbit": {"selector": "ws:orbit", "repo": "orbit", "base": "agent-main"},
-            "web": {"selector": "ws:web", "repo": "web", "base": "main"},
-        },
-        "seats": [
-            {
-                "name": "0-chief-core",
-                "role": "chief",
-                "host": "codex-desktop",
-                "workspace": null,
-                "model": "sol",
-                "effort": "high",
-                "record": "core-rec",
-                "reports_to": null,
-            },
-            {
-                "name": "0-chief-web",
-                "role": "chief",
-                "host": "claude-desktop",
-                "workspace": null,
-                "model": "opus",
-                "effort": "high",
-                "record": "web-rec",
-                "reports_to": null,
-            },
-            {
-                "name": "0-aide",
-                "role": "aide",
-                "host": "claude-desktop",
-                "workspace": null,
-                "model": "sonnet",
-                "effort": "medium",
-                "record": null,
-                "reports_to": "0-chief-core",
-            },
-            {
-                "name": "0-advisor",
-                "role": "advisor",
-                "host": "codex-desktop",
-                "workspace": null,
-                "model": "sol",
-                "effort": "high",
-                "record": null,
-                "reports_to": "0-chief-core",
-            },
-            {
-                "name": "orbit-0-capt",
-                "role": "captain",
-                "host": "codex-desktop",
-                "workspace": "orbit",
-                "model": "sol",
-                "effort": "medium",
-                "record": null,
-                "reports_to": "0-chief-core",
-            },
-            {
-                "name": "orbit-sgt-1",
-                "role": "sergeant",
-                "host": "codex-desktop",
-                "workspace": "orbit",
-                "model": "sol",
-                "effort": "medium",
-                "record": null,
-                "reports_to": "orbit-0-capt",
-            },
-            {
-                "name": "web-0-capt",
-                "role": "captain",
-                "host": "claude-desktop",
-                "workspace": "web",
-                "model": "opus",
-                "effort": "medium",
-                "record": null,
-                "reports_to": "0-chief-web",
-            },
-            {
-                "name": "web-sentry",
-                "role": "sentry",
-                "host": "headless",
-                "workspace": "web",
-                "model": null,
-                "effort": null,
-                "record": null,
-                "reports_to": "web-0-capt",
-            },
-        ],
-        "routes": [
-            {"from": "orbit-0-capt", "to": "0-chief-core"},
-            {"from": "orbit-sgt-1", "to": "orbit-0-capt"},
-            {"from": "web-0-capt", "to": "0-chief-web"},
-        ],
-    }))
-    .unwrap();
-    let roster = formation_store::decode(&roster_bytes).unwrap();
-    store
-        .write(|tx| {
-            tx.roster().apply(&roster, stamp, Some("0-chief-core"))?;
-            tx.seats().bind("0-chief-core", None)?;
-            tx.seats().touch("0-chief-core", stamp + 10)?;
-            tx.seats().bind("0-chief-web", None)?;
-            tx.seats().touch("0-chief-web", stamp + 12)?;
-            tx.seats().bind("orbit-0-capt", None)?;
-            tx.seats().touch("orbit-0-capt", stamp + 15)?;
-            if close {
-                tx.close_room(stamp + 60, "0-chief-core")?;
-            }
-            Ok(())
-        })
-        .unwrap();
+    let close_sql = if close {
+        format!(
+            "INSERT INTO room_close (singleton, closed_at, closed_by)
+             VALUES (1, {}, '0-chief-core');",
+            stamp + 60
+        )
+    } else {
+        String::new()
+    };
+    let sql = format!(
+        "INSERT INTO roster_seat (name, role, workspace, reports_to, model, effort, record) VALUES
+            ('0-chief-core', 'chief', NULL, NULL, 'sol', 'high', 'core-rec'),
+            ('0-chief-web', 'chief', NULL, NULL, 'opus', 'high', 'web-rec'),
+            ('0-aide', 'aide', NULL, '0-chief-core', 'sonnet', 'medium', NULL),
+            ('0-advisor', 'advisor', NULL, '0-chief-core', 'sol', 'high', NULL),
+            ('orbit-0-capt', 'captain', 'orbit', '0-chief-core', 'sol', 'medium', NULL),
+            ('orbit-sgt-1', 'sergeant', 'orbit', 'orbit-0-capt', 'sol', 'medium', NULL),
+            ('web-0-capt', 'captain', 'web', '0-chief-web', 'opus', 'medium', NULL),
+            ('web-sentry', 'sentry', 'web', 'web-0-capt', NULL, NULL, NULL);
+         INSERT INTO roster_seat_workspace (seat, position, workspace) VALUES
+            ('orbit-0-capt', 0, 'orbit'),
+            ('orbit-sgt-1', 0, 'orbit'),
+            ('web-0-capt', 0, 'web'),
+            ('web-sentry', 0, 'web');
+         INSERT INTO roster_route (from_seat, to_seat) VALUES
+            ('orbit-0-capt', '0-chief-core'),
+            ('orbit-sgt-1', 'orbit-0-capt'),
+            ('web-0-capt', '0-chief-web');
+         INSERT INTO roster_workspace (name, selector, repo, base) VALUES
+            ('orbit', 'ws:orbit', 'orbit', 'agent-main'),
+            ('web', 'ws:web', 'web', 'main');
+         INSERT INTO roster_application (applied_at, applied_by, version)
+         VALUES ({stamp}, '0-chief-core', 3);
+         INSERT INTO seats (name, session_id, seen) VALUES
+            ('0-chief-core', NULL, {}),
+            ('0-chief-web', NULL, {}),
+            ('orbit-0-capt', NULL, {});
+         {close_sql}",
+        stamp + 10,
+        stamp + 12,
+        stamp + 15,
+    );
+    let _ = legacy_room::seed_sql(&room_dir, &sql);
 }
 
 fn seed_home_group(
@@ -4022,7 +3938,7 @@ fn unit_show_distinguishes_kind_from_instance_and_24_reads_write_nothing() {
         .len();
     let seats_before = snap_before.group(&g23).unwrap().seats().list().unwrap();
     let legacy_before = legacy_store
-        .read_strict()
+        .read_compat()
         .unwrap()
         .seats()
         .presence()
@@ -4067,7 +3983,7 @@ fn unit_show_distinguishes_kind_from_instance_and_24_reads_write_nothing() {
     );
     assert_eq!(
         legacy_store
-            .read_strict()
+            .read_compat()
             .unwrap()
             .seats()
             .presence()
@@ -4213,21 +4129,17 @@ fn a_damaged_closed_room_does_not_hide_other_groups() {
         .unwrap();
     }
     let room = root.home().join(".formation/rooms/archived-fixture");
-    let store = formation_store::Store::create(&room).unwrap();
-    store.write(|tx| tx.close_room(20, "chief")).unwrap();
+    let store = legacy_room::seed_sql(
+        &room,
+        "INSERT INTO room_close (singleton, closed_at, closed_by) VALUES (1, 20, 'chief');",
+    );
 
     // A second room opens, but its first join time cannot be summarized.
     let unsummarized = root.home().join(".formation/rooms/bad-stamp");
-    std::fs::create_dir(&unsummarized).unwrap();
-    std::fs::set_permissions(
+    let _ = legacy_room::seed_sql(
         &unsummarized,
-        std::os::unix::fs::PermissionsExt::from_mode(0o700),
-    )
-    .unwrap();
-    formation_store::Store::create(&unsummarized)
-        .unwrap()
-        .write(|tx| tx.close_room(20, "chief"))
-        .unwrap();
+        "INSERT INTO room_close (singleton, closed_at, closed_by) VALUES (1, 20, 'chief');",
+    );
     append_unparseable_join(&root, &unsummarized);
 
     // Each bad room stays local: other groups list, and its history stays refused.
@@ -4242,7 +4154,10 @@ fn a_damaged_closed_room_does_not_hide_other_groups() {
     assert!(added.status.success(), "{added:?}");
     drop(store);
     for (name, bytes) in [("", &b"damage"[..]), ("-wal", b""), ("-shm", b"")] {
-        std::fs::write(room.join(format!("inbox.sqlite3{name}")), bytes).unwrap();
+        let file = room.join(format!("inbox.sqlite3{name}"));
+        std::fs::write(&file, bytes).unwrap();
+        std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o600))
+            .unwrap();
     }
     let inspect = |args: &[&str]| {
         let mut command = root.command(env!("CARGO_BIN_EXE_formation"));

@@ -29,6 +29,55 @@ use std::thread;
 use std::time::Duration;
 use time::OffsetDateTime;
 
+const LEGACY_ROOM_SQL: &str = include_str!("legacy_room.sql");
+
+fn create_private_dirs(path: &Path) -> Result<(), std::io::Error> {
+    let mut missing = Vec::new();
+    let mut current = Some(path);
+    while let Some(dir) = current {
+        if dir.exists() {
+            break;
+        }
+        missing.push(dir.to_path_buf());
+        current = dir.parent();
+    }
+    for dir in missing.into_iter().rev() {
+        std::fs::create_dir(&dir)?;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+fn seed_legacy_room_with_wal(
+    target: &Path,
+    extra_sql: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let staging = target.with_extension("staging");
+    create_private_dirs(&staging)?;
+    let db = staging.join("inbox.sqlite3");
+    let setup = Connection::open(&db)?;
+    setup.execute_batch(LEGACY_ROOM_SQL)?;
+    drop(setup);
+
+    // Hold a reader open across a writer transaction so WAL sidecars remain on disk when copied.
+    let pinned = Connection::open(&db)?;
+    pinned.execute_batch("BEGIN; SELECT 1 FROM seats;")?;
+    let writer = Connection::open(&db)?;
+    writer.execute_batch(extra_sql)?;
+    drop(writer);
+
+    create_private_dirs(target)?;
+    for entry in std::fs::read_dir(&staging)? {
+        let entry = entry?;
+        let dest = target.join(entry.file_name());
+        std::fs::copy(entry.path(), &dest)?;
+        std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o600))?;
+    }
+    drop(pinned);
+    std::fs::remove_dir_all(&staging)?;
+    Ok(())
+}
+
 fn list_entries(dir: &Path) -> Result<Vec<String>, std::io::Error> {
     let mut names = Vec::new();
     for entry in std::fs::read_dir(dir)? {
@@ -856,25 +905,17 @@ fn legacy_rooms_stay_readable_and_unmodified_beside_new_groups()
 
     // 1. Seed a legacy pre-group room at schema version 32 (no group_record/group_history).
     let legacy_root = rooms_dir.join("legacy-shift");
-    let legacy_store = Store::create(&legacy_root)?;
-    let session = SessionId::try_new("legacy-sess-1")?;
-    legacy_store.write(|tx| {
-        tx.seats().bind("0-chief", Some(&session))?;
-        tx.messages()
-            .insert("0-chief", "admiral", "m-1", "Legacy shift note.", 400)?;
-        tx.close_room(450, "0-chief")
-    })?;
-    drop(legacy_store);
-    let legacy_db_path = legacy_root.join("inbox.sqlite3");
-    let conn = Connection::open(&legacy_db_path)?;
-    conn.execute_batch(
-        "DROP TABLE group_history;
+    seed_legacy_room_with_wal(
+        &legacy_root,
+        "INSERT INTO seats (name, session_id, seen) VALUES ('0-chief', 'legacy-sess-1', 0);
+         INSERT INTO messages (sender, recipient, id, body, sent)
+         VALUES ('0-chief', 'admiral', 'm-1', 'Legacy shift note.', 400);
+         INSERT INTO room_close (singleton, closed_at, closed_by) VALUES (1, 450, '0-chief');
+         DROP TABLE group_history;
          DROP TABLE group_record;
          PRAGMA user_version = 32;",
     )?;
-    drop(conn);
-    // Warm up WAL sidecars so strict compatibility reads need not recreate them.
-    let _ = Store::open(&legacy_root)?.read()?;
+    let legacy_db_path = legacy_root.join("inbox.sqlite3");
 
     // Record a legacy session pointer file.
     std::fs::create_dir(&sessions_dir)?;
@@ -3789,17 +3830,12 @@ fn listing_rooms_refuses_a_symlinked_or_loose_directory() -> Result<(), Box<dyn 
 {
     let root = cw_testkit::TempRoot::new("FORMATION")?;
     let seed_valid_room = |room_root: &Path| -> Result<(), Box<dyn std::error::Error>> {
-        let store = Store::create(room_root)?;
-        let session = SessionId::try_new("compat-sess-1")?;
-        store.write(|tx| {
-            tx.seats().bind("0-chief", Some(&session))?;
-            tx.messages()
-                .insert("0-chief", "admiral", "m-1", "Compat room note.", 400)
-        })?;
-        drop(store);
-        // Warm up WAL sidecars so strict compatibility reads need not recreate them.
-        let _ = Store::open(room_root)?.read()?;
-        Ok(())
+        seed_legacy_room_with_wal(
+            room_root,
+            "INSERT INTO seats (name, session_id, seen) VALUES ('0-chief', 'compat-sess-1', 0);
+             INSERT INTO messages (sender, recipient, id, body, sent)
+             VALUES ('0-chief', 'admiral', 'm-1', 'Compat room note.', 400);",
+        )
     };
 
     // Absent <home>/rooms holds no room.

@@ -14,7 +14,6 @@ mod support;
 
 use cw_testkit::TempRoot;
 use formation_store::Store;
-use formation_store::contract::{CardLine, Request, RequestOption, RequestState};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
@@ -79,31 +78,37 @@ impl Home {
     fn closed(roster: bool) -> Self {
         let home = Self(TempRoot::new("FORMATION").unwrap());
         let live = home.room("live");
-        let store = legacy_room::create(&live, roster);
+        let _ = legacy_room::create(&live, roster);
+        let seats = live.join("seats");
+        fs::create_dir(&seats).unwrap();
+        fs::set_permissions(&seats, fs::Permissions::from_mode(0o700)).unwrap();
         for seat in ["0-chief", "demo-capt"] {
-            store.seat_dir(seat).unwrap();
+            let dir = seats.join(seat);
+            fs::create_dir(&dir).unwrap();
+            fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
         }
         if roster {
-            let line = CardLine {
-                position: 1,
-                label: "handoff".to_owned(),
-                text: "see\u{202e} log".to_owned(),
-            };
-            store
-                .write(|tx| {
-                    tx.cards().stamp("demo-capt", 1_699_999_200, "0-chief")?;
-                    tx.cards().set("demo-capt", &line)?;
-                    tx.requests().insert(&waiting_request())
-                })
-                .unwrap();
+            legacy_room::exec_sql(
+                &live,
+                "INSERT INTO seat_card (seat, filed_at, filed_by)
+                 VALUES ('demo-capt', 1699999200, '0-chief');
+                 INSERT INTO seat_card_line (seat, position, label, text)
+                 VALUES ('demo-capt', 1, 'handoff', 'see' || char(0x202e) || ' log');
+                 INSERT INTO room_request (
+                     id, asker, class, workspace, record, ask, options, recommendation,
+                     blocking, opened_at, updated_at, holder, settlement, advice,
+                     overturned, binds
+                 ) VALUES (
+                     'old-r1', '0-chief', 'design', 'all', 'task', 'Which?',
+                     '[{\"label\":\"a\",\"text\":\"text\"},{\"label\":\"b\",\"text\":\"text\"}]',
+                     'a', 0, 0, 0, 'admiral', NULL, '[]', '[]', '[\"all\"]'
+                 );",
+            );
         }
         for path in ["seats", "seats/0-chief"] {
             fs::set_permissions(live.join(path), fs::Permissions::from_mode(0o755)).unwrap();
         }
-        let pinned = store.read().unwrap();
-        legacy_room::close(&store);
-        copy_room(&live, &home.room("old"));
-        drop(pinned);
+        legacy_room::close_keeping_wal(&live, &home.room("old"));
         fs::remove_dir_all(live).unwrap();
         home
     }
@@ -164,34 +169,6 @@ impl Home {
     }
 }
 
-/// A request the chief passed up, open and held by `admiral`.
-fn waiting_request() -> Request {
-    let at = time::OffsetDateTime::UNIX_EPOCH;
-    let option = |label: &str| RequestOption {
-        label: label.to_owned(),
-        text: "text".to_owned(),
-    };
-    Request {
-        id: "old-r1".to_owned(),
-        asker: "0-chief".to_owned(),
-        class: "design".to_owned(),
-        workspace: "all".to_owned(),
-        binds: vec!["all".to_owned()],
-        record: "task".to_owned(),
-        ask: "Which?".to_owned(),
-        options: vec![option("a"), option("b")],
-        recommendation: "a".to_owned(),
-        blocking: false,
-        opened_at: at,
-        updated_at: at,
-        state: RequestState::Open {
-            holder: Some("admiral".to_owned()),
-        },
-        advice: Vec::new(),
-        overturned: Vec::new(),
-    }
-}
-
 /// The mode and bytes of every entry under `dir`.
 fn files(dir: &Path) -> Files {
     let mut found = Files::new();
@@ -210,20 +187,6 @@ fn files(dir: &Path) -> Files {
         }
     }
     found
-}
-
-fn copy_room(from: &Path, to: &Path) {
-    fs::create_dir(to).unwrap();
-    fs::set_permissions(to, fs::metadata(from).unwrap().permissions()).unwrap();
-    for entry in fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_room(&entry.path(), &target);
-        } else {
-            fs::copy(entry.path(), target).unwrap();
-        }
-    }
 }
 
 #[test]
@@ -388,8 +351,8 @@ fn a_schema_25_group_without_a_roster_lists_its_seats_and_empty_records() {
     let home = Home::closed(false);
     let old = home.room("old");
     home.python(TO_SCHEMA_25);
-    // Python removes the sidecars that a closed group still has.
-    drop(Store::open(&old).unwrap().read().unwrap());
+    // Confirm the schema-25 room reads cleanly without recreating sidecars.
+    drop(Store::open(&old).unwrap().read_compat().unwrap());
     let before = files(&old);
 
     let listing = home.read(&["roster", "list"]);

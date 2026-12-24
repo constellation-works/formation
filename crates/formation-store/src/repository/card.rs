@@ -1,7 +1,7 @@
-//! Read and edit the filed lines of a seat card.
+//! Read the filed lines of a seat card.
 
 use cw_base::Error;
-use cw_sqlite::rusqlite::{Connection, OptionalExtension, params};
+use cw_sqlite::rusqlite::{Connection, OptionalExtension};
 
 use crate::contract::{CardLine, FiledCard};
 use crate::error;
@@ -20,54 +20,6 @@ impl CardRead<'_> {
         } else {
             Ok(None)
         }
-    }
-}
-
-/// Card records inside one write transaction.
-pub struct CardMut<'a> {
-    pub(crate) conn: &'a Connection,
-}
-
-impl CardMut<'_> {
-    /// Read the record before a partial update.
-    pub fn get(&self, seat: &str) -> Result<Option<FiledCard>, Error> {
-        get(self.conn, seat)
-    }
-
-    /// Record who last changed the card and when.
-    pub fn stamp(&self, seat: &str, at: i64, by: &str) -> Result<(), Error> {
-        self.conn
-            .execute(
-                "INSERT INTO seat_card (seat, filed_at, filed_by) VALUES (?1, ?2, ?3)
-                 ON CONFLICT(seat) DO UPDATE SET
-                    filed_at = excluded.filed_at, filed_by = excluded.filed_by",
-                params![seat, at, by],
-            )
-            .map_err(error::sql)?;
-        Ok(())
-    }
-
-    /// Set a line while retaining an existing line's position.
-    pub fn set(&self, seat: &str, line: &CardLine) -> Result<(), Error> {
-        self.conn
-            .execute(
-                "INSERT INTO seat_card_line (seat, position, label, text) VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT(seat, label) DO UPDATE SET text = excluded.text",
-                params![seat, line.position, line.label, line.text],
-            )
-            .map_err(error::sql)?;
-        Ok(())
-    }
-
-    /// Remove a filed line.
-    pub fn remove(&self, seat: &str, label: &str) -> Result<(), Error> {
-        self.conn
-            .execute(
-                "DELETE FROM seat_card_line WHERE seat = ?1 AND label = ?2",
-                params![seat, label],
-            )
-            .map_err(error::sql)?;
-        Ok(())
     }
 }
 

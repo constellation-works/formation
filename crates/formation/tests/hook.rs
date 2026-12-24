@@ -7,6 +7,8 @@
 )]
 
 #[cfg(unix)]
+#[path = "support/legacy_room.rs"]
+mod legacy_room;
 #[cfg(unix)]
 mod support;
 
@@ -2683,21 +2685,19 @@ fn shipped_hooks_name_no_group_and_deliver_on_each_sessions_own_binding() {
 #[cfg(unix)]
 #[test]
 fn a_home_database_error_refuses_every_hook_send_and_wake() {
-    use formation_store::{SessionId, Store};
+    use formation_store::SessionId;
     use std::os::unix::fs::PermissionsExt;
 
     let group = Group::new();
     stub_queue(&group, "exit 0");
     silent(&group.hook("codex", "stop", &fixture("stop", "receiver")));
     let session = SessionId::try_new("receiver").unwrap();
-    let old = Store::create(&group.0.path().join("rooms/old")).unwrap();
-    old.write(|tx| {
-        tx.seats().bind("captain", Some(&session))?;
-        tx.messages()
-            .insert("chief", "captain", "old", "Old mail.", 1)?;
-        Ok(())
-    })
-    .unwrap();
+    let old = legacy_room::seed_sql(
+        &group.0.path().join("rooms/old"),
+        "INSERT INTO seats (name, session_id, seen) VALUES ('captain', 'receiver', 0);
+         INSERT INTO messages (sender, recipient, id, body, sent)
+         VALUES ('chief', 'captain', 'old', 'Old mail.', 1);",
+    );
     let sessions = group.0.path().join("sessions");
     std::fs::create_dir_all(&sessions).unwrap();
     std::fs::write(sessions.join(session.as_str()), "old").unwrap();
@@ -2730,11 +2730,13 @@ fn a_home_database_error_refuses_every_hook_send_and_wake() {
     assert_eq!(error["code"], "mail_database", "{error}");
     assert_no_wake(&group);
     assert!(
-        old.read()
+        old.read_compat()
             .unwrap()
             .messages()
-            .has_undelivered("captain")
+            .unread("captain")
             .unwrap()
+            .iter()
+            .any(|msg| msg.id == "old" && msg.delivered.is_none())
     );
 
     // Without a home database the session is bound nowhere: the old pointer routes nothing.

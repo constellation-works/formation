@@ -9,6 +9,8 @@
 
 #[path = "support/evidence.rs"]
 mod evidence;
+#[path = "support/legacy_room.rs"]
+mod legacy_room;
 #[allow(dead_code, reason = "shared test support helpers")]
 mod support;
 
@@ -2358,10 +2360,7 @@ fn home_group_targets_resolve_or_refuse_in_each_command_familys_words() {
     }
 
     home.open_plan("g-23", "open-first", PLAN);
-    formation_store::Store::create(&home.path().join("rooms/old"))
-        .unwrap()
-        .write(|_| Ok(()))
-        .unwrap();
+    let _ = legacy_room::seed_sql(&home.path().join("rooms/old"), "");
     for (args, path) in families {
         for (target, code, message) in [
             ("./g-23", "invalid_group_id", path),

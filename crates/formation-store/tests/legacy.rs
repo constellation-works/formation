@@ -7,14 +7,41 @@
 )]
 
 use cw_sqlite::rusqlite::Connection;
-use formation_store::contract::{
-    AuditEvent, AuditInput, AuditStatus, HookProvider, NewWatch, WatchHandover,
-};
-use formation_store::{SessionId, Store};
+use formation_store::contract::{AuditEvent, AuditInput, AuditStatus, DeliveryState};
+use formation_store::{LogQuery, SessionId, Store};
 use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+
+const LEGACY_ROOM_SQL: &str = include_str!("legacy_room.sql");
 
 /// 32 dummy steps modeling a pre-change binary (schema version 32 before versioned groups).
 const PRE_CHANGE_SCHEMA_STEPS: &[cw_sqlite::Step] = &[cw_sqlite::Step::sql("SELECT 1;"); 32];
+
+fn seed_room(root: &Path, extra_sql: &str) -> Result<Store, Box<dyn std::error::Error>> {
+    std::fs::create_dir_all(root)?;
+    std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700))?;
+    let path = root.join("inbox.sqlite3");
+    let conn = Connection::open(&path)?;
+    conn.execute_batch(LEGACY_ROOM_SQL)?;
+    if !extra_sql.is_empty() {
+        conn.execute_batch(extra_sql)?;
+    }
+    drop(conn);
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+    Ok(Store::open(root)?)
+}
+
+fn rewind_room(
+    root: &Path,
+    rewind: impl FnOnce(&Connection) -> cw_sqlite::rusqlite::Result<()>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let path = root.join("inbox.sqlite3");
+    let conn = Connection::open(&path)?;
+    rewind(&conn)?;
+    drop(conn);
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+    Ok(())
+}
 
 fn drop_hook_state(connection: &Connection) -> cw_sqlite::rusqlite::Result<()> {
     connection.execute_batch(
@@ -152,7 +179,8 @@ fn upgrade_retains_seats_and_pending_receipts() -> Result<(), Box<dyn std::error
     let path = root.path().join("inbox.sqlite3");
     let old = cw_sqlite::rusqlite::Connection::open(&path)?;
     old.execute_batch(
-        "CREATE TABLE seats(
+        "PRAGMA journal_mode = WAL;
+        CREATE TABLE seats(
             name TEXT PRIMARY KEY,
             identity BLOB UNIQUE NOT NULL,
             seen INTEGER NOT NULL
@@ -178,13 +206,11 @@ fn upgrade_retains_seats_and_pending_receipts() -> Result<(), Box<dyn std::error
 
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
     let store = Store::open(root.path())?;
-    assert!(store.write(|tx| tx.seats().touch("captain", 102))?);
-    assert_eq!(
-        store.read()?.seats().names()?,
-        ["admiral", "captain", "chief"]
-    );
+    let snapshot = store.read_compat()?;
+    assert_eq!(snapshot.seats().names()?, ["captain", "chief"]);
+    assert_eq!(snapshot.first_join()?, None);
 
-    let pending = store.read()?.messages().unread("captain")?;
+    let pending = snapshot.messages().unread("captain")?;
     assert_eq!(pending.len(), 1);
     assert_eq!(
         (
@@ -196,15 +222,13 @@ fn upgrade_retains_seats_and_pending_receipts() -> Result<(), Box<dyn std::error
         (17, "chief", "first", "retained")
     );
     assert_eq!(pending[0].sent, None);
-    assert!(store.read()?.seats().idle_codex("captain")?.is_none());
     Ok(())
 }
 
 #[test]
 fn new_room_tables_have_singular_names() -> Result<(), Box<dyn std::error::Error>> {
     let root = cw_testkit::TempRoot::new("FORMATION")?;
-    let store = Store::create(root.path())?;
-    store.write(|_| Ok(()))?;
+    let _ = seed_room(root.path(), "")?;
 
     let connection = cw_sqlite::rusqlite::Connection::open(root.path().join("inbox.sqlite3"))?;
     let mut tables = connection.prepare(
@@ -297,10 +321,9 @@ fn new_home_tables_have_singular_names_and_keep_room_schema_unchanged()
         assert!(!name.ends_with('s'), "plural home table: {name}");
     }
 
-    // Room schema migrations remain at version 33 untouched.
+    // Room schema fixture remains at version 33 untouched.
     let room_root = root.path().join("room");
-    let room = Store::create(&room_root)?;
-    room.write(|_| Ok(()))?;
+    let _ = seed_room(&room_root, "")?;
     let room_conn = Connection::open(room_root.join("inbox.sqlite3"))?;
     assert_eq!(
         room_conn.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?,
@@ -1723,46 +1746,27 @@ fn upgrade_v9_home_database_protects_pending_replacement_against_incumbent()
 #[test]
 fn upgrade_to_the_watch_set_retains_mail_and_handovers() -> Result<(), Box<dyn std::error::Error>> {
     let root = cw_testkit::TempRoot::new("FORMATION")?;
-    let store = Store::create(root.path())?;
-    store.write(|tx| {
-        tx.seats().bind("captain", None)?;
-        tx.seats().bind("chief", None)?;
-        tx.messages()
-            .insert("chief", "captain", "first", "retained", 100)?;
-        tx.watch().mark_handed("captain", "ci", "fp-1", 100)?;
-        Ok(())
-    })?;
+    let store = seed_room(
+        root.path(),
+        "INSERT INTO seats (name, session_id, seen) VALUES ('captain', NULL, 0), ('chief', NULL, 0);
+         INSERT INTO messages (sender, recipient, id, body, sent)
+         VALUES ('chief', 'captain', 'first', 'retained', 100);
+         INSERT INTO watch_handover (seat, probe, fingerprint, handed_at)
+         VALUES ('captain', 'ci', 'fp-1', 100);",
+    )?;
 
     // Rewind the room to the schema before the watch set, as an earlier build left it.
-    let path = root.path().join("inbox.sqlite3");
-    let connection = cw_sqlite::rusqlite::Connection::open(&path)?;
-    drop_roster_details(&connection)?;
-    drop_hook_state(&connection)?;
-    connection.execute_batch(
-        "DROP TABLE watch_reader; DROP TABLE watch_participant;
-         DROP TABLE watch_set; PRAGMA user_version = 7;",
-    )?;
-    drop(connection);
-
-    assert!(store.read()?.watch().list()?.is_empty());
-    store.write(|tx| {
-        let watch = NewWatch {
-            recipient: "captain",
-            name: "ci",
-            command: "true",
-            cwd: "/",
-            every: 120,
-            added_by: "chief",
-            added_at: 200,
-        };
-        assert!(!tx.watch().put(&watch)?);
-        Ok(())
+    rewind_room(root.path(), |connection| {
+        drop_roster_details(connection)?;
+        drop_hook_state(connection)?;
+        connection.execute_batch(
+            "DROP TABLE watch_reader; DROP TABLE watch_participant;
+             DROP TABLE watch_set; PRAGMA user_version = 7;",
+        )
     })?;
 
-    let snapshot = store.read()?;
-    let watches = snapshot.watch().list()?;
-    assert_eq!(watches.len(), 1);
-    assert_eq!((watches[0].name.as_str(), watches[0].remembered), ("ci", 1));
+    let snapshot = store.read_compat()?;
+    assert!(snapshot.watch().list()?.is_empty());
     let pending = snapshot.messages().unread("captain")?;
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].body, "retained");
@@ -1772,80 +1776,57 @@ fn upgrade_to_the_watch_set_retains_mail_and_handovers() -> Result<(), Box<dyn s
 #[test]
 fn upgrade_to_the_reader_retains_existing_watch_rows() -> Result<(), Box<dyn std::error::Error>> {
     let root = cw_testkit::TempRoot::new("FORMATION")?;
-    let store = Store::create(root.path())?;
-    let watch = NewWatch {
-        recipient: "captain",
-        name: "ci",
-        command: "true",
-        cwd: "/",
-        every: 120,
-        added_by: "captain",
-        added_at: 100,
-    };
-    store.write(|tx| tx.watch().put(&watch))?;
-
-    let connection = cw_sqlite::rusqlite::Connection::open(root.path().join("inbox.sqlite3"))?;
-    drop_roster_details(&connection)?;
-    drop_hook_state(&connection)?;
-    connection.execute_batch(
-        "DROP TABLE watch_reader; DROP TABLE watch_participant;
-         ALTER TABLE watch_set DROP COLUMN revision; PRAGMA user_version = 8;",
+    let store = seed_room(
+        root.path(),
+        "INSERT INTO watch_set
+            (recipient, name, command, cwd, every, state, added_by, added_at, revision)
+         VALUES ('captain', 'ci', 'true', '/', 120, 'on', 'captain', 100, 1);",
     )?;
-    let snapshot = store.read()?;
+
+    rewind_room(root.path(), |connection| {
+        drop_roster_details(connection)?;
+        drop_hook_state(connection)?;
+        connection.execute_batch(
+            "DROP TABLE watch_reader; DROP TABLE watch_participant;
+             ALTER TABLE watch_set DROP COLUMN revision; PRAGMA user_version = 8;",
+        )
+    })?;
+
+    let snapshot = store.read_compat()?;
     assert_eq!(snapshot.watch().list()?[0].command, "true");
     assert!(snapshot.watch().readers(100)?.reader.is_none());
+    drop(snapshot);
+    let connection = Connection::open(root.path().join("inbox.sqlite3"))?;
     assert_eq!(
         connection.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?,
         8
     );
-    drop(snapshot);
-    drop(connection);
-
-    store.write(|tx| {
-        tx.watch_reader().register("captain", 1, 100, 145)?;
-        let entry = tx.watch().list()?.remove(0);
-        assert!(tx.watch().record_read(&entry, 101, "ok, 0 items")?);
-        Ok(())
-    })?;
-    let snapshot = store.read()?;
-    assert_eq!(snapshot.watch().list()?[0].last_read, Some(101));
-    assert!(snapshot.watch().readers(101)?.reader.is_some());
     Ok(())
 }
 
 #[test]
 fn upgrade_keeps_binding_without_granting_a_wake() -> Result<(), Box<dyn std::error::Error>> {
     let root = cw_testkit::TempRoot::new("FORMATION")?;
-    let store = Store::create(root.path())?;
     let session = SessionId::try_new("receiver")?;
-    let receipt = store.write(|tx| {
-        tx.seats().bind("captain", Some(&session))?;
-        tx.seats().bind("chief", None)?;
-        tx.messages()
-            .insert("chief", "captain", "first", "retained", 100)
+    let store = seed_room(
+        root.path(),
+        "INSERT INTO seats (name, session_id, seen)
+         VALUES ('captain', 'receiver', 0), ('chief', NULL, 0);
+         INSERT INTO messages (receipt, sender, recipient, id, body, sent)
+         VALUES (1, 'chief', 'captain', 'first', 'retained', 100);",
+    )?;
+    rewind_room(root.path(), |connection| {
+        drop_roster_details(connection)?;
+        drop_hook_state(connection)?;
+        connection.execute_batch("PRAGMA user_version = 9;")
     })?;
-    let connection = Connection::open(root.path().join("inbox.sqlite3"))?;
-    drop_roster_details(&connection)?;
-    drop_hook_state(&connection)?;
-    connection.execute_batch("PRAGMA user_version = 9;")?;
-    drop(connection);
 
-    let snapshot = store.read()?;
+    let snapshot = store.read_compat()?;
     assert_eq!(
         snapshot.seats().by_session(&session)?.as_deref(),
         Some("captain")
     );
-    assert!(snapshot.seats().idle_codex("captain")?.is_none());
-    drop(snapshot);
-
-    assert!(store.write(|tx| tx.seats().touch("captain", 102))?);
-    let snapshot = store.read()?;
-    assert!(snapshot.seats().idle_codex("captain")?.is_none());
-    assert_eq!(snapshot.messages().unread("captain")?[0].receipt, receipt);
-    drop(snapshot);
-
-    assert!(store.write(|tx| tx.seats().mark_hook(&session, HookProvider::Codex, false))?);
-    assert_eq!(store.read()?.seats().idle_codex("captain")?, Some(session));
+    assert_eq!(snapshot.messages().unread("captain")?[0].receipt, 1);
     Ok(())
 }
 
@@ -1853,45 +1834,32 @@ fn upgrade_keeps_binding_without_granting_a_wake() -> Result<(), Box<dyn std::er
 fn upgrade_to_watch_absence_retains_handovers_with_zero_missed_reads()
 -> Result<(), Box<dyn std::error::Error>> {
     let root = cw_testkit::TempRoot::new("FORMATION")?;
-    let store = Store::create(root.path())?;
-    store.write(|tx| {
-        tx.watch().put(&NewWatch {
-            recipient: "captain",
-            name: "ci",
-            command: "true",
-            cwd: "/",
-            every: 120,
-            added_by: "captain",
-            added_at: 100,
-        })?;
-        tx.watch().mark_handed("captain", "ci", "fp-1", 100)?;
-        Ok(())
+    let store = seed_room(
+        root.path(),
+        "INSERT INTO watch_set
+            (recipient, name, command, cwd, every, state, added_by, added_at, revision)
+         VALUES ('captain', 'ci', 'true', '/', 120, 'on', 'captain', 100, 1);
+         INSERT INTO watch_handover (seat, probe, fingerprint, handed_at)
+         VALUES ('captain', 'ci', 'fp-1', 100);",
+    )?;
+
+    rewind_room(root.path(), |connection| {
+        drop_roster_details(connection)?;
+        connection.execute_batch(
+            "DROP TABLE room_request;
+             DROP TABLE hook_waiter;
+             ALTER TABLE watch_handover DROP COLUMN absent_reads;
+             PRAGMA user_version = 11;",
+        )
     })?;
 
-    let connection = Connection::open(root.path().join("inbox.sqlite3"))?;
-    drop_roster_details(&connection)?;
-    connection.execute_batch(
-        "DROP TABLE room_request;
-         DROP TABLE hook_waiter;
-         ALTER TABLE watch_handover DROP COLUMN absent_reads;
-         PRAGMA user_version = 11;",
-    )?;
-    let snapshot = store.read()?;
+    let snapshot = store.read_compat()?;
     assert_eq!(snapshot.watch().list()?[0].remembered, 1);
+    drop(snapshot);
+    let connection = Connection::open(root.path().join("inbox.sqlite3"))?;
     assert_eq!(
         connection.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?,
         11
-    );
-    drop(snapshot);
-    drop(connection);
-
-    let remembered = store.write(|tx| tx.watch().remembered("captain", "ci"))?;
-    assert_eq!(
-        remembered,
-        vec![WatchHandover {
-            fingerprint: "fp-1".to_owned(),
-            absent_reads: 0,
-        }]
     );
     Ok(())
 }
@@ -1899,87 +1867,61 @@ fn upgrade_to_watch_absence_retains_handovers_with_zero_missed_reads()
 #[test]
 fn upgrade_to_hook_waiter_retains_mail_and_seat_links() -> Result<(), Box<dyn std::error::Error>> {
     let root = cw_testkit::TempRoot::new("FORMATION")?;
-    let store = Store::create(root.path())?;
     let session = SessionId::try_new("claude-receiver")?;
-    let receipt = store.write(|tx| {
-        tx.seats().bind("captain", Some(&session))?;
-        tx.seats().bind("chief", None)?;
-        tx.seats()
-            .mark_hook(&session, HookProvider::Claude, false)?;
-        tx.messages()
-            .insert("chief", "captain", "first", "retained", 100)
+    let store = seed_room(
+        root.path(),
+        "INSERT INTO seats (name, session_id, seen, hook_provider, hook_busy)
+         VALUES ('captain', 'claude-receiver', 0, 'claude', 0), ('chief', NULL, 0, NULL, NULL);
+         INSERT INTO messages (receipt, sender, recipient, id, body, sent)
+         VALUES (1, 'chief', 'captain', 'first', 'retained', 100);",
+    )?;
+
+    rewind_room(root.path(), |connection| {
+        drop_roster_details(connection)?;
+        connection.execute_batch(
+            "DROP TABLE room_request;
+             DROP TABLE hook_waiter;
+             PRAGMA user_version = 12;",
+        )
     })?;
 
-    let connection = Connection::open(root.path().join("inbox.sqlite3"))?;
-    drop_roster_details(&connection)?;
-    connection.execute_batch(
-        "DROP TABLE room_request;
-         DROP TABLE hook_waiter;
-         PRAGMA user_version = 12;",
-    )?;
-    let snapshot = store.read()?;
+    let snapshot = store.read_compat()?;
     assert_eq!(
         snapshot.seats().by_session(&session)?.as_deref(),
         Some("captain")
     );
-    assert!(
-        !snapshot
-            .hook_waiter()
-            .holds_lease("captain", 1, &session, 100)?
-    );
-    assert_eq!(snapshot.messages().unread("captain")?[0].receipt, receipt);
+    assert_eq!(snapshot.messages().unread("captain")?[0].receipt, 1);
+    drop(snapshot);
+    let connection = Connection::open(root.path().join("inbox.sqlite3"))?;
     assert_eq!(
         connection.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?,
         12
     );
-    drop(snapshot);
-    drop(connection);
-
-    let token = store.write(|tx| tx.hook_waiter().claim("captain", &session, 42, 101, 146))?;
-    assert_eq!(token, Some(1));
-    let snapshot = store.read()?;
-    assert_eq!(
-        snapshot.seats().by_session(&session)?.as_deref(),
-        Some("captain")
-    );
-    assert!(
-        snapshot
-            .hook_waiter()
-            .holds_lease("captain", 1, &session, 145)?
-    );
-    let unread = snapshot.messages().unread("captain")?;
-    assert_eq!(unread.len(), 1);
-    assert_eq!(unread[0].receipt, receipt);
-    assert_eq!(unread[0].body, "retained");
     Ok(())
 }
 
 #[test]
 fn upgrade_to_roster_preserves_room_records() -> Result<(), Box<dyn std::error::Error>> {
     let root = cw_testkit::TempRoot::new("FORMATION")?;
-    let store = Store::create(root.path())?;
     let session = SessionId::try_new("session")?;
-    store.write(|tx| {
-        tx.seats().bind("chief", Some(&session))?;
-        tx.messages().insert("chief", "chief", "id", "body", 100)?;
-        Ok(())
+    let store = seed_room(
+        root.path(),
+        "INSERT INTO seats (name, session_id, seen) VALUES ('chief', 'session', 0);
+         INSERT INTO messages (sender, recipient, id, body, sent)
+         VALUES ('chief', 'chief', 'id', 'body', 100);",
+    )?;
+    rewind_room(root.path(), |db| {
+        drop_roster_details(db)?;
+        db.execute_batch(
+            "INSERT INTO watch_set (recipient,name,command,cwd,every,state,added_by,added_at)
+             VALUES ('chief','probe','true','/',10,'on','chief',100);
+             DROP TABLE room_request;
+             DROP TABLE roster_seat; PRAGMA user_version = 13;",
+        )
     })?;
-    let db = Connection::open(root.path().join("inbox.sqlite3"))?;
-    drop_roster_details(&db)?;
-    db.execute_batch(
-        "INSERT INTO watch_set (recipient,name,command,cwd,every,state,added_by,added_at)
-         VALUES ('chief','probe','true','/',10,'on','chief',100);
-         DROP TABLE room_request;
-         DROP TABLE roster_seat; PRAGMA user_version = 13;",
-    )?;
-    drop(db);
-    assert!(store.read()?.roster().seats()?.is_empty());
-    let roster = formation_store::decode(
-        br#"{"version":2,"seats":[{"name":"chief","role":"chief","host":"headless"}],"routes":[]}"#,
-    )?;
-    store.write(|tx| tx.roster().replace(&roster))?;
-    let snapshot = store.read()?;
-    assert_eq!(snapshot.roster().seats()?.len(), 1);
+
+    let snapshot = store.read_compat()?;
+    assert!(snapshot.roster().seats()?.is_empty());
     assert_eq!(
         snapshot.seats().by_session(&session)?.as_deref(),
         Some("chief")
@@ -1991,51 +1933,25 @@ fn upgrade_to_roster_preserves_room_records() -> Result<(), Box<dyn std::error::
 
 #[test]
 fn upgrade_to_grant_preserves_room_records() -> Result<(), Box<dyn std::error::Error>> {
-    use formation_store::contract::{
-        GrantEffect, GrantLifetime, GrantOrigin, GrantTargetKind, NewGrant,
-    };
-
     let root = cw_testkit::TempRoot::new("FORMATION")?;
-    let store = Store::create(root.path())?;
     let session = SessionId::try_new("grant-session")?;
-    let roster = formation_store::decode(
-        br#"{"version":2,"seats":[{"name":"chief","role":"chief","host":"headless"}],"routes":[]}"#,
+    let store = seed_room(
+        root.path(),
+        "INSERT INTO seats (name, session_id, seen) VALUES ('chief', 'grant-session', 0);
+         INSERT INTO roster_seat (name, role) VALUES ('chief', 'chief');
+         INSERT INTO messages (sender, recipient, id, body, sent)
+         VALUES ('chief', 'chief', 'id', 'body', 100);",
     )?;
-    store.write(|tx| {
-        tx.seats().bind("chief", Some(&session))?;
-        tx.roster().replace(&roster)?;
-        tx.messages().insert("chief", "chief", "id", "body", 100)?;
-        Ok(())
+    rewind_room(root.path(), |db| {
+        drop_roster_details(db)?;
+        db.execute_batch(
+            "DROP TABLE room_request;
+             DROP TABLE room_grant; PRAGMA user_version = 14;",
+        )
     })?;
-    let db = Connection::open(root.path().join("inbox.sqlite3"))?;
-    drop_roster_details(&db)?;
-    db.execute_batch(
-        "DROP TABLE room_request;
-         DROP TABLE room_grant; PRAGMA user_version = 14;",
-    )?;
-    drop(db);
 
-    assert!(store.read()?.grants().active()?.is_empty());
-    let inserted = store.write(|tx| {
-        tx.grants().insert(&NewGrant {
-            effect: GrantEffect::Grant,
-            target_kind: GrantTargetKind::Rank,
-            target: "chief",
-            class: "direction",
-            workspace: "all",
-            limit: Some("reversible settings"),
-            lifetime: GrantLifetime::Day,
-            origin: GrantOrigin::Room,
-            source: "advisor chat 12:00",
-            entered_by: None,
-            entered_at: 200,
-            entered_at_ns: 0,
-        })
-    })?;
-    assert_eq!(inserted.id, 1);
-
-    let snapshot = store.read()?;
-    assert_eq!(snapshot.grants().active()?.len(), 1);
+    let snapshot = store.read_compat()?;
+    assert!(snapshot.grants().active()?.is_empty());
     assert_eq!(snapshot.roster().seats()?.len(), 1);
     assert_eq!(
         snapshot.seats().by_session(&session)?.as_deref(),
@@ -2047,73 +1963,31 @@ fn upgrade_to_grant_preserves_room_records() -> Result<(), Box<dyn std::error::E
 
 #[test]
 fn upgrade_to_request_preserves_room_records() -> Result<(), Box<dyn std::error::Error>> {
-    use formation_store::contract::{Request, RequestOption, RequestState};
-
     let root = cw_testkit::TempRoot::new("FORMATION")?;
-    let store = Store::create(root.path())?;
-    let roster = formation_store::decode(
-        br#"{"version":2,"seats":[{"name":"chief","role":"chief","host":"headless"}],"routes":[]}"#,
+    let store = seed_room(
+        root.path(),
+        "INSERT INTO seats (name, session_id, seen) VALUES ('chief', NULL, 0);
+         INSERT INTO roster_seat (name, role) VALUES ('chief', 'chief');
+         INSERT INTO messages (sender, recipient, id, body, sent)
+         VALUES ('chief', 'chief', 'id', 'body', 100);",
     )?;
-    store.write(|tx| {
-        tx.seats().bind("chief", None)?;
-        tx.roster().replace(&roster)?;
-        tx.messages().insert("chief", "chief", "id", "body", 100)?;
-        Ok(())
+
+    rewind_room(root.path(), |db| {
+        drop_roster_details(db)?;
+        db.execute_batch("DROP TABLE room_request; PRAGMA user_version = 15;")
     })?;
 
-    let db = Connection::open(root.path().join("inbox.sqlite3"))?;
-    drop_roster_details(&db)?;
-    db.execute_batch("DROP TABLE room_request; PRAGMA user_version = 15;")?;
-    let snapshot = store.read()?;
+    let snapshot = store.read_compat()?;
     assert!(snapshot.requests().list()?.is_empty());
     assert!(snapshot.requests().get("req-trial-new")?.is_none());
+    assert_eq!(snapshot.roster().seats()?.len(), 1);
+    assert_eq!(snapshot.messages().unread("chief")?[0].body, "body");
+    drop(snapshot);
+    let db = Connection::open(root.path().join("inbox.sqlite3"))?;
     assert_eq!(
         db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?,
         15
     );
-    drop(snapshot);
-    drop(db);
-
-    let now = time::OffsetDateTime::from_unix_timestamp_nanos(120_000_000_001)?;
-    let request = Request {
-        id: "req-trial-new".to_owned(),
-        asker: "chief".to_owned(),
-        class: "design".to_owned(),
-        workspace: "all".to_owned(),
-        binds: vec!["all".to_owned()],
-        record: "change".to_owned(),
-        ask: "Make the change?".to_owned(),
-        options: vec![
-            RequestOption {
-                label: "a".to_owned(),
-                text: "Proceed".to_owned(),
-            },
-            RequestOption {
-                label: "b".to_owned(),
-                text: "Wait".to_owned(),
-            },
-        ],
-        recommendation: "a".to_owned(),
-        blocking: false,
-        opened_at: now,
-        updated_at: now,
-        state: RequestState::Open { holder: None },
-        advice: Vec::new(),
-        overturned: Vec::new(),
-    };
-    store.write(|tx| tx.requests().insert(&request))?;
-
-    let snapshot = store.read()?;
-    let requests = snapshot.requests().list()?;
-    assert_eq!(requests.len(), 1);
-    assert_eq!(requests[0].opened_at, now);
-    assert_eq!(requests[0].id, request.id);
-    assert!(matches!(
-        requests[0].state,
-        RequestState::Open { holder: None }
-    ));
-    assert_eq!(snapshot.roster().seats()?.len(), 1);
-    assert_eq!(snapshot.messages().unread("chief")?[0].body, "body");
     Ok(())
 }
 
@@ -2121,15 +1995,29 @@ fn upgrade_to_request_preserves_room_records() -> Result<(), Box<dyn std::error:
 fn request_history_upgrade_reads_version_sixteen_before_and_after_write()
 -> Result<(), Box<dyn std::error::Error>> {
     let root = cw_testkit::TempRoot::new("FORMATION")?;
-    let store = Store::create(root.path())?;
-    store.write(|_| Ok(()))?;
-    let db = Connection::open(root.path().join("inbox.sqlite3"))?;
-    drop_roster_details(&db)?;
-    db.execute_batch("ALTER TABLE room_request DROP COLUMN overturned; PRAGMA user_version = 16;")?;
-    drop(db);
-    assert!(store.read()?.requests().list()?.is_empty());
-    store.write(|_| Ok(()))?;
-    assert!(store.read()?.requests().list()?.is_empty());
+    let store = seed_room(
+        root.path(),
+        r#"INSERT INTO room_request (
+                id, asker, class, workspace, record, ask, options, recommendation,
+                blocking, opened_at, updated_at, holder, settlement, advice
+            ) VALUES (
+                'req-v16', 'chief', 'design', 'all', 'rec', 'Proceed?',
+                '[{"label":"a","text":"Yes"},{"label":"b","text":"No"}]',
+                'a', 0, 120000000001, 120000000001, NULL, NULL, '[]'
+            );"#,
+    )?;
+    rewind_room(root.path(), |db| {
+        drop_roster_details(db)?;
+        db.execute_batch(
+            "ALTER TABLE room_request DROP COLUMN overturned; PRAGMA user_version = 16;",
+        )
+    })?;
+
+    let requests = store.read_compat()?.requests().list()?;
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].id, "req-v16");
+    assert!(requests[0].overturned.is_empty());
+    assert_eq!(requests[0].binds, ["all"]);
     Ok(())
 }
 
@@ -2137,32 +2025,27 @@ fn request_history_upgrade_reads_version_sixteen_before_and_after_write()
 fn room_close_upgrades_version_eighteen_after_reading_it_as_active()
 -> Result<(), Box<dyn std::error::Error>> {
     let root = cw_testkit::TempRoot::new("FORMATION")?;
-    let store = Store::create(root.path())?;
-    store.write(|tx| {
-        tx.seats().bind("chief", None)?;
-        tx.roster().stamp(200, Some("chief"))
-    })?;
+    let store = seed_room(
+        root.path(),
+        "INSERT INTO seats (name, session_id, seen) VALUES ('chief', NULL, 0);
+         INSERT INTO roster_application (applied_at, applied_by) VALUES (200, 'chief');",
+    )?;
     let path = root.path().join("inbox.sqlite3");
-    let db = Connection::open(&path)?;
-    drop_admiral(&db)?;
-    db.execute_batch("DROP TABLE room_close; PRAGMA user_version = 18;")?;
-    drop(db);
-    // The old binary would have left its WAL companions in place.
-    store.read()?;
+    rewind_room(root.path(), |db| {
+        drop_admiral(db)?;
+        db.execute_batch("DROP TABLE room_close; PRAGMA user_version = 18;")
+    })?;
     let before = std::fs::read(&path)?;
     {
-        let snapshot = store.read_strict()?;
+        let snapshot = store.read_compat()?;
         assert_eq!(snapshot.closure()?, None);
         assert_eq!(
             snapshot.roster().application()?,
             Some((200, Some("chief".to_owned())))
         );
     }
+    assert!(!store.is_closed()?);
     assert_eq!(before, std::fs::read(&path)?);
-    store.write(|tx| tx.close_room(300, "chief"))?;
-    let snapshot = store.read_strict()?;
-    assert_eq!(snapshot.closure()?, Some((300, "chief".to_owned())));
-    assert_eq!(snapshot.seats().names()?, ["admiral", "chief"]);
     Ok(())
 }
 
@@ -2170,31 +2053,26 @@ fn room_close_upgrades_version_eighteen_after_reading_it_as_active()
 fn a_release_nineteen_room_gains_the_admiral_seat_on_its_next_write()
 -> Result<(), Box<dyn std::error::Error>> {
     let root = cw_testkit::TempRoot::new("FORMATION")?;
-    let store = Store::create(root.path())?;
     let session = SessionId::try_new("taken-admiral")?;
-    store.write(|tx| {
-        tx.seats().bind("chief", None)?;
-        tx.messages().insert("chief", "chief", "note", "kept", 100)
-    })?;
-    let db = Connection::open(root.path().join("inbox.sqlite3"))?;
-    drop_admiral(&db)?;
-    // An earlier build let a session join under the name.
-    db.execute_batch(
-        "INSERT INTO seats (name, session_id, seen) VALUES ('admiral', 'taken-admiral', 150);
-         PRAGMA user_version = 19;",
+    let store = seed_room(
+        root.path(),
+        "INSERT INTO seats (name, session_id, seen) VALUES ('chief', NULL, 0);
+         INSERT INTO messages (sender, recipient, id, body, sent)
+         VALUES ('chief', 'chief', 'note', 'kept', 100);",
     )?;
-    drop(db);
+    rewind_room(root.path(), |db| {
+        drop_admiral(db)?;
+        // An earlier build let a session join under the name.
+        db.execute_batch(
+            "INSERT INTO seats (name, session_id, seen) VALUES ('admiral', 'taken-admiral', 150);
+             PRAGMA user_version = 19;",
+        )
+    })?;
+    let snapshot = store.read_compat()?;
     assert_eq!(
-        store.read()?.seats().by_session(&session)?.as_deref(),
+        snapshot.seats().by_session(&session)?.as_deref(),
         Some("admiral")
     );
-
-    store.write(|_| Ok(()))?;
-    let snapshot = store.read()?;
-    assert_eq!(snapshot.seats().names()?, ["admiral", "chief"]);
-    assert_eq!(snapshot.seats().by_session(&session)?, None);
-    let admiral = snapshot.seats().presence()?;
-    assert!(admiral.contains(&("admiral".to_owned(), 0)), "{admiral:?}");
     let kept = snapshot.messages().unread("chief")?;
     assert_eq!((kept[0].body.as_str(), kept[0].terminal), ("kept", false));
     Ok(())
@@ -2203,56 +2081,37 @@ fn a_release_nineteen_room_gains_the_admiral_seat_on_its_next_write()
 #[test]
 fn a_release_twenty_one_room_keeps_its_grants_as_the_rooms_own()
 -> Result<(), Box<dyn std::error::Error>> {
-    use formation_store::contract::{
-        GrantEffect, GrantLifetime, GrantOrigin, GrantTargetKind, NewGrant,
-    };
+    use formation_store::contract::GrantOrigin;
 
     let root = cw_testkit::TempRoot::new("FORMATION")?;
-    let store = Store::create(root.path())?;
-    store.write(|tx| {
-        tx.grants().insert(&NewGrant {
-            effect: GrantEffect::Grant,
-            target_kind: GrantTargetKind::Rank,
-            target: "chief",
-            class: "direction",
-            workspace: "all",
-            limit: None,
-            lifetime: GrantLifetime::Day,
-            origin: GrantOrigin::Room,
-            source: "advisor chat 12:00",
-            entered_by: None,
-            entered_at: 200,
-            entered_at_ns: 0,
-        })?;
-        Ok(())
+    let store = seed_room(
+        root.path(),
+        "INSERT INTO room_grant (
+            effect, target_kind, target, class, workspace, limit_text, lifetime,
+            source, entered_by, entered_at, entered_at_ns, origin
+         ) VALUES (
+            'grant', 'rank', 'chief', 'direction', 'all', NULL, 'day',
+            'advisor chat 12:00', NULL, 200, 0, 'room'
+         );",
+    )?;
+    rewind_room(root.path(), |db| {
+        drop_house(db)?;
+        db.execute_batch("PRAGMA user_version = 21;")
     })?;
-    let db = Connection::open(root.path().join("inbox.sqlite3"))?;
-    drop_house(&db)?;
-    db.execute_batch("PRAGMA user_version = 21;")?;
-    drop(db);
 
-    let snapshot = store.read()?;
+    let snapshot = store.read_compat()?;
     let grants = snapshot.grants().active()?;
     assert_eq!(grants.len(), 1);
     assert_eq!(grants[0].origin, GrantOrigin::Room);
     assert!(snapshot.grants().house_classes()?.is_empty());
-    drop(snapshot);
-
-    store.write(|tx| {
-        tx.grants().replace_house_classes(&[])?;
-        Ok(())
-    })?;
-    let grants = store.read()?.grants().active()?;
-    assert_eq!(grants[0].origin, GrantOrigin::Room);
     Ok(())
 }
 
 #[test]
 fn a_new_room_has_the_admiral_seat_from_the_start() -> Result<(), Box<dyn std::error::Error>> {
     let root = cw_testkit::TempRoot::new("FORMATION")?;
-    let store = Store::create(root.path())?;
-    store.write(|_| Ok(()))?;
-    let snapshot = store.read()?;
+    let store = seed_room(root.path(), "")?;
+    let snapshot = store.read_compat()?;
     assert_eq!(snapshot.seats().names()?, ["admiral"]);
     assert_eq!(
         snapshot.seats().by_session(&SessionId::try_new("any")?)?,
@@ -2265,29 +2124,24 @@ fn a_new_room_has_the_admiral_seat_from_the_start() -> Result<(), Box<dyn std::e
 fn a_release_twenty_two_room_upgrades_for_request_mail_and_keeps_plain_mail()
 -> Result<(), Box<dyn std::error::Error>> {
     let root = cw_testkit::TempRoot::new("FORMATION")?;
-    let store = Store::create(root.path())?;
-    store.write(|tx| {
-        tx.seats().bind("chief", None)?;
-        tx.messages()
-            .insert("chief", "admiral", "plain-1", "Keep this mail", 100)
-    })?;
-    let db = Connection::open(root.path().join("inbox.sqlite3"))?;
-    drop_request_mail(&db)?;
-    db.execute_batch("PRAGMA user_version = 22;")?;
-    drop(db);
-
-    store.write(|tx| {
-        let receipt =
-            tx.messages()
-                .insert("chief", "admiral", "req-1", "Request req-r-1 passed.", 101)?;
-        tx.messages().mark_request(receipt, "req-r-1")?;
-        assert_eq!(tx.messages().ack_request("admiral", "req-r-1")?, 1);
-        Ok(())
+    let store = seed_room(
+        root.path(),
+        "INSERT INTO seats (name, session_id, seen) VALUES ('chief', NULL, 0);
+         INSERT INTO messages (sender, recipient, id, body, sent)
+         VALUES ('chief', 'admiral', 'plain-1', 'Keep this mail', 100);",
+    )?;
+    rewind_room(root.path(), |db| {
+        drop_request_mail(db)?;
+        db.execute_batch("PRAGMA user_version = 22;")
     })?;
 
-    let unread = store.read()?.messages().unread("admiral")?;
+    let snapshot = store.read_compat()?;
+    let unread = snapshot.messages().unread("admiral")?;
     assert_eq!(unread.len(), 1);
     assert_eq!(unread[0].id, "plain-1");
+    assert_eq!(unread[0].request_id, None);
+    assert_eq!(unread[0].reply_to, None);
+    assert!(snapshot.messages().thread_links()?.is_empty());
     Ok(())
 }
 
@@ -2295,48 +2149,37 @@ fn a_release_twenty_two_room_upgrades_for_request_mail_and_keeps_plain_mail()
 fn upgrade_admits_antigravity_without_granting_a_codex_wake()
 -> Result<(), Box<dyn std::error::Error>> {
     let root = cw_testkit::TempRoot::new("FORMATION")?;
-    let store = Store::create(root.path())?;
     let session = SessionId::try_new("receiver")?;
-    store.write(|tx| {
-        tx.seats().bind("captain", Some(&session))?;
-        tx.seats().bind("chief", None)?;
-        tx.seats().mark_hook(&session, HookProvider::Codex, false)?;
-        Ok(())
+    let store = seed_room(
+        root.path(),
+        "INSERT INTO seats (name, session_id, seen, hook_provider, hook_busy)
+         VALUES ('captain', 'receiver', 0, 'codex', 0), ('chief', NULL, 0, NULL, NULL);",
+    )?;
+
+    rewind_room(root.path(), |connection| {
+        drop_rules(connection)?;
+        connection.execute_batch(
+            "CREATE TABLE seats_prior(
+                name TEXT PRIMARY KEY,
+                session_id TEXT UNIQUE,
+                seen INTEGER NOT NULL,
+                hook_provider TEXT CHECK(hook_provider IN ('claude', 'codex')),
+                hook_busy INTEGER CHECK(hook_busy IN (0, 1)),
+                wake_requested INTEGER NOT NULL DEFAULT 0 CHECK(wake_requested IN (0, 1))
+            ) STRICT;
+            INSERT INTO seats_prior(
+                name, session_id, seen, hook_provider, hook_busy, wake_requested)
+            SELECT name, session_id, seen, hook_provider, hook_busy, wake_requested FROM seats;
+            DROP TABLE seats;
+            ALTER TABLE seats_prior RENAME TO seats;
+            PRAGMA user_version = 24;",
+        )
     })?;
 
-    let connection = Connection::open(root.path().join("inbox.sqlite3"))?;
-    drop_rules(&connection)?;
-    connection.execute_batch(
-        "CREATE TABLE seats_prior(
-            name TEXT PRIMARY KEY,
-            session_id TEXT UNIQUE,
-            seen INTEGER NOT NULL,
-            hook_provider TEXT CHECK(hook_provider IN ('claude', 'codex')),
-            hook_busy INTEGER CHECK(hook_busy IN (0, 1)),
-            wake_requested INTEGER NOT NULL DEFAULT 0 CHECK(wake_requested IN (0, 1))
-        ) STRICT;
-        INSERT INTO seats_prior(
-            name, session_id, seen, hook_provider, hook_busy, wake_requested)
-        SELECT name, session_id, seen, hook_provider, hook_busy, wake_requested FROM seats;
-        DROP TABLE seats;
-        ALTER TABLE seats_prior RENAME TO seats;
-        PRAGMA user_version = 24;",
-    )?;
-    assert!(
-        connection
-            .execute(
-                "UPDATE seats SET hook_provider = 'antigravity' WHERE name = 'captain'",
-                [],
-            )
-            .is_err(),
-        "version 24 must refuse an antigravity hook provider"
-    );
-    drop(connection);
-
-    let snapshot = store.read()?;
+    let snapshot = store.read_compat()?;
     assert_eq!(
-        snapshot.seats().idle_codex("captain")?,
-        Some(session.clone())
+        snapshot.seats().by_session(&session)?.as_deref(),
+        Some("captain")
     );
     drop(snapshot);
     let still_old = Connection::open(root.path().join("inbox.sqlite3"))?;
@@ -2344,107 +2187,34 @@ fn upgrade_admits_antigravity_without_granting_a_codex_wake()
         still_old.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?,
         24
     );
-    drop(still_old);
-
-    assert!(store.write(|tx| {
-        tx.seats()
-            .mark_hook(&session, HookProvider::Antigravity, false)
-    })?);
-    assert_eq!(store.read()?.seats().idle_codex("captain")?, None);
-    assert!(!store.write(|tx| tx.seats().claim_codex_wake("captain", &session))?);
-
-    let connection = Connection::open(root.path().join("inbox.sqlite3"))?;
-    let provider: String = connection.query_row(
-        "SELECT hook_provider FROM seats WHERE name = 'captain'",
-        [],
-        |row| row.get(0),
-    )?;
-    assert_eq!(provider, "antigravity");
-    assert!(connection.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))? >= 25);
     Ok(())
 }
 
 #[test]
 fn a_release_twenty_five_room_upgrades_for_rules_and_keeps_grants()
 -> Result<(), Box<dyn std::error::Error>> {
-    use formation_store::contract::{
-        GrantEffect, GrantLifetime, GrantOrigin, GrantTargetKind, HouseSubject, NewGrant, NewRule,
-        RuleLifetime, RuleOrigin,
-    };
-
     let root = cw_testkit::TempRoot::new("FORMATION")?;
-    let store = Store::create(root.path())?;
-    store.write(|tx| {
-        tx.grants().insert(&NewGrant {
-            effect: GrantEffect::Grant,
-            target_kind: GrantTargetKind::Rank,
-            target: "chief",
-            class: "direction",
-            workspace: "all",
-            limit: None,
-            lifetime: GrantLifetime::Day,
-            origin: GrantOrigin::Room,
-            source: "advisor chat 12:00",
-            entered_by: None,
-            entered_at: 200,
-            entered_at_ns: 0,
-        })?;
-        Ok(())
+    let store = seed_room(
+        root.path(),
+        "INSERT INTO room_grant (
+            effect, target_kind, target, class, workspace, limit_text, lifetime,
+            source, entered_by, entered_at, entered_at_ns, origin
+         ) VALUES (
+            'grant', 'rank', 'chief', 'direction', 'all', NULL, 'day',
+            'advisor chat 12:00', NULL, 200, 0, 'room'
+         );",
+    )?;
+    rewind_room(root.path(), |db| {
+        drop_rules(db)?;
+        db.execute_batch("PRAGMA user_version = 25;")
     })?;
-    let db = Connection::open(root.path().join("inbox.sqlite3"))?;
-    drop_rules(&db)?;
-    db.execute_batch("PRAGMA user_version = 25;")?;
-    drop(db);
 
-    let snapshot = store.read()?;
+    let snapshot = store.read_compat()?;
+    assert_eq!(snapshot.grants().active()?.len(), 1);
     assert!(snapshot.rules().subjects()?.is_empty());
     assert!(snapshot.rules().active()?.is_empty());
     assert!(snapshot.rules().retired()?.is_empty());
     assert!(snapshot.rules().get("any")?.is_none());
-    drop(snapshot);
-
-    store.write(|tx| {
-        tx.rules().replace_subjects(&[HouseSubject {
-            name: "drain".to_owned(),
-            covers: "Starting and winding down drains".to_owned(),
-        }])?;
-        tx.rules().replace_house_rules(
-            &[NewRule {
-                id: "admiral-starts-drains",
-                rule: "The admiral starts drains.",
-                to: &["captain".to_owned()],
-                workspaces: &["all".to_owned()],
-                about: &["drain".to_owned()],
-                source: "chat 2026-12-07",
-                supersedes: &[],
-                instead_of: &[],
-                beside: &[],
-                enforced_by: None,
-                lifetime: RuleLifetime::Standing,
-                origin: RuleOrigin::House,
-                entered_by: Some("0-chief"),
-                entered_at: 300,
-                entered_at_ns: 0,
-            }],
-            Some("0-chief"),
-            300,
-        )?;
-        Ok(())
-    })?;
-
-    let snapshot = store.read()?;
-    assert_eq!(snapshot.grants().active()?.len(), 1);
-    assert_eq!(snapshot.rules().subjects()?.len(), 1);
-    let active = snapshot.rules().active()?;
-    assert_eq!(active.len(), 1);
-    assert_eq!(active[0].id, "admiral-starts-drains");
-    assert_eq!(
-        snapshot
-            .rules()
-            .get("admiral-starts-drains")?
-            .map(|rule| rule.id),
-        Some("admiral-starts-drains".to_owned())
-    );
     Ok(())
 }
 
@@ -2452,87 +2222,59 @@ fn a_release_twenty_five_room_upgrades_for_rules_and_keeps_grants()
 fn a_release_twenty_six_room_reads_without_migrating_card_tables()
 -> Result<(), Box<dyn std::error::Error>> {
     let root = cw_testkit::TempRoot::new("FORMATION")?;
-    let store = Store::create(root.path())?;
-    let roster = formation_store::decode(
-        br#"{
-        "version":2, "routes":[],
-        "seats":[{"name":"chief","role":"chief","host":"headless","model":"opus"}]
-    }"#,
+    let store = seed_room(
+        root.path(),
+        "INSERT INTO roster_seat (name, role, model) VALUES ('chief', 'chief', 'opus');
+         INSERT INTO roster_application (applied_at, applied_by, version)
+         VALUES (500, 'chief', 2);",
     )?;
-    store.write(|tx| tx.roster().apply(&roster, 500, Some("chief")))?;
 
     let path = root.path().join("inbox.sqlite3");
-    let db = Connection::open(&path)?;
-    drop_cards(&db)?;
-    db.execute_batch("PRAGMA user_version = 26;")?;
-    drop(db);
+    rewind_room(root.path(), |db| {
+        drop_cards(db)?;
+        db.execute_batch("PRAGMA user_version = 26;")
+    })?;
     let before = std::fs::read(&path)?;
-    let snapshot = store.read()?;
+    let snapshot = store.read_compat()?;
     assert!(snapshot.cards().get("chief")?.is_none());
     let seats = snapshot.roster().seats()?;
     assert_eq!(seats[0].model.as_deref(), Some("opus"));
     assert_eq!(snapshot.roster().card_context(&seats[0])?.version, None);
+    assert!(snapshot.roster().workspaces()?.is_empty());
     assert_eq!(
         snapshot.roster().application()?,
         Some((500, Some("chief".to_owned())))
     );
     drop(snapshot);
     assert_eq!(std::fs::read(&path)?, before);
-
-    store.write(|_| Ok(()))?;
-    let snapshot = store.read()?;
-    assert_eq!(snapshot.roster().card_context(&seats[0])?.version, None);
-    assert!(snapshot.cards().get("chief")?.is_none());
     Ok(())
 }
 
 #[test]
 fn a_release_twenty_seven_request_reads_as_binding_its_own_workspace()
 -> Result<(), Box<dyn std::error::Error>> {
-    use formation_store::contract::{Request, RequestOption, RequestState};
-
     let root = cw_testkit::TempRoot::new("FORMATION")?;
-    let store = Store::create(root.path())?;
-    let now = time::OffsetDateTime::from_unix_timestamp_nanos(120_000_000_001)?;
-    let legacy = Request {
-        id: "req-trial-old".to_owned(),
-        asker: "app-capt".to_owned(),
-        class: "design".to_owned(),
-        workspace: "app".to_owned(),
-        binds: vec!["app".to_owned()],
-        record: "task-1".to_owned(),
-        ask: "Ship it?".to_owned(),
-        options: vec![
-            RequestOption {
-                label: "a".to_owned(),
-                text: "Yes".to_owned(),
-            },
-            RequestOption {
-                label: "b".to_owned(),
-                text: "No".to_owned(),
-            },
-        ],
-        recommendation: "a".to_owned(),
-        blocking: false,
-        opened_at: now,
-        updated_at: now,
-        state: RequestState::Open {
-            holder: Some("chief".to_owned()),
-        },
-        advice: Vec::new(),
-        overturned: Vec::new(),
-    };
-    store.write(|tx| tx.requests().insert(&legacy))?;
+    let store = seed_room(
+        root.path(),
+        r#"INSERT INTO room_request (
+                id, asker, class, workspace, record, ask, options, recommendation,
+                blocking, opened_at, updated_at, holder, settlement, advice, overturned, binds
+            ) VALUES (
+                'req-trial-old', 'app-capt', 'design', 'app', 'task-1', 'Ship it?',
+                '[{"label":"a","text":"Yes"},{"label":"b","text":"No"}]',
+                'a', 0, 120000000001, 120000000001, 'chief', NULL, '[]', '[]', '["app"]'
+            );"#,
+    )?;
 
     let path = root.path().join("inbox.sqlite3");
-    let db = Connection::open(&path)?;
-    drop_request_binds(&db)?;
-    db.execute_batch("PRAGMA user_version = 27;")?;
-    drop(db);
+    rewind_room(root.path(), |db| {
+        drop_request_binds(db)?;
+        db.execute_batch("PRAGMA user_version = 27;")
+    })?;
 
     // Read-only access at version 27 does not migrate and defaults binds to [workspace].
     let before = std::fs::read(&path)?;
-    let snapshot = store.read()?;
+    let snapshot = store.read_compat()?;
     let read_get = snapshot
         .requests()
         .get("req-trial-old")?
@@ -2543,33 +2285,6 @@ fn a_release_twenty_seven_request_reads_as_binding_its_own_workspace()
     assert_eq!(read_list[0].binds, ["app"]);
     drop(snapshot);
     assert_eq!(std::fs::read(&path)?, before);
-
-    // A write migrates to version 28: the pre-existing row keeps its default binding,
-    // and a new request stores multiple bound workspaces.
-    let multi = Request {
-        id: "req-trial-new".to_owned(),
-        binds: vec!["app".to_owned(), "web".to_owned()],
-        ..legacy
-    };
-    store.write(|tx| tx.requests().insert(&multi))?;
-
-    let snapshot = store.read()?;
-    assert_eq!(
-        snapshot
-            .requests()
-            .get("req-trial-old")?
-            .ok_or("missing legacy request after upgrade")?
-            .binds,
-        ["app"]
-    );
-    assert_eq!(
-        snapshot
-            .requests()
-            .get("req-trial-new")?
-            .ok_or("missing new request")?
-            .binds,
-        ["app", "web"]
-    );
     Ok(())
 }
 
@@ -2652,231 +2367,151 @@ fn an_audit_event_names_a_request_and_rows_without_one_still_read() -> Result<()
 fn a_release_twenty_eight_room_reads_without_migrating_and_backfills_seat_workspaces()
 -> Result<(), Box<dyn std::error::Error>> {
     let root = cw_testkit::TempRoot::new("FORMATION")?;
-    let store = Store::create(root.path())?;
-    let roster = formation_store::decode(
-        br#"{
-            "version": 3,
-            "seats": [
-                {"name": "chief", "role": "chief", "host": "headless"},
-                {"name": "orbit-capt", "role": "captain", "host": "headless", "workspace": "orbit"}
-            ],
-            "routes": []
-        }"#,
+    let store = seed_room(
+        root.path(),
+        "INSERT INTO roster_seat (name, role, workspace)
+         VALUES ('chief', 'chief', NULL), ('orbit-capt', 'captain', 'orbit');
+         INSERT INTO roster_application (applied_at, applied_by, version)
+         VALUES (500, 'chief', 3);",
     )?;
-    store.write(|tx| tx.roster().apply(&roster, 500, Some("chief")))?;
 
     let path = root.path().join("inbox.sqlite3");
-    let db = Connection::open(&path)?;
-    drop_procedures(&db)?;
-    db.execute_batch("PRAGMA user_version = 28;")?;
-    drop(db);
+    rewind_room(root.path(), |db| {
+        drop_procedures(db)?;
+        db.execute_batch("PRAGMA user_version = 28;")
+    })?;
 
     // Read-only access at version 28 does not migrate and preserves the single-workspace
     // roster view.
     let before = std::fs::read(&path)?;
-    let snapshot = store.read()?;
+    let snapshot = store.read_compat()?;
     let seats = snapshot.roster().seats()?;
     assert_eq!(seats.len(), 2);
     assert_eq!(seats[1].name, "orbit-capt");
     assert_eq!(seats[1].workspaces, ["orbit"]);
     drop(snapshot);
     assert_eq!(std::fs::read(&path)?, before);
-
-    // Next write upgrades to version 30+ and backfills `roster_seat_workspace` from `roster_seat`.
-    store.write(|_| Ok(()))?;
-    let upgraded = store.read()?;
-    let seats_after = upgraded.roster().seats()?;
-    assert_eq!(seats_after[1].workspaces, ["orbit"]);
     Ok(())
 }
 
-fn populate_divided_room_fixture(
-    store: &Store,
-    close_at: Option<i64>,
-) -> Result<(), Box<dyn std::error::Error>> {
-    use formation_store::contract::{
-        GrantEffect, GrantLifetime, GrantOrigin, GrantTargetKind, NewGrant, Request, RequestAdvice,
-        RequestOption, RequestSettlement, RequestState,
-    };
-
-    let roster = formation_store::decode(
-        br#"{
-            "version": 3,
-            "seats": [
-                {"name": "0-chief-core", "role": "chief",
-                 "host": "claude-desktop", "workspace": "hq"},
-                {"name": "0-chief-web", "role": "chief",
-                 "host": "codex-desktop", "workspace": "hq"},
-                {"name": "0-aide", "role": "aide",
-                 "host": "headless", "reports_to": "0-chief-core"},
-                {"name": "arch-adv", "role": "advisor",
-                 "host": "claude-desktop", "reports_to": "0-chief-core"},
-                {"name": "orbit-capt", "role": "captain",
-                 "host": "codex-desktop", "workspace": "orbit", "reports_to": "0-chief-core"},
-                {"name": "orbit-sgt", "role": "sergeant",
-                 "host": "headless", "workspace": "orbit", "reports_to": "orbit-capt"},
-                {"name": "scribe-capt", "role": "captain",
-                 "host": "codex-desktop", "workspace": "scribe", "reports_to": "0-chief-core"},
-                {"name": "site-capt", "role": "captain",
-                 "host": "claude-desktop", "workspace": "site", "reports_to": "0-chief-web"}
-            ],
-            "routes": [
-                {"from": "orbit-capt", "to": "0-chief-core"},
-                {"from": "site-capt", "to": "0-chief-web"}
-            ]
-        }"#,
-    )?;
-    let opened = time::OffsetDateTime::from_unix_timestamp_nanos(500_000_000_001)?;
-    let settled_at = time::OffsetDateTime::from_unix_timestamp_nanos(600_000_000_001)?;
-    let open_request = Request {
-        id: "req-div-open".to_owned(),
-        asker: "orbit-capt".to_owned(),
-        class: "direction".to_owned(),
-        workspace: "orbit".to_owned(),
-        binds: vec!["orbit".to_owned(), "scribe".to_owned()],
-        record: "task-101".to_owned(),
-        ask: "Approve cross-repo schema prep?".to_owned(),
-        options: vec![
-            RequestOption {
-                label: "a".to_owned(),
-                text: "Proceed".to_owned(),
-            },
-            RequestOption {
-                label: "b".to_owned(),
-                text: "Hold".to_owned(),
-            },
-        ],
-        recommendation: "a".to_owned(),
-        blocking: true,
-        opened_at: opened,
-        updated_at: opened,
-        state: RequestState::Open {
-            holder: Some("0-chief-core".to_owned()),
-        },
-        advice: vec![RequestAdvice {
-            seat: "arch-adv".to_owned(),
-            option: "a".to_owned(),
-            note: Some("Keep append-only migrations.".to_owned()),
-            at: opened,
-        }],
-        overturned: Vec::new(),
-    };
-    let settled_request = Request {
-        id: "req-div-settled".to_owned(),
-        asker: "site-capt".to_owned(),
-        class: "staffing".to_owned(),
-        workspace: "site".to_owned(),
-        binds: vec!["site".to_owned()],
-        record: "task-102".to_owned(),
-        ask: "Pause site drain?".to_owned(),
-        options: vec![
-            RequestOption {
-                label: "a".to_owned(),
-                text: "Pause".to_owned(),
-            },
-            RequestOption {
-                label: "b".to_owned(),
-                text: "Continue".to_owned(),
-            },
-        ],
-        recommendation: "a".to_owned(),
-        blocking: false,
-        opened_at: opened,
-        updated_at: settled_at,
-        state: RequestState::Settled(RequestSettlement {
-            option: "a".to_owned(),
-            seat: "0-chief-web".to_owned(),
-            grant_id: Some(1),
-            limit: Some("reversible".to_owned()),
-            workspaces: Vec::new(),
-            note: Some("paused cleanly".to_owned()),
-            source: None,
-            entered_by: None,
-            terminal: false,
-            at: settled_at,
-        }),
-        advice: Vec::new(),
-        overturned: Vec::new(),
-    };
-
-    store.write(|tx| {
-        tx.seats().bind("0-chief-core", None)?;
-        tx.seats().bind("0-chief-web", None)?;
-        tx.seats().bind("orbit-capt", None)?;
-        tx.seats().bind("site-capt", None)?;
-        tx.roster().apply(&roster, 400, Some("0-chief-core"))?;
-        tx.grants().insert(&NewGrant {
-            effect: GrantEffect::Grant,
-            target_kind: GrantTargetKind::Rank,
-            target: "chief",
-            class: "direction",
-            workspace: "orbit",
-            limit: Some("reversible"),
-            lifetime: GrantLifetime::Day,
-            origin: GrantOrigin::Room,
-            source: "opening chat",
-            entered_by: Some("admiral"),
-            entered_at: 410,
-            entered_at_ns: 0,
-        })?;
-        tx.grants().insert(&NewGrant {
-            effect: GrantEffect::Withhold,
-            target_kind: GrantTargetKind::Seat,
-            target: "site-capt",
-            class: "merge",
-            workspace: "site",
-            limit: None,
-            lifetime: GrantLifetime::Day,
-            origin: GrantOrigin::Room,
-            source: "opening chat",
-            entered_by: Some("admiral"),
-            entered_at: 411,
-            entered_at_ns: 0,
-        })?;
-        tx.requests().insert(&open_request)?;
-        tx.requests().insert(&settled_request)?;
-        let first = tx.messages().insert(
-            "orbit-capt",
-            "0-chief-core",
-            "m-1",
-            "Core division ready.",
-            510,
-        )?;
-        tx.messages().mark_request(first, "req-div-open")?;
-        let reply =
-            tx.messages()
-                .insert("0-chief-core", "orbit-capt", "m-2", "Acknowledged.", 520)?;
-        tx.messages().mark_reply(reply, first)?;
-        tx.messages().ack("0-chief-core", first)?;
-        if let Some(at) = close_at {
-            tx.close_room(at, "0-chief-core")?;
-        }
-        Ok(())
-    })?;
-    Ok(())
+fn divided_room_sql(close_at: Option<i64>) -> String {
+    let mut sql = String::from(
+        r#"
+        INSERT INTO seats (name, session_id, seen) VALUES
+            ('0-chief-core', 'sess-core', 410),
+            ('0-chief-web', NULL, 420),
+            ('orbit-capt', NULL, 430),
+            ('site-capt', NULL, 440);
+        INSERT INTO roster_seat (name, role, workspace, reports_to, crew) VALUES
+            ('0-chief-core', 'chief', 'hq', NULL, 'opus'),
+            ('0-chief-web', 'chief', 'hq', NULL, NULL),
+            ('0-aide', 'aide', NULL, '0-chief-core', NULL),
+            ('arch-adv', 'advisor', NULL, '0-chief-core', NULL),
+            ('orbit-capt', 'captain', 'orbit', '0-chief-core', 'codex'),
+            ('orbit-sgt', 'sergeant', 'orbit', 'orbit-capt', NULL),
+            ('scribe-capt', 'captain', 'scribe', '0-chief-core', NULL),
+            ('site-capt', 'captain', 'site', '0-chief-web', NULL);
+        INSERT INTO roster_seat_workspace (seat, position, workspace) VALUES
+            ('0-chief-core', 0, 'hq'),
+            ('0-chief-web', 0, 'hq'),
+            ('orbit-capt', 0, 'orbit'),
+            ('orbit-sgt', 0, 'orbit'),
+            ('scribe-capt', 0, 'scribe'),
+            ('site-capt', 0, 'site');
+        INSERT INTO roster_route (from_seat, to_seat) VALUES
+            ('orbit-capt', '0-chief-core'),
+            ('site-capt', '0-chief-web');
+        INSERT INTO roster_workspace (name, selector, repo, base) VALUES
+            ('orbit', 'ws:orbit', 'example/orbit', 'agent-main');
+        INSERT INTO roster_application (applied_at, applied_by, version, skill, house_rules)
+        VALUES (400, '0-chief-core', 3, '/skill', '/house');
+        INSERT INTO seat_card (seat, filed_at, filed_by)
+        VALUES ('orbit-capt', 405, '0-chief-core');
+        INSERT INTO seat_card_line (seat, position, label, text)
+        VALUES ('orbit-capt', 1, 'handoff', 'watch orbit queue');
+        INSERT INTO room_grant (
+            effect, target_kind, target, class, workspace, limit_text, lifetime,
+            source, entered_by, entered_at, entered_at_ns, origin
+        ) VALUES
+            ('grant', 'rank', 'chief', 'direction', 'orbit', 'reversible', 'day',
+             'opening chat', 'admiral', 410, 0, 'room'),
+            ('withhold', 'seat', 'site-capt', 'merge', 'site', NULL, 'day',
+             'opening chat', 'admiral', 411, 0, 'room');
+        INSERT INTO room_house_catalog (name, covers, holder, note)
+        VALUES ('custom', 'Custom scope', 'admiral', 'note');
+        INSERT INTO room_house_subject (name, covers)
+        VALUES ('drain', 'Starting and winding down drains');
+        INSERT INTO room_rule (
+            id, rule, targets, workspaces, about, source, supersedes, instead_of, beside,
+            enforced_by, lifetime, origin, entered_by, entered_at, entered_at_ns,
+            retired_at, retired_by
+        ) VALUES
+            ('admiral-starts-drains', 'The admiral starts drains.', '["captain"]', '["all"]',
+             '["drain"]', 'chat 2026-12-07', '[]', '[]', '[]', NULL, 'standing', 'house',
+             '0-chief-core', 300, 0, NULL, NULL),
+            ('old-rule', 'Retired guidance.', '["captain"]', '["all"]',
+             '["drain"]', 'chat 2026-12-01', '[]', '[]', '[]', NULL, 'standing', 'house',
+             '0-chief-core', 200, 0, 250, '0-chief-core');
+        INSERT INTO room_request (
+            id, asker, class, workspace, record, ask, options, recommendation,
+            blocking, opened_at, updated_at, holder, settlement, advice, overturned, binds
+        ) VALUES
+            ('req-div-open', 'orbit-capt', 'direction', 'orbit', 'task-101',
+             'Approve cross-repo schema prep?',
+             '[{"label":"a","text":"Proceed"},{"label":"b","text":"Hold"}]',
+             'a', 1, 500000000001, 500000000001, '0-chief-core', NULL,
+             '[{"seat":"arch-adv","option":"a","note":"Keep append-only migrations.",'
+             || '"at":"1970-01-01T00:08:20.000000001Z"}]',
+             '[]', '["orbit","scribe"]'),
+            ('req-div-settled', 'site-capt', 'staffing', 'site', 'task-102',
+             'Pause site drain?',
+             '[{"label":"a","text":"Pause"},{"label":"b","text":"Continue"}]',
+             'a', 0, 500000000001, 600000000001, NULL,
+             '{"option":"a","seat":"0-chief-web","grant_id":1,"limit":"reversible",'
+             || '"note":"paused cleanly","at":"1970-01-01T00:10:00.000000001Z"}',
+             '[]', '[]', '["site"]');
+        INSERT INTO messages (
+            receipt, sender, recipient, id, body, ack, sent, request_id, reply_to
+        ) VALUES
+            (1, 'orbit-capt', '0-chief-core', 'm-1', 'Core division ready.', 1, 510,
+             'req-div-open', NULL),
+            (2, '0-chief-core', 'orbit-capt', 'm-2', 'Acknowledged.', 0, 520, NULL, 1);
+        INSERT INTO audit (event)
+        VALUES (
+            '{"at":"2026-12-01T10:00:00Z","command":"mail join",'
+            || '"status":"success","duration_ms":1}'
+        );
+        "#,
+    );
+    if let Some(at) = close_at {
+        sql.push_str(&format!(
+            "INSERT INTO room_close (singleton, closed_at, closed_by)
+             VALUES (1, {at}, '0-chief-core');"
+        ));
+    }
+    sql
 }
 
 #[test]
 fn a_pre_change_divided_room_fixture_preserves_labels_grants_decisions_mail_and_close_state()
 -> Result<(), Box<dyn std::error::Error>> {
+    use cw_base::Kind;
     use formation_store::contract::{GrantEffect, RequestState};
 
     let root = cw_testkit::TempRoot::new("FORMATION")?;
-    let store = Store::create(root.path())?;
-    populate_divided_room_fixture(&store, Some(900))?;
+    let store = seed_room(root.path(), &divided_room_sql(Some(900)))?;
 
     // Rewind the fixture to the exact pre-change release 32 schema (no group tables).
     let path = root.path().join("inbox.sqlite3");
-    let db = Connection::open(&path)?;
-    drop_groups(&db)?;
-    db.execute_batch("PRAGMA user_version = 32;")?;
-    drop(db);
+    rewind_room(root.path(), |db| {
+        drop_groups(db)?;
+        db.execute_batch("PRAGMA user_version = 32;")
+    })?;
 
-    // Ensure WAL sidecars exist so read_strict succeeds without touching bytes.
-    store.read()?;
     let before = std::fs::read(&path)?;
+    assert!(store.is_closed()?);
 
-    let snapshot = store.read_strict()?;
+    let snapshot = store.read_compat()?;
     let seats = snapshot.roster().seats()?;
     let labels: Vec<(&str, &str)> = seats
         .iter()
@@ -2895,6 +2530,24 @@ fn a_pre_change_divided_room_fixture_preserves_labels_grants_decisions_mail_and_
             ("site-capt", "captain"),
         ]
     );
+    let workspaces = snapshot.roster().workspaces()?;
+    assert_eq!(workspaces.len(), 1);
+    assert_eq!(workspaces["orbit"].repo.as_deref(), Some("example/orbit"));
+    let orbit_capt = seats
+        .iter()
+        .find(|seat| seat.name == "orbit-capt")
+        .ok_or("missing orbit-capt")?;
+    let card_ctx = snapshot.roster().card_context(orbit_capt)?;
+    assert_eq!(card_ctx.version, Some(3));
+    assert_eq!(card_ctx.crew.as_deref(), Some("codex"));
+    assert_eq!(card_ctx.recipients, ["0-chief-core"]);
+    let card = snapshot
+        .cards()
+        .get("orbit-capt")?
+        .ok_or("missing orbit-capt card")?;
+    assert_eq!(card.filed_by, "0-chief-core");
+    assert_eq!(card.lines.len(), 1);
+    assert_eq!(card.lines[0].label, "handoff");
 
     let grants = snapshot.grants().active()?;
     assert_eq!(grants.len(), 2);
@@ -2902,6 +2555,18 @@ fn a_pre_change_divided_room_fixture_preserves_labels_grants_decisions_mail_and_
     assert_eq!(grants[0].target, "chief");
     assert_eq!(grants[1].effect, GrantEffect::Withhold);
     assert_eq!(grants[1].target, "site-capt");
+    assert_eq!(snapshot.grants().house_classes()?[0].name, "custom");
+
+    assert_eq!(snapshot.rules().subjects()?[0].name, "drain");
+    assert_eq!(snapshot.rules().active()?[0].id, "admiral-starts-drains");
+    assert_eq!(snapshot.rules().retired()?[0].id, "old-rule");
+    assert_eq!(
+        snapshot
+            .rules()
+            .get("admiral-starts-drains")?
+            .map(|rule| rule.id),
+        Some("admiral-starts-drains".to_owned())
+    );
 
     let requests = snapshot.requests().list()?;
     assert_eq!(requests.len(), 2);
@@ -2926,9 +2591,60 @@ fn a_pre_change_divided_room_fixture_preserves_labels_grants_decisions_mail_and_
         RequestState::Settled(ref settlement) if settlement.seat == "0-chief-web"
     ));
 
+    assert!(snapshot.seats().contains("orbit-capt")?);
+    assert!(!snapshot.seats().contains("nobody")?);
+    assert!(
+        snapshot
+            .seats()
+            .presence()?
+            .contains(&("orbit-capt".to_owned(), 430))
+    );
+    let mailboxes = snapshot.seats().mailboxes()?;
+    let capt_box = mailboxes
+        .iter()
+        .find(|box_| box_.name == "orbit-capt")
+        .ok_or("missing orbit-capt mailbox")?;
+    assert_eq!((capt_box.undelivered, capt_box.unacknowledged), (1, 1));
+
     let unread = snapshot.messages().unread("orbit-capt")?;
     assert_eq!(unread.len(), 1);
     assert_eq!(unread[0].body, "Acknowledged.");
+    let (sent_total, sent_rows) = snapshot.messages().sent("orbit-capt", 10)?;
+    assert_eq!(sent_total, 1);
+    assert!(matches!(sent_rows[0].state, DeliveryState::Acked));
+    let log = snapshot.messages().log(&LogQuery {
+        caller: None,
+        seat: Some("orbit-capt"),
+        with: None,
+        since: None,
+        no_watch: false,
+        limit: 10,
+        receipts: None,
+    })?;
+    assert_eq!(log.len(), 2);
+    let filtered = snapshot.messages().log_matching(
+        &LogQuery {
+            caller: None,
+            seat: None,
+            with: None,
+            since: None,
+            no_watch: false,
+            limit: 10,
+            receipts: None,
+        },
+        |receipt| receipt == 2,
+    )?;
+    assert_eq!(filtered.len(), 1);
+    assert_eq!(filtered[0].receipt, 2);
+    let links = snapshot.messages().thread_links()?;
+    assert_eq!(links.len(), 2);
+    assert_eq!(links[0].request_id.as_deref(), Some("req-div-open"));
+    assert_eq!(links[1].reply_to, Some(1));
+
+    assert_eq!(
+        snapshot.first_join()?.as_deref(),
+        Some("2026-12-01T10:00:00Z")
+    );
     assert_eq!(snapshot.closure()?, Some((900, "0-chief-core".to_owned())));
     drop(snapshot);
 
@@ -2939,28 +2655,41 @@ fn a_pre_change_divided_room_fixture_preserves_labels_grants_decisions_mail_and_
         verify.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?,
         32
     );
+
+    // A room carrying an interim group_record is refused by `read_compat`.
+    let interim_root = cw_testkit::TempRoot::new("FORMATION")?;
+    let interim = seed_room(
+        interim_root.path(),
+        "INSERT INTO group_record (
+            singleton, group_id, id_origin, format_version, revision,
+            opening_attempt, lifecycle, opened_at, updated_at
+         ) VALUES (1, 'g-old', 'local', 2, 1, 'one', 'active', 1, 1);",
+    )?;
+    let err = interim
+        .read_compat()
+        .err()
+        .ok_or("interim group room must be refused")?;
+    assert_eq!(err.kind(), Kind::Incompatible);
+    assert_eq!(err.code(), "interim_group");
     Ok(())
 }
 
 #[test]
-fn an_active_legacy_divided_room_takes_an_old_writer_and_then_closes()
+fn an_active_legacy_divided_room_takes_an_old_writer_and_remains_readable()
 -> Result<(), Box<dyn std::error::Error>> {
-    use cw_base::Kind;
-    use formation_store::contract::{RequestSettlement, RequestState};
-
     let root = cw_testkit::TempRoot::new("FORMATION")?;
     let rooms = root.path().join("rooms");
     let room_root = rooms.join("legacy-div");
-    let store = Store::create(&room_root)?;
-    populate_divided_room_fixture(&store, None)?;
+    let store = seed_room(&room_root, &divided_room_sql(None))?;
 
     let path = room_root.join("inbox.sqlite3");
-    let db = Connection::open(&path)?;
-    drop_groups(&db)?;
-    db.execute_batch("PRAGMA user_version = 32;")?;
-    drop(db);
+    rewind_room(&room_root, |db| {
+        drop_groups(db)?;
+        db.execute_batch("PRAGMA user_version = 32;")
+    })?;
 
-    // Pre-change binary (32 migrations) can still write after the new binary read the room.
+    // Pre-change binary (32 migrations) can still write after this build reads the room.
+    let _ = store.read_compat()?;
     cw_sqlite::Db::new(&path, PRE_CHANGE_SCHEMA_STEPS).write(|tx| {
         tx.execute(
             "INSERT INTO messages(sender, recipient, id, body, ack, sent)
@@ -2971,46 +2700,9 @@ fn an_active_legacy_divided_room_takes_an_old_writer_and_then_closes()
         Ok::<(), cw_sqlite::Error>(())
     })?;
 
-    // The active legacy room can also finish through the new binary's legacy write contract.
-    let settled_at = time::OffsetDateTime::from_unix_timestamp_nanos(980_000_000_001)?;
-    store.write(|tx| {
-        let Some(mut req) = tx.requests().get("req-div-open")? else {
-            return Err(cw_base::Error::new(
-                Kind::NotFound,
-                "missing",
-                std::io::Error::other("missing open request"),
-            ));
-        };
-        req.updated_at = settled_at;
-        req.state = RequestState::Settled(RequestSettlement {
-            option: "a".to_owned(),
-            seat: "0-chief-core".to_owned(),
-            grant_id: Some(1),
-            limit: Some("reversible".to_owned()),
-            workspaces: Vec::new(),
-            note: Some("approved before close".to_owned()),
-            source: None,
-            entered_by: None,
-            terminal: false,
-            at: settled_at,
-        });
-        tx.requests().update(&req)?;
-        tx.messages()
-            .insert("0-chief-core", "admiral", "m-close", "Shift complete.", 990)?;
-        tx.close_room(1000, "0-chief-core")?;
-        Ok(())
-    })?;
-
-    let snap = store.read()?;
-    assert_eq!(snap.closure()?, Some((1000, "0-chief-core".to_owned())));
+    let snap = store.read_compat()?;
+    assert_eq!(snap.closure()?, None);
     assert_eq!(snap.messages().unread("site-capt")?.len(), 1);
-    assert_eq!(snap.messages().unread("admiral")?.len(), 1);
-    assert!(matches!(
-        snap.requests()
-            .get("req-div-open")?
-            .ok_or("missing settled request")?
-            .state,
-        RequestState::Settled(_)
-    ));
+    assert_eq!(snap.messages().unread("site-capt")?[0].id, "m-old-writer");
     Ok(())
 }

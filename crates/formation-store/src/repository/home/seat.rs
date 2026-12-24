@@ -615,20 +615,6 @@ impl GroupSeats<'_> {
         Ok(())
     }
 
-    /// Refresh the active seat bound to `session` inside this group and return its name.
-    pub fn touch_session(&self, session: &SessionId, now: i64) -> Result<Option<String>, Error> {
-        self.conn
-            .query_row(
-                "UPDATE group_seat SET seen = ?3
-                  WHERE group_id = ?1 AND session_id = ?2 AND retired_at IS NULL
-                  RETURNING name",
-                params![self.group_id.as_str(), session.as_str(), now],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(error::sql)
-    }
-
     /// Refresh presence only when `(name, expected_generation, session)` still matches the active
     /// indexed route.
     pub fn touch_session_for_generation(

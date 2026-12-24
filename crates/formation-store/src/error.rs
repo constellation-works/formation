@@ -26,18 +26,6 @@ pub(crate) enum Failure {
     UnsupportedHomeFormat { found: u32, supported: u32 },
     #[error("corrupt home store: {0}")]
     HomeCorrupt(String),
-    #[error("cannot create seat folder {}", .0.display())]
-    SeatDir(PathBuf, #[source] cw_fs::Error),
-    #[error("cannot resolve seat folder {}", .0.display())]
-    SeatDirPath(PathBuf, #[source] std::io::Error),
-    #[error(
-        "seat folder {} has mode {mode:04o} and must be 0700: it is open to other users; \
-         set its mode to 0700 (chmod -- 700 '{}') and run `formation mail join` again; \
-         the folder and its contents were left as they are",
-        path.display(),
-        path.to_string_lossy().replace('\'', r"'\''")
-    )]
-    SeatDirMode { path: PathBuf, mode: u32 },
     #[error("cannot encode audit event: {0}")]
     Encode(#[from] serde_json::Error),
     #[error("cannot encode request: {0}")]
@@ -52,10 +40,6 @@ pub(crate) enum Failure {
     ScaffoldRefused(PathBuf, &'static str),
     #[error("request timestamp is outside the supported storage range")]
     RequestTimestamp(#[source] std::num::TryFromIntError),
-    #[error(
-        "this group is closed and read-only; `group show`, `roster show` and `mail log` read it"
-    )]
-    RoomClosed,
     #[error("this group was written by an unreleased Formation build, and no later one reads it")]
     InterimGroup,
     #[error("group format version {found} is not supported by this build (expected {supported})")]
@@ -148,9 +132,6 @@ impl From<Failure> for Error {
             Failure::File(source) => (source.kind(), "mail_file"),
             Failure::Database(source) => (source.kind(), "mail_database"),
             Failure::Query(_) => (Kind::Io, "mail_query"),
-            Failure::SeatDir(_, source) => (source.kind(), "seat_dir_unavailable"),
-            Failure::SeatDirPath(..) => (Kind::Io, "seat_dir_unavailable"),
-            Failure::SeatDirMode { .. } => (Kind::Refused, "seat_dir_unavailable"),
             Failure::RoomNotFound(_) => (Kind::NotFound, "room_not_found"),
             Failure::DatabasePath => (Kind::Refused, "database_path"),
             Failure::HomeNotFound(_) => (Kind::NotFound, "home_not_found"),
@@ -166,7 +147,6 @@ impl From<Failure> for Error {
             Failure::RequestTimestamp(_) => (Kind::Internal, "request_timestamp"),
             Failure::Scaffold(source) => (source.kind(), "init_file"),
             Failure::ScaffoldRefused(..) => (Kind::Refused, "init_conflict"),
-            Failure::RoomClosed => (Kind::Refused, "room_closed"),
             Failure::InterimGroup => (Kind::Incompatible, "interim_group"),
             Failure::UnsupportedGroupFormat { .. } => {
                 (Kind::Incompatible, "unsupported_group_format")
