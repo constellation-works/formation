@@ -1324,9 +1324,6 @@ fn stopped_reader_notices_are_per_seat_and_restart_after_a_new_lease() {
                     .contains("Start a reader")
             );
             silent(&group.hook(provider, event, &fixture(event, "third")));
-            watch(&["pause", "ci", "--to", "captain"]);
-            silent(&group.hook(provider, event, &receiver));
-            watch(&["resume", "ci", "--to", "captain"]);
             // Drive the lease transitions deterministically without waiting for expiry.
             let sql = "DELETE FROM group_watch_notice;
                 INSERT INTO group_watch_participant(group_id,id,seat,pid,heartbeat,expires_at)
@@ -1343,6 +1340,10 @@ fn stopped_reader_notices_are_per_seat_and_restart_after_a_new_lease() {
                     .arg(&db).arg(sql).output().unwrap();
                 assert!(out.status.success(), "{out:?}");
             };
+            // Written here, because a seat that pauses another's watch also mails it.
+            run_sql("UPDATE group_watch_set SET state='paused';");
+            silent(&group.hook(provider, event, &receiver));
+            run_sql("UPDATE group_watch_set SET state='on';");
             run_sql(sql);
             silent(&group.hook(provider, event, &receiver));
             run_sql("UPDATE group_watch_participant SET expires_at=1;");

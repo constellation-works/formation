@@ -280,6 +280,17 @@ struct Request {
     cwd: String,
 }
 
+impl Request {
+    /// Whether `caller` adding this again leaves `watch` as it was.
+    fn repeats(&self, watch: &WatchEntry, caller: &str) -> bool {
+        watch.state == WatchState::On
+            && watch.added_by == caller
+            && watch.command == self.command
+            && watch.cwd == self.cwd
+            && u64::try_from(watch.every) == Ok(self.every.as_secs())
+    }
+}
+
 /// Run a watch set operation and hand its typed outcome to the CLI surface.
 pub fn exec<R>(env: &Env, cmd: Command<'_>, finish: impl FnOnce(Result<Outcome, Error>) -> R) -> R {
     runtime::exec::<Set<'_>, R>(env, cmd, finish)
@@ -366,8 +377,10 @@ fn add(
         added_at: now,
     })?;
     let told = match &prior {
-        Some(watch) => tell_owners(tx, &caller, watch, now, "replaced")?,
-        None => Vec::new(),
+        Some(watch) if !request.repeats(watch, &caller) => {
+            tell_owners(tx, &caller, watch, now, "replaced")?
+        }
+        _ => Vec::new(),
     };
     Ok((
         Outcome::Added {

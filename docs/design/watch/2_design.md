@@ -49,7 +49,7 @@ formation watch remove release --to <seat>
 
 `add` with a name that exists replaces that watch and keeps its remembered fingerprints. `remove` forgets them. A change takes effect at the reader's next pass, at most ten seconds later, and nothing restarts. Adding or replacing a watch for `general` requires the colonel's rank in the applied roster, as the `to` row says; the general's terminal can still remove such a watch with an explicit `--to general`.
 
-A seat may change another seat's watch, so a change is not silent. The seat that receives the watch and the seat that added it are each mailed one line that names the watch, the change and the seat that made it. The seat making the change gets none, and neither does `general`. Removing a paused watch, or any watch after `watch stop`, mails nobody, because nothing was being read.
+A seat may change another seat's watch, so a change is not silent. The seat that receives the watch and the seat that added it are each mailed one line that names the watch, the change and the seat that made it. The seat making the change gets none, and neither does `general`. Adding the same watch again changes nothing and mails nobody. Neither does removing a paused watch, or any watch after `watch stop`, because nothing was being read.
 
 ### Groups
 
