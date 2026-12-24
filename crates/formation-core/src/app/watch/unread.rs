@@ -41,7 +41,9 @@ pub(super) fn tell_owners(
         };
         let overdue = match reach {
             _ if seat.retired_at.is_some() => false,
-            Reach::Listening => false,
+            // An idle Codex seat does not poll its inbox; mail left undelivered past
+            // `AWAY_SECONDS` is overdue even if no wake claim was recorded.
+            Reach::Listening => seat.hook_provider == Some(HookProvider::Codex),
             Reach::Working => mail.sent.max(seat.seen) <= now - WORKING_SECONDS,
             Reach::Away => true,
         };

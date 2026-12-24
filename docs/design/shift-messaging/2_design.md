@@ -69,13 +69,13 @@ Claude's Stop hook uses `asyncRewake` and exits with code 2 when mail arrives, w
 
 | State | Meaning | How Formation knows |
 | --- | --- | --- |
-| `listening` | It reads new mail now | A Claude seat has a live hook waiter. An idle Codex seat can be woken by the sender. An Antigravity seat, or one without a hook, was active in the last 90 seconds, as it is while it polls its inbox |
+| `listening` | It reads new mail now | A Claude seat has a live hook waiter. An idle Codex seat can be woken by the sender (no wake has already been claimed for its idle period). An Antigravity seat, or one without a hook, was active in the last 90 seconds, as it is while it polls its inbox |
 | `working` | It reads its mail when its turn ends | Its host reported the start of a turn and not the end |
 | `away` | Somebody has to wake it | None of the above |
 
-A waiter that died counts until its 45-second lease ends. A chat that was closed in the middle of a turn still looks like `working`.
+A waiter that died counts until its 45-second lease ends. A chat that was closed in the middle of a turn still looks like `working`. An idle Codex seat whose wake was already claimed without starting a turn looks like `away`.
 
-**Unread mail is reported.** The watch reader looks every 30 seconds for undelivered mail older than 10 minutes at a seat that is `away`, or older than 60 minutes at one that is `working` and was not active in those 60 minutes. Activity is the start of a turn, a hook or a mail command, so a turn shorter than an hour never causes a notice. It mails the sender, or for watch mail the seat that added the watch, one line that names the oldest receipt, the seat's last activity and how to wake it. A sender gets one notice for each absence of a seat. A notice is never reported itself, `general` gets none, and a retired seat causes none. The notices are watch mail named `unread_mail`. They need no stored state: the notice for a receipt is the record that it was sent. Without a reader there are no notices.
+**Unread mail is reported.** The watch reader looks every 30 seconds for undelivered mail older than 10 minutes at a seat that is `away` (or at an idle Codex seat that still has not started a turn), or older than 60 minutes at one that is `working` and was not active in those 60 minutes. Activity is the start of a turn, a hook or a mail command, so a turn shorter than an hour never causes a notice. It mails the sender, or for watch mail the seat that added the watch, one line that names the oldest receipt, the seat's last activity and how to wake it. A sender gets one notice for each absence of a seat. A notice is never reported itself, `general` gets none, and a retired seat causes none. The notices are watch mail named `unread_mail`. They need no stored state: the notice for a receipt is the record that it was sent. Without a reader there are no notices.
 
 In group g-27, mail waited more than 30 minutes on 26 occasions, the longest for over 12 hours, and nothing told the senders.
 
