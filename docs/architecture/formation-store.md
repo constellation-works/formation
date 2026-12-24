@@ -63,7 +63,12 @@ store.rs
 | `driver/` | SQLite opening (`driver/sqlite/mod.rs`) with a bounded write lock wait (5 seconds by default, configurable on `HomeStore`) for both per-room `inbox.sqlite3` and per-home `formation.sqlite3`, schema version checks, ordered migrations under `driver/sqlite/schema/`, `PRAGMA synchronous=FULL` verification and WAL checkpoint helpers (`checkpoint_passive` via `cw_sqlite::Writer::connection()` and `checkpoint_truncate` via `cw_sqlite::Writer::checkpoint_truncate()`, documenting `cw-sqlite` 0.1.0 gaps: no passive checkpoint wrapper, no frame-count return from `checkpoint_truncate`, and no public `open_existing_writer`) |
 | `error.rs` | `Failure` enum mapping file, SQLite, missing-room/home, invalid-home-path, JSON-encoding, procedure-state (also used for roster position overflow), request-timestamp, scaffold, home/group fencing/format/plan/revision/lifecycle, seat-generation/retirement, cross-group conflict, transfer-authorization, artifact authorization/conflict/verification and backup/restore errors to `cw_base::Error` |
 | `repository/` | Read-only legacy-room readers (including closure reads and interim-group refusal), group rows, per-home persistence, WAL maintenance, verification artifacts and scaffold files. Each file is listed under [Repository contents](#repository-contents). |
-| `store.rs` | The read-only `Store` facade for legacy rooms (`open`, `read_compat`, `is_closed`, `room_names`) and the `HomeStore` facade for one versioned `formation.sqlite3` per home (`open`, `create`, `restore_home`, `with_lock_wait`, `root`, `db_path`, `preflight`, `check`, `wal_file_bytes`, `maintain_wal_passive`, `reclaim_idle_wal`, `open_group`, `close_group`, `read`, `read_strict`, `read_compat`, `write`, `write_group`, `save_artifact`, `verify_artifact`, `verify_group_artifacts`, `read_artifact_bytes`, `artifact_path`, `backup_home`) |
+| `store.rs` | The read-only `Store` facade for legacy rooms and the `HomeStore` facade for one versioned `formation.sqlite3` per home. Their methods are listed under [Store facade methods](#store-facade-methods). |
+
+### Store facade methods
+
+- `Store`, the read-only facade for legacy rooms: `open`, `read_compat`, `is_closed`, `room_names`.
+- `HomeStore`, the facade for one versioned `formation.sqlite3` per home: `open`, `create`, `restore_home`, `with_lock_wait`, `root`, `db_path`, `preflight`, `check`, `wal_file_bytes`, `maintain_wal_passive`, `reclaim_idle_wal`, `open_group`, `close_group`, `read`, `read_strict`, `read_compat`, `write`, `write_group`, `save_artifact`, `verify_artifact`, `verify_group_artifacts`, `read_artifact_bytes`, `artifact_path`, `backup_home`.
 
 ### Repository contents
 
