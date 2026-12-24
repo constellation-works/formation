@@ -53,6 +53,7 @@ pub use message::{GroupMessages, GroupMessagesMut};
 pub use request::{GroupRequestMut, GroupRequestRead};
 pub use roster::{GroupRosterRead, GroupRosterSeats};
 pub use rule::{GroupRuleMut, GroupRuleRead};
+pub(crate) use seat::verify_loaded_generation;
 pub use seat::{GroupSeats, GroupSeatsRead};
 pub use transfer::{HomeTransferMut, HomeTransferRead};
 pub use watch::{GroupWatch, GroupWatchLease, GroupWatchRead};

@@ -9,18 +9,27 @@
               production code uses cw_fs"
 )]
 
-use cw_base::Kind;
+use cw_base::{Error, Kind};
 use cw_sqlite::rusqlite::Connection;
 use formation_store::contract::{
     ARTIFACT_BACKUP_MANIFEST_VERSION, ArtifactAccess, ArtifactAttribution, ArtifactAuthorRequest,
-    ArtifactFileName, ArtifactOperationId, ArtifactSource, ArtifactStatus, ArtifactVisibility,
-    CloseGroup, DEFAULT_MAX_ARTIFACT_BYTES, GROUP_FORMAT_VERSION, GroupCloseKind, GroupId,
-    GroupIdentityRequest, HOME_DB_FILENAME, HOME_FORMAT_VERSION, OpenGroup, OpeningAttempt,
-    SaveArtifact, SaveArtifactOutcome,
+    ArtifactFileName, ArtifactId, ArtifactOperationId, ArtifactRecord, ArtifactSource,
+    ArtifactStatus, ArtifactVisibility, CloseGroup, DEFAULT_MAX_ARTIFACT_BYTES,
+    GROUP_FORMAT_VERSION, GroupCloseKind, GroupId, GroupIdentityRequest, HOME_DB_FILENAME,
+    HOME_FORMAT_VERSION, OpenGroup, OpeningAttempt, SaveArtifact, SaveArtifactOutcome,
 };
 use formation_store::{HomeStore, SessionId};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+
+struct ArtifactAuthCase<'a> {
+    label: &'static str,
+    seat_id: &'static str,
+    generation: u64,
+    session_id: Option<&'a SessionId>,
+    code: &'static str,
+    message: &'static str,
+}
 
 fn open_group(
     home: &HomeStore,
@@ -68,6 +77,15 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), Box<dyn std::error::
         }
     }
     Ok(())
+}
+
+fn expect_auth_refusal(label: &str, path: &str, error: &Error, code: &str, message: &str) {
+    assert_eq!(error.code(), code, "{label} {path}");
+    let text = error.to_string();
+    assert!(
+        text.contains(message),
+        "{label} {path}: expected {message:?} in {text:?}"
+    );
 }
 
 #[test]
@@ -1382,5 +1400,245 @@ fn backup_home_succeeds_for_artifact_larger_than_default_cap()
         .join(record.artifact_id.as_str())
         .join(record.file_name.as_str());
     assert_eq!(std::fs::metadata(&restored_file)?.len(), size);
+    Ok(())
+}
+
+/// Each artifact seat refusal, on the snapshot write, the transaction write and the read.
+#[test]
+fn refuses_each_artifact_seat_authorization_mismatch_on_write_and_read()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = cw_testkit::TempRoot::new("FORMATION")?;
+    let home = HomeStore::create(&root.path().join("home"))?;
+    let group_id = open_group(&home, "g-auth", "0-colonel", 100)?;
+    let bound = SessionId::try_new("sess-bound")?;
+    let other = SessionId::try_new("sess-other")?;
+    let stale_first = SessionId::try_new("sess-stale-1")?;
+    let stale_second = SessionId::try_new("sess-stale-2")?;
+    let retired_session = SessionId::try_new("sess-retired")?;
+    let unrouted = SessionId::try_new("sess-unrouted")?;
+    let file_name = ArtifactFileName::try_new("evidence.log")?;
+    let artifact_id = ArtifactId::try_new("art-auth")?;
+
+    home.write_group(&group_id, |tx| {
+        tx.seats().bind_at("bound-seat", Some(&bound), 100)?;
+        tx.seats().bind_at("headless-seat", None, 101)?;
+        tx.seats().bind_at("stale-seat", Some(&stale_first), 102)?;
+        let rebound = tx.seats().bind_at("stale-seat", Some(&stale_second), 110)?;
+        assert_eq!(rebound.seat.generation, 2);
+        tx.seats()
+            .bind_at("retire-seat", Some(&retired_session), 103)?;
+        let retired = tx.seats().retire("retire-seat", 1, 120)?;
+        assert!(retired.retired_at.is_some());
+        tx.seats().bind_at("unrouted-seat", Some(&unrouted), 104)?;
+        Ok(())
+    })?;
+
+    // The seat still names its session; only the route row is gone, so the refusal is the
+    // route check rather than a session mismatch.
+    let conn = Connection::open(home.db_path())?;
+    let deleted = conn.execute(
+        "DELETE FROM group_session_route WHERE group_id = ?1 AND seat = ?2",
+        (group_id.as_str(), "unrouted-seat"),
+    )?;
+    assert_eq!(deleted, 1);
+    drop(conn);
+
+    let snap = home.read()?;
+    let stored = snap
+        .group(&group_id)?
+        .seats()
+        .get("unrouted-seat")?
+        .ok_or("unrouted seat missing")?;
+    assert_eq!(stored.session_id.as_ref(), Some(&unrouted));
+    assert!(!snap.verify_session_route(&group_id, "unrouted-seat", 1, &unrouted)?);
+    assert!(snap.verify_session_route(&group_id, "bound-seat", 1, &bound)?);
+    drop(snap);
+
+    let stub_operation = ArtifactOperationId::try_new("op-auth-stub")?;
+    let stub = ArtifactRecord {
+        group_id: group_id.clone(),
+        artifact_id: artifact_id.clone(),
+        operation_id: stub_operation,
+        status: ArtifactStatus::Pending,
+        file_name: file_name.clone(),
+        original_name: "evidence.log".to_owned(),
+        attribution: ArtifactAttribution::VerifiedSeat {
+            seat_id: "bound-seat".to_owned(),
+            occupant_generation: 1,
+            session_id: Some(bound.clone()),
+        },
+        visibility: ArtifactVisibility::GroupPrivate,
+        opaque_ref: None,
+        byte_size: Some(8),
+        sha256: None,
+        task_ref: None,
+        group_revision: None,
+        created_at: 100,
+        published_at: None,
+        last_error: None,
+    };
+
+    let mismatch = "session does not match verified seat and occupant generation";
+    let cases = [
+        ArtifactAuthCase {
+            label: "unknown-seat",
+            seat_id: "missing-seat",
+            generation: 1,
+            session_id: Some(&bound),
+            code: "seat_not_found",
+            message: "seat `missing-seat` not found in group",
+        },
+        ArtifactAuthCase {
+            label: "retired-seat",
+            seat_id: "retire-seat",
+            generation: 1,
+            session_id: Some(&retired_session),
+            code: "seat_retired",
+            message: "seat `retire-seat` is retired and cannot be reused",
+        },
+        ArtifactAuthCase {
+            label: "stale-generation",
+            seat_id: "stale-seat",
+            generation: 1,
+            session_id: Some(&stale_first),
+            code: "stale_seat_generation",
+            message: "stale seat generation for `stale-seat`: expected 1, current is 2",
+        },
+        ArtifactAuthCase {
+            label: "wrong-session",
+            seat_id: "bound-seat",
+            generation: 1,
+            session_id: Some(&other),
+            code: "artifact_unauthorized",
+            message: mismatch,
+        },
+        ArtifactAuthCase {
+            label: "unrouted-session",
+            seat_id: "unrouted-seat",
+            generation: 1,
+            session_id: Some(&unrouted),
+            code: "artifact_unauthorized",
+            message: mismatch,
+        },
+        ArtifactAuthCase {
+            label: "session-required",
+            seat_id: "bound-seat",
+            generation: 1,
+            session_id: None,
+            code: "artifact_unauthorized",
+            message: "seat is session-bound; verified session id is required",
+        },
+        ArtifactAuthCase {
+            label: "seat-without-session",
+            seat_id: "headless-seat",
+            generation: 1,
+            session_id: Some(&bound),
+            code: "artifact_unauthorized",
+            message: "seat has no bound session",
+        },
+    ];
+
+    for case in cases {
+        let operation_id = ArtifactOperationId::try_new(format!("op-{}", case.label))?;
+        let author = ArtifactAuthorRequest::VerifiedSeat {
+            seat_id: case.seat_id,
+            occupant_generation: case.generation,
+            session_id: case.session_id,
+        };
+        let write_err = home
+            .save_artifact(&SaveArtifact {
+                group_id: &group_id,
+                operation_id: &operation_id,
+                source: ArtifactSource::Bytes {
+                    bytes: b"evidence",
+                    file_name: &file_name,
+                },
+                attribution: author,
+                visibility: ArtifactVisibility::GroupPrivate,
+                task_ref: None,
+                group_revision: None,
+                at: 200,
+            })
+            .err()
+            .ok_or_else(|| format!("{}: snapshot write was allowed", case.label))?;
+        expect_auth_refusal(
+            case.label,
+            "snapshot write",
+            &write_err,
+            case.code,
+            case.message,
+        );
+
+        let read_err = home
+            .verify_artifact(
+                &group_id,
+                &artifact_id,
+                ArtifactAccess::VerifiedSeat {
+                    group_id: &group_id,
+                    seat_id: case.seat_id,
+                    occupant_generation: case.generation,
+                    session_id: case.session_id,
+                },
+            )
+            .err()
+            .ok_or_else(|| format!("{}: read was allowed", case.label))?;
+        expect_auth_refusal(case.label, "read", &read_err, case.code, case.message);
+
+        // save_artifact refuses at the snapshot precheck, so the transaction copy is reached
+        // through publish, which calls only the transaction check.
+        let tx_err = home
+            .write(|tx| {
+                tx.publish_staged_artifact(
+                    &stub,
+                    ArtifactAuthorRequest::VerifiedSeat {
+                        seat_id: case.seat_id,
+                        occupant_generation: case.generation,
+                        session_id: case.session_id,
+                    },
+                    200,
+                )
+            })
+            .err()
+            .ok_or_else(|| format!("{}: transaction write was allowed", case.label))?;
+        expect_auth_refusal(
+            case.label,
+            "transaction write",
+            &tx_err,
+            case.code,
+            case.message,
+        );
+    }
+
+    let operation_id = ArtifactOperationId::try_new("op-auth-ok")?;
+    let saved = home
+        .save_artifact(&SaveArtifact {
+            group_id: &group_id,
+            operation_id: &operation_id,
+            source: ArtifactSource::Bytes {
+                bytes: b"evidence",
+                file_name: &file_name,
+            },
+            attribution: ArtifactAuthorRequest::VerifiedSeat {
+                seat_id: "bound-seat",
+                occupant_generation: 1,
+                session_id: Some(&bound),
+            },
+            visibility: ArtifactVisibility::GroupPrivate,
+            task_ref: None,
+            group_revision: None,
+            at: 210,
+        })?
+        .into_record();
+    let verified = home.verify_artifact(
+        &group_id,
+        &saved.artifact_id,
+        ArtifactAccess::VerifiedSeat {
+            group_id: &group_id,
+            seat_id: "bound-seat",
+            occupant_generation: 1,
+            session_id: Some(&bound),
+        },
+    )?;
+    assert_eq!(verified.record.artifact_id, saved.artifact_id);
     Ok(())
 }

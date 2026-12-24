@@ -957,13 +957,17 @@ pub(super) fn load_seat(
     raw.map(validate_raw_seat).transpose()
 }
 
-pub(super) fn verify_generation(
-    conn: &Connection,
-    group_id: &GroupId,
+/// Refuse a missing, retired or stale occupant from a seat the caller already read.
+///
+/// `name` is the requested seat and is the name on the refusal. `None` means the seat was not
+/// found. This does not read the database, so a snapshot with no seat tables and a connection
+/// read share one check.
+pub(crate) fn verify_loaded_generation(
+    seat: Option<GroupSeatState>,
     name: &str,
     expected_generation: u64,
 ) -> Result<GroupSeatState, Error> {
-    let Some(seat) = load_seat(conn, group_id, name)? else {
+    let Some(seat) = seat else {
         return Err(Failure::SeatNotFound(name.to_owned()).into());
     };
     if seat.retired_at.is_some() {
@@ -978,6 +982,15 @@ pub(super) fn verify_generation(
         .into());
     }
     Ok(seat)
+}
+
+pub(super) fn verify_generation(
+    conn: &Connection,
+    group_id: &GroupId,
+    name: &str,
+    expected_generation: u64,
+) -> Result<GroupSeatState, Error> {
+    verify_loaded_generation(load_seat(conn, group_id, name)?, name, expected_generation)
 }
 
 pub(super) fn verify_occupant(

@@ -14,9 +14,9 @@ use crate::contract::{
     ARTIFACT_BACKUP_MANIFEST_VERSION, ArtifactAccess, ArtifactAttribution, ArtifactAuthorRequest,
     ArtifactFileName, ArtifactId, ArtifactOperationId, ArtifactRecord, ArtifactRef, ArtifactSource,
     ArtifactStatus, ArtifactVerification, ArtifactVisibility, BackupArtifactEntry, BackupFileEntry,
-    DEFAULT_MAX_ARTIFACT_BYTES, GroupId, GroupLifecycle, HOME_DB_FILENAME, HOME_FORMAT_VERSION,
-    HomeBackupManifest, HomeRestoreReport, SaveArtifact, SaveArtifactOutcome, SessionId,
-    bounded_identifier, is_valid_sha256_hex,
+    DEFAULT_MAX_ARTIFACT_BYTES, GroupId, GroupLifecycle, GroupSeatState, HOME_DB_FILENAME,
+    HOME_FORMAT_VERSION, HomeBackupManifest, HomeRestoreReport, SaveArtifact, SaveArtifactOutcome,
+    SessionId, bounded_identifier, is_valid_sha256_hex,
 };
 use crate::driver::sqlite;
 use crate::error;
@@ -1026,48 +1026,41 @@ fn verify_write_attribution_tx(
             occupant_generation,
             session_id,
         } => {
-            let seat = group
-                .seats()
-                .get(seat_id)?
-                .ok_or_else(|| Failure::SeatNotFound(seat_id.to_owned()))?;
-            if seat.retired_at.is_some() {
-                return Err(Failure::SeatRetired(seat_id.to_owned()).into());
-            }
-            if seat.generation != occupant_generation {
-                return Err(Failure::StaleSeatGeneration {
-                    seat: seat_id.to_owned(),
-                    expected: occupant_generation,
-                    actual: seat.generation,
-                }
+            let seat = group.seats().get(seat_id)?;
+            authorize_artifact_seat(seat, seat_id, occupant_generation, session_id, |supplied| {
+                tx.verify_session_route(group_id, seat_id, occupant_generation, supplied)
+            })
+        }
+    }
+}
+
+/// Decide whether an already-read seat may author or read an artifact.
+///
+/// The route closure runs only when the bound session and the supplied session are equal.
+fn authorize_artifact_seat(
+    seat: Option<GroupSeatState>,
+    seat_id: &str,
+    occupant_generation: u64,
+    session_id: Option<&SessionId>,
+    session_routed: impl FnOnce(&SessionId) -> Result<bool, Error>,
+) -> Result<(), Error> {
+    let seat = home::verify_loaded_generation(seat, seat_id, occupant_generation)?;
+    match (seat.session_id.as_ref(), session_id) {
+        (Some(bound), Some(supplied)) => {
+            if bound != supplied || !session_routed(supplied)? {
+                return Err(Failure::ArtifactUnauthorized(
+                    "session does not match verified seat and occupant generation",
+                )
                 .into());
             }
-            match (seat.session_id.as_ref(), session_id) {
-                (Some(bound), Some(supplied)) => {
-                    if bound != supplied
-                        || !tx.verify_session_route(
-                            group_id,
-                            seat_id,
-                            occupant_generation,
-                            supplied,
-                        )?
-                    {
-                        return Err(Failure::ArtifactUnauthorized(
-                            "session does not match verified seat and occupant generation",
-                        )
-                        .into());
-                    }
-                    Ok(())
-                }
-                (Some(_), None) => Err(Failure::ArtifactUnauthorized(
-                    "seat is session-bound; verified session id is required",
-                )
-                .into()),
-                (None, Some(_)) => {
-                    Err(Failure::ArtifactUnauthorized("seat has no bound session").into())
-                }
-                (None, None) => Ok(()),
-            }
+            Ok(())
         }
+        (Some(_), None) => Err(Failure::ArtifactUnauthorized(
+            "seat is session-bound; verified session id is required",
+        )
+        .into()),
+        (None, Some(_)) => Err(Failure::ArtifactUnauthorized("seat has no bound session").into()),
+        (None, None) => Ok(()),
     }
 }
 
@@ -1091,45 +1084,10 @@ fn verify_active_seat_snapshot(
         )
         .into());
     }
-    let seat = group
-        .seats()
-        .get(seat_id)?
-        .ok_or_else(|| Failure::SeatNotFound(seat_id.to_owned()))?;
-    if seat.retired_at.is_some() {
-        return Err(Failure::SeatRetired(seat_id.to_owned()).into());
-    }
-    if seat.generation != occupant_generation {
-        return Err(Failure::StaleSeatGeneration {
-            seat: seat_id.to_owned(),
-            expected: occupant_generation,
-            actual: seat.generation,
-        }
-        .into());
-    }
-    match (seat.session_id.as_ref(), session_id) {
-        (Some(bound), Some(supplied)) => {
-            if bound != supplied
-                || !snapshot.verify_session_route(
-                    group_id,
-                    seat_id,
-                    occupant_generation,
-                    supplied,
-                )?
-            {
-                return Err(Failure::ArtifactUnauthorized(
-                    "session does not match verified seat and occupant generation",
-                )
-                .into());
-            }
-            Ok(())
-        }
-        (Some(_), None) => Err(Failure::ArtifactUnauthorized(
-            "seat is session-bound; verified session id is required",
-        )
-        .into()),
-        (None, Some(_)) => Err(Failure::ArtifactUnauthorized("seat has no bound session").into()),
-        (None, None) => Ok(()),
-    }
+    let seat = group.seats().get(seat_id)?;
+    authorize_artifact_seat(seat, seat_id, occupant_generation, session_id, |supplied| {
+        snapshot.verify_session_route(group_id, seat_id, occupant_generation, supplied)
+    })
 }
 
 fn verify_read_scope(
