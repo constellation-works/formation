@@ -16,7 +16,7 @@ pub(super) fn run(
     let SeatRef::Session(session) = caller else {
         return Err(refused(
             "unauthorized_session",
-            "a seat is left only from the session that holds it, without --as",
+            "a seat is left only from the session that holds it",
         ));
     };
     home.write_group(group, |tx| {
