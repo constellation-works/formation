@@ -6,7 +6,9 @@
 # which must come through unchanged. Further cases cover ignored files (saved
 # and restored, with CACHEDIR.TAG build output left out), a worktree kept when
 # those files cannot be saved, an unmerged commit restored from the reported
-# backup ref, and a worktree kept when it changes after the listing.
+# backup ref (including a missing detached worktree pinned before pruning or
+# kept when pinning fails), and a worktree kept when it changes after the
+# listing.
 set -euo pipefail
 
 fail() {
@@ -302,7 +304,7 @@ ignored_files_that_cannot_be_saved_keep_the_worktree() {
     cat "$err" >&2
     fail "unsavable confirm exited $rc"
   }
-  grep -F 'ignored files hold over 15000 bytes' "$err" >/dev/null ||
+  grep -F 'the .ignored.tar holds over 15000 bytes' "$err" >/dev/null ||
     fail "size limit was not reported: $(cat "$err")"
   grep -F "failed to save ignored files; keeping worktree: $large_wt" "$err" >/dev/null ||
     fail "oversized worktree was not kept: $(cat "$err")"
@@ -414,6 +416,154 @@ EOF
   [[ ! -e "$other" ]] || fail "a worktree that did not change was kept"
 }
 
+# A missing, prunable detached worktree whose tip is unmerged is marked
+# UNMERGED in dry run, pinned under refs/cleanup-backups/ before its
+# registration is pruned on --confirm, and restorable after git gc --prune=now.
+# A clean missing worktree in the same run is still pruned.
+missing_detached_worktree_unmerged_tip_is_pinned_before_pruning() {
+  local repo="$tmp_real/missing-detached-repo"
+  local missing_detached="$tmp_real/missing-detached-wt"
+  local missing_merged="$tmp_real/missing-merged-wt"
+  local restored="$tmp_real/missing-detached-restored"
+  local out="$tmp/missing-detached-out"
+  local err="$tmp/missing-detached-err"
+  local dry_out="$tmp/missing-detached-dry-out"
+  local dry_err="$tmp/missing-detached-dry-err"
+  local detached_tip detached_gitdir merged_gitdir before_refs before_worktrees
+  local line rest pair ref sha registered
+
+  git init -q -b main "$repo"
+  git -C "$repo" commit -q --allow-empty -m base
+  git -C "$repo" branch agent-main
+  git -C "$repo" branch merged-gone
+  git -C "$repo" worktree add -q "$missing_merged" merged-gone
+  git -C "$repo" worktree add -q --detach "$missing_detached" main
+  printf 'detached work\n' >"$missing_detached/detached.txt"
+  git -C "$missing_detached" add detached.txt
+  git -C "$missing_detached" commit -q -m 'unmerged missing detached'
+  detached_tip=$(git -C "$missing_detached" rev-parse HEAD)
+  detached_gitdir=$(git -C "$missing_detached" rev-parse --absolute-git-dir)
+  merged_gitdir=$(git -C "$missing_merged" rev-parse --absolute-git-dir)
+
+  rm -rf "$missing_detached" "$missing_merged"
+
+  before_refs=$(git -C "$repo" for-each-ref --format='%(refname) %(objectname)')
+  before_worktrees=$(git -C "$repo" worktree list --porcelain)
+  if ! (cd "$repo" && TMPDIR="$tmp" bash "$script") >"$dry_out" 2>"$dry_err"; then
+    cat "$dry_err" >&2
+    fail "dry run for missing detached worktree failed"
+  fi
+  grep -F -- "$missing_detached  branch=detached  [MISSING, PRUNABLE, UNMERGED]" \
+    "$dry_out" >/dev/null ||
+    fail "dry run did not mark missing detached worktree UNMERGED: $(cat "$dry_out")"
+  grep -F -- "$missing_merged  branch=merged-gone  [MISSING, PRUNABLE]" "$dry_out" >/dev/null ||
+    fail "dry run did not mark clean missing worktree PRUNABLE: $(cat "$dry_out")"
+  [[ "$before_refs" == "$(git -C "$repo" for-each-ref --format='%(refname) %(objectname)')" ]] ||
+    fail "dry run changed refs for missing detached worktree"
+  [[ "$before_worktrees" == "$(git -C "$repo" worktree list --porcelain)" ]] ||
+    fail "dry run changed worktree registrations for missing detached worktree"
+
+  if ! (cd "$repo" && TMPDIR="$tmp" bash "$script" --confirm) >"$out" 2>"$err"; then
+    cat "$err" >&2
+    cat "$out" >&2
+    fail "confirm for missing detached worktree failed"
+  fi
+  line=$(grep -F 'Preserved unmerged tip:' "$out" | grep -F "$missing_detached" | head -n 1)
+  [[ -n "$line" ]] || fail "missing detached worktree tip was not reported preserved: $(cat "$out")"
+  rest=${line#Preserved unmerged tip: }
+  pair=${rest%% (*}
+  ref=${pair% *}
+  sha=${pair##* }
+  [[ "$ref" == refs/cleanup-backups/*/detached/* ]] ||
+    fail "reported ref is not under refs/cleanup-backups/*/detached/: $ref"
+  [[ "$sha" == "$detached_tip" ]] ||
+    fail "reported sha $sha does not match missing detached tip $detached_tip"
+  grep -F 'Unmerged tips preserved under: refs/cleanup-backups/' "$out" >/dev/null ||
+    fail "backup namespace was not reported for missing detached worktree: $(cat "$out")"
+
+  [[ ! -e "$detached_gitdir" ]] ||
+    fail "missing detached worktree gitdir was not pruned: $detached_gitdir"
+  [[ ! -e "$merged_gitdir" ]] ||
+    fail "clean missing worktree gitdir was not pruned: $merged_gitdir"
+  registered=$(git -C "$repo" worktree list --porcelain)
+  if printf '%s\n' "$registered" | grep -Fx -- "worktree $missing_detached" >/dev/null; then
+    fail "missing detached worktree remained registered after confirm"
+  fi
+  if printf '%s\n' "$registered" | grep -Fx -- "worktree $missing_merged" >/dev/null; then
+    fail "clean missing worktree remained registered after confirm"
+  fi
+
+  git -C "$repo" reflog expire --expire=now --all
+  git -C "$repo" gc -q --prune=now
+  [[ "$(git -C "$repo" rev-parse "${ref}^{commit}")" == "$detached_tip" ]] ||
+    fail "missing detached backup ref did not survive git gc --prune=now"
+  [[ "$(git -C "$repo" log -1 --format=%s "$ref")" == "unmerged missing detached" ]] ||
+    fail "missing detached backup ref does not point at the unmerged commit"
+  git -C "$repo" branch restored-missing-detached "$ref"
+  git -C "$repo" worktree add -q "$restored" restored-missing-detached
+  [[ "$(cat "$restored/detached.txt")" == "detached work" ]] ||
+    fail "file restored from missing detached backup ref differs"
+}
+
+# When pinning a missing detached worktree's unmerged tip fails, its
+# registration and gitdir are kept and reported, while a clean missing worktree
+# is still pruned.
+missing_detached_worktree_is_kept_when_pin_fails() {
+  local repo="$tmp_real/pin-fail-repo"
+  local missing_detached="$tmp_real/pin-fail-detached-wt"
+  local missing_merged="$tmp_real/pin-fail-merged-wt"
+  local out="$tmp/pin-fail-out"
+  local err="$tmp/pin-fail-err"
+  local detached_tip detached_gitdir merged_gitdir held_tip registered rc=0
+
+  git init -q -b main "$repo"
+  git -C "$repo" commit -q --allow-empty -m base
+  git -C "$repo" branch agent-main
+  git -C "$repo" branch merged-gone
+  git -C "$repo" worktree add -q "$missing_merged" merged-gone
+  git -C "$repo" worktree add -q --detach "$missing_detached" main
+  printf 'unpinnable work\n' >"$missing_detached/unpinnable.txt"
+  git -C "$missing_detached" add unpinnable.txt
+  git -C "$missing_detached" commit -q -m 'unpinnable missing detached'
+  detached_tip=$(git -C "$missing_detached" rev-parse HEAD)
+  detached_gitdir=$(git -C "$missing_detached" rev-parse --absolute-git-dir)
+  merged_gitdir=$(git -C "$missing_merged" rev-parse --absolute-git-dir)
+
+  rm -rf "$missing_detached" "$missing_merged"
+  printf 'not a directory\n' >"$repo/.git/refs/cleanup-backups"
+
+  set +e
+  (cd "$repo" && TMPDIR="$tmp" bash "$script" --confirm) >"$out" 2>"$err"
+  rc=$?
+  set -e
+
+  [[ "$rc" -eq 1 ]] || {
+    cat "$err" >&2
+    cat "$out" >&2
+    fail "pin-failure confirm exited $rc, expected 1"
+  }
+  grep -F 'failed to pin unmerged tip' "$err" >/dev/null ||
+    fail "pin failure was not reported on stderr: $(cat "$err")"
+  grep -F -- "$missing_detached" "$err" >/dev/null ||
+    fail "kept missing detached worktree was not named on stderr: $(cat "$err")"
+  if grep -F 'Preserved unmerged tip:' "$out" >/dev/null; then
+    fail "tip was reported preserved despite pin failure: $(cat "$out")"
+  fi
+  [[ -d "$detached_gitdir" ]] ||
+    fail "missing detached worktree gitdir was pruned despite pin failure"
+  held_tip=$(git --git-dir="$detached_gitdir" rev-parse --verify "HEAD^{commit}")
+  [[ "$held_tip" == "$detached_tip" ]] ||
+    fail "kept missing detached worktree HEAD no longer resolves to the commit"
+  [[ ! -e "$merged_gitdir" ]] ||
+    fail "clean missing worktree was not pruned when another pin failed"
+  registered=$(git -C "$repo" worktree list --porcelain)
+  printf '%s\n' "$registered" | grep -Fx -- "worktree $missing_detached" >/dev/null ||
+    fail "kept missing detached worktree is no longer registered"
+  if printf '%s\n' "$registered" | grep -Fx -- "worktree $missing_merged" >/dev/null; then
+    fail "clean missing worktree remained registered after confirm"
+  fi
+}
+
 help_says_ignored_files_are_saved() {
   local help_out line
   help_out=$(make -C "$root" help)
@@ -431,6 +581,8 @@ if [[ "$contaminated_child" -eq 0 ]]; then
   ignored_files_are_saved_and_build_output_is_not
   ignored_files_that_cannot_be_saved_keep_the_worktree
   unmerged_commit_is_restored_from_the_reported_ref
+  missing_detached_worktree_unmerged_tip_is_pinned_before_pruning
+  missing_detached_worktree_is_kept_when_pin_fails
   worktree_changed_after_listing_is_kept
   help_says_ignored_files_are_saved
   printf '%s\n' 'cleanup-branches fixture passed'
