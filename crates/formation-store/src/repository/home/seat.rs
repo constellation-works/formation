@@ -4,7 +4,7 @@ use cw_base::Error;
 use cw_sqlite::rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::contract::{
-    GroupId, GroupSeatState, HookProvider, Mailbox, SeatBindResult, SeatHistoryEntry,
+    ADMIRAL, GroupId, GroupSeatState, HookProvider, Mailbox, SeatBindResult, SeatHistoryEntry,
     SeatHistoryEvent, SessionId,
 };
 use crate::error;
@@ -22,6 +22,7 @@ pub struct GroupSeatsRead<'a> {
     pub(crate) group_id: &'a GroupId,
     pub(crate) available: bool,
     pub(crate) has_session_routing: bool,
+    pub(crate) has_seat_prior_seen: bool,
 }
 
 impl GroupSeatsRead<'_> {
@@ -64,6 +65,36 @@ impl GroupSeatsRead<'_> {
         .map_err(error::sql)?
         .collect::<Result<_, _>>()
         .map_err(error::sql)
+    }
+
+    /// Latest presence timestamp across current and prior occupants in this group, excluding
+    /// `admiral`, or `None` when no seat has been seen.
+    pub fn last_seen(&self) -> Result<Option<i64>, Error> {
+        if !self.available {
+            return Ok(None);
+        }
+        let current: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT MAX(seen) FROM group_seat
+                  WHERE group_id = ?1 AND name != ?2 AND seen > 0",
+                params![self.group_id.as_str(), ADMIRAL],
+                |row| row.get(0),
+            )
+            .map_err(error::sql)?;
+        let prior: Option<i64> = if self.has_seat_prior_seen {
+            self.conn
+                .query_row(
+                    "SELECT MAX(prior_seen) FROM group_seat_history
+                      WHERE group_id = ?1 AND seat != ?2 AND prior_seen > 0",
+                    params![self.group_id.as_str(), ADMIRAL],
+                    |row| row.get(0),
+                )
+                .map_err(error::sql)?
+        } else {
+            None
+        };
+        Ok(current.into_iter().chain(prior).max())
     }
 
     /// Whether a seat with this name exists in this group.
@@ -259,6 +290,7 @@ impl GroupSeats<'_> {
             group_id: self.group_id,
             available: true,
             has_session_routing: true,
+            has_seat_prior_seen: true,
         }
         .by_session(session)
     }
@@ -392,6 +424,7 @@ impl GroupSeats<'_> {
             None,
             current.session_id.as_ref().map(SessionId::as_str),
             now,
+            current.seen,
         )?;
         Ok(GroupSeatState {
             generation: next_gen,
@@ -453,6 +486,7 @@ impl GroupSeats<'_> {
             None,
             None,
             now,
+            0,
         )?;
         Ok(GroupSeatState {
             group_id: self.group_id.clone(),
@@ -679,6 +713,7 @@ impl GroupSeats<'_> {
             group_id: self.group_id,
             available: true,
             has_session_routing: true,
+            has_seat_prior_seen: true,
         }
         .mailboxes()
     }
@@ -755,6 +790,7 @@ impl GroupSeats<'_> {
             group_id: self.group_id,
             available: true,
             has_session_routing: true,
+            has_seat_prior_seen: true,
         }
         .names()
     }
@@ -902,14 +938,14 @@ pub(super) fn release_sessions_on_close(
 ) -> Result<(), Error> {
     let mut stmt = conn
         .prepare(
-            "SELECT name, generation, session_id FROM group_seat
+            "SELECT name, generation, session_id, seen FROM group_seat
               WHERE group_id = ?1 AND session_id IS NOT NULL
               ORDER BY name ASC",
         )
         .map_err(error::sql)?;
-    let bound: Vec<(String, i64, String)> = stmt
+    let bound: Vec<(String, i64, String, i64)> = stmt
         .query_map([group_id.as_str()], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
         })
         .map_err(error::sql)?
         .collect::<Result<_, _>>()
@@ -930,7 +966,7 @@ pub(super) fn release_sessions_on_close(
     )
     .map_err(error::sql)?;
 
-    for (name, raw_gen, prior_session) in bound {
+    for (name, raw_gen, prior_session, prior_seen) in bound {
         let current_gen = u64::try_from(raw_gen)
             .ok()
             .filter(|value| *value >= 1)
@@ -956,6 +992,7 @@ pub(super) fn release_sessions_on_close(
             None,
             Some(&prior_session),
             at,
+            prior_seen,
         )?;
     }
     Ok(())
@@ -1123,6 +1160,7 @@ pub(super) fn bind_seat(
                 session_str,
                 None,
                 at,
+                0,
             )?;
         }
         Some(current) => {
@@ -1165,6 +1203,7 @@ pub(super) fn bind_seat(
                     session_str,
                     prior.as_deref(),
                     at,
+                    current.seen,
                 )?;
             }
         }
@@ -1217,6 +1256,7 @@ pub(super) fn unbind_seat_in_group(
         None,
         current.session_id.as_ref().map(SessionId::as_str),
         at,
+        current.seen,
     )?;
     Ok(GroupSeatState {
         generation: next_gen,
@@ -1271,11 +1311,12 @@ fn insert_history(
     session_id: Option<&str>,
     replaced_session_id: Option<&str>,
     at: i64,
+    prior_seen: i64,
 ) -> Result<(), Error> {
     conn.execute(
         "INSERT INTO group_seat_history (
-            group_id, seat, generation, event, session_id, replaced_session_id, at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            group_id, seat, generation, event, session_id, replaced_session_id, at, prior_seen
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
             group_id.as_str(),
             seat,
@@ -1284,6 +1325,7 @@ fn insert_history(
             session_id,
             replaced_session_id,
             at,
+            prior_seen.max(0),
         ],
     )
     .map_err(error::sql)?;

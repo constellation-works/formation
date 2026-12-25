@@ -3365,7 +3365,8 @@ fn schema_9_pending_replacement_preserves_incumbent_and_recovers_conservatively(
         .unwrap();
 
     home.sql(
-        "DROP TABLE group_predecessor;
+        "ALTER TABLE group_seat_history DROP COLUMN prior_seen;
+         DROP TABLE group_predecessor;
          DROP TABLE group_handoff_archive;
          DROP TABLE group_handoff_draft;
          DROP TABLE group_import;
@@ -3409,7 +3410,7 @@ fn schema_9_pending_replacement_preserves_incumbent_and_recovers_conservatively(
     assert!(action.contains("--replace --generation 1"), "{action}");
     {
         let snapshot = HomeStore::open(&home.path()).unwrap().read().unwrap();
-        assert_eq!(snapshot.info().unwrap().schema_version, 16);
+        assert_eq!(snapshot.info().unwrap().schema_version, 17);
         let start = snapshot
             .group(&id)
             .unwrap()
@@ -3518,7 +3519,8 @@ fn schema_9_pending_replacement_preserves_incumbent_and_recovers_conservatively(
         "uncertain"
     );
     home2.sql(
-        "DROP TABLE group_predecessor;
+        "ALTER TABLE group_seat_history DROP COLUMN prior_seen;
+         DROP TABLE group_predecessor;
          DROP TABLE group_handoff_archive;
          DROP TABLE group_handoff_draft;
          DROP TABLE group_import;
@@ -3574,7 +3576,8 @@ fn a_home_that_ran_the_first_schema_10_step_still_protects_a_pending_replacement
     // The first schema-10 step added `replacing` without marking orbit-lt's older request.
     // formation-lt's replacement was recorded afterwards, with explicit intent.
     home.sql(
-        "DROP TABLE group_predecessor;
+        "ALTER TABLE group_seat_history DROP COLUMN prior_seen;
+         DROP TABLE group_predecessor;
          DROP TABLE group_handoff_archive;
          DROP TABLE group_handoff_draft;
          DROP TABLE group_import;
@@ -9254,4 +9257,187 @@ fn successor_opening_pins_source_and_exports_verified_evidence_within_scope() {
         b"",
     );
     assert_eq!(legacy["gaps"][0]["id"], "handoff-unavailable");
+}
+
+#[test]
+fn group_list_keeps_last_seen_after_terminal_unbind_rebind_and_mail_leave() {
+    let claude_prompt = |home: &Home, session: &str| {
+        let mut hook = home.command(None);
+        hook.env("CLAUDE_CODE_SESSION_ID", session).args([
+            "hook",
+            "--provider",
+            "claude",
+            "--event",
+            "user-prompt",
+        ]);
+        let input = json!({
+            "session_id": session,
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": "Check the build.",
+            "cwd": "/project",
+        });
+        let out =
+            support::output_with_input(&mut hook, home.root.path(), input.to_string().as_bytes());
+        assert!(out.status.success(), "{session}: {out:?}");
+    };
+    let join_claude = |home: &Home, seat: &str, session: &str| {
+        let mut command = home.command(None);
+        command
+            .env("CLAUDE_CODE_SESSION_ID", session)
+            .args(["mail", "join", seat, "--group", "g-23", "--json"]);
+        let out = support::output_with_input(&mut command, home.root.path(), b"");
+        assert!(out.status.success(), "{seat}: {out:?}");
+    };
+    let terminal_ok = |home: &Home, args: &[&str]| -> Value {
+        let mut command = home.command(None);
+        command.args(args);
+        let out = support::on_terminal(command);
+        assert!(out.status.success(), "{args:?}: {}", out.stderr);
+        serde_json::from_str(&out.stdout).unwrap()
+    };
+    let group_last_seen = |home: &Home| -> Value {
+        home.groups()
+            .into_iter()
+            .find(|group| group["id"] == "g-23")
+            .unwrap()["last_seen"]
+            .clone()
+    };
+    let group_table_last_seen = |home: &Home| -> Option<String> {
+        let mut command = home.command(None);
+        command.args(["group", "list"]);
+        let out = support::on_terminal_sized(command, 200);
+        assert!(out.status.success(), "{}", out.stderr);
+        let header = out
+            .stdout
+            .lines()
+            .find(|line| line.starts_with("GROUP"))
+            .unwrap_or_else(|| panic!("missing header in:\n{}", out.stdout));
+        let col = header.find("LAST SEEN")?;
+        let row = out
+            .stdout
+            .lines()
+            .find(|line| line.starts_with("g-23 "))
+            .unwrap_or_else(|| panic!("missing g-23 row in:\n{}", out.stdout));
+        let cell = row.get(col..).unwrap_or("").trim();
+        (!cell.is_empty() && cell != "-").then(|| cell.to_owned())
+    };
+    let assert_seat_away = |home: &Home, seat: &str, msg_id: &str| {
+        let who = terminal_ok(home, &["mail", "who", "--group", "g-23", "--json"]);
+        let row = who["seats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == seat)
+            .unwrap_or_else(|| panic!("missing {seat} in {who}"));
+        assert_eq!(row["held"], false, "{seat}: {row}");
+        assert_eq!(row["recipient_state"], "away", "{seat}: {row}");
+        assert_eq!(row["seen"], Value::Null, "{seat}: {row}");
+
+        let sent = terminal_ok(
+            home,
+            &[
+                "mail",
+                "send",
+                seat,
+                "--group",
+                "g-23",
+                "--id",
+                msg_id,
+                "--body",
+                "Status check.",
+                "--json",
+            ],
+        );
+        assert_eq!(sent["held"], false, "{seat}: {sent}");
+        assert_eq!(sent["recipient_state"], "away", "{seat}: {sent}");
+        assert_eq!(sent["recipient_seen"], Value::Null, "{seat}: {sent}");
+    };
+
+    // 1. Terminal unbind (`mail join` with no session) keeps `group list` LAST SEEN.
+    let unbind_home = Home::new();
+    unbind_home.open("last-seen-unbind", PLAN);
+    join_claude(&unbind_home, "0-colonel", "claude-unbind-1");
+    claude_prompt(&unbind_home, "claude-unbind-1");
+    let before = group_last_seen(&unbind_home);
+    assert!(before.is_string(), "{before}");
+    let before_cell = group_table_last_seen(&unbind_home);
+    assert!(before_cell.is_some());
+
+    let unbound = terminal_ok(
+        &unbind_home,
+        &["mail", "join", "0-colonel", "--group", "g-23", "--json"],
+    );
+    assert_eq!(unbound["rebound"], true, "{unbound}");
+    assert_eq!(group_last_seen(&unbind_home), before);
+    assert_eq!(group_table_last_seen(&unbind_home), before_cell);
+    assert_seat_away(&unbind_home, "0-colonel", "after-terminal-unbind");
+
+    // 2. Session replacement keeps the recent activity even when another seat was active earlier.
+    let rebind_home = Home::new();
+    rebind_home.open("last-seen-rebind", PLAN);
+    join_claude(&rebind_home, "orbit-lt", "claude-older-1");
+    claude_prompt(&rebind_home, "claude-older-1");
+    rebind_home.sql(
+        "UPDATE group_seat SET seen = seen - 7200 WHERE group_id = 'g-23' AND name = 'orbit-lt';",
+    );
+    join_claude(&rebind_home, "0-colonel", "claude-rebind-1");
+    claude_prompt(&rebind_home, "claude-rebind-1");
+    let recent = group_last_seen(&rebind_home);
+    assert!(recent.is_string(), "{recent}");
+    let recent_cell = group_table_last_seen(&rebind_home);
+    assert!(recent_cell.is_some());
+
+    join_claude(&rebind_home, "0-colonel", "claude-rebind-2");
+    assert_eq!(group_last_seen(&rebind_home), recent);
+    assert_eq!(group_table_last_seen(&rebind_home), recent_cell);
+    assert_seat_away(&rebind_home, "0-colonel", "after-session-rebind");
+
+    // Once the replacement occupant is active, per-seat presence returns.
+    claude_prompt(&rebind_home, "claude-rebind-2");
+    let who_after = terminal_ok(&rebind_home, &["mail", "who", "--group", "g-23", "--json"]);
+    let colonel = who_after["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == "0-colonel")
+        .unwrap();
+    assert_eq!(colonel["held"], true, "{colonel}");
+    assert!(colonel["seen"].is_string(), "{colonel}");
+    assert!(
+        group_last_seen(&rebind_home).as_str().unwrap() >= recent.as_str().unwrap(),
+        "expected last_seen >= {recent}"
+    );
+
+    // 3. `mail leave` on an unrostered seat keeps `group list` LAST SEEN.
+    let leave_home = Home::new();
+    leave_home.open("last-seen-leave", PLAN);
+    join_claude(&leave_home, "stray-helper", "claude-leave-1");
+    claude_prompt(&leave_home, "claude-leave-1");
+    let before_leave = group_last_seen(&leave_home);
+    assert!(before_leave.is_string(), "{before_leave}");
+    let before_leave_cell = group_table_last_seen(&leave_home);
+    assert!(before_leave_cell.is_some());
+
+    let mut leave = leave_home.command(None);
+    leave
+        .env("CLAUDE_CODE_SESSION_ID", "claude-leave-1")
+        .args(["mail", "leave", "--group", "g-23", "--json"]);
+    let left = support::output_with_input(&mut leave, leave_home.root.path(), b"");
+    assert!(left.status.success(), "{left:?}");
+    assert_eq!(group_last_seen(&leave_home), before_leave);
+    assert_eq!(group_table_last_seen(&leave_home), before_leave_cell);
+    assert_seat_away(&leave_home, "stray-helper", "after-mail-leave");
+
+    // 4. Leaving or unbinding a seat that was never active still reports null / no LAST SEEN.
+    let quiet_home = Home::new();
+    quiet_home.open("last-seen-quiet", PLAN);
+    join_claude(&quiet_home, "stray-quiet", "claude-quiet-1");
+    let mut quiet_leave = quiet_home.command(None);
+    quiet_leave
+        .env("CLAUDE_CODE_SESSION_ID", "claude-quiet-1")
+        .args(["mail", "leave", "--group", "g-23", "--json"]);
+    let quiet_left = support::output_with_input(&mut quiet_leave, quiet_home.root.path(), b"");
+    assert!(quiet_left.status.success(), "{quiet_left:?}");
+    assert_eq!(group_last_seen(&quiet_home), Value::Null);
+    assert_eq!(group_table_last_seen(&quiet_home), None);
 }

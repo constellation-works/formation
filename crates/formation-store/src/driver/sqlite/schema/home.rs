@@ -641,3 +641,10 @@ pub(super) const IMPORT: cw_sqlite::Step = cw_sqlite::Step::sql(
         snapshot BLOB NOT NULL
     ) STRICT;",
 );
+
+/// Prior occupant presence preserved on seat history rows so group-level `LAST SEEN` survives
+/// rebind and unbind while per-seat `group_seat.seen` stays scoped to the current occupant.
+pub(super) const SEAT_PRIOR_SEEN: cw_sqlite::Step = cw_sqlite::Step::sql(
+    "ALTER TABLE group_seat_history ADD COLUMN prior_seen INTEGER NOT NULL DEFAULT 0
+        CHECK(prior_seen >= 0);",
+);

@@ -594,12 +594,7 @@ fn summarize_home_group(
             })
             .count()
     };
-    let last_seen = presence
-        .iter()
-        .map(|(_, seen)| *seen)
-        .max()
-        .filter(|seen| *seen > 0)
-        .and_then(rfc3339);
+    let last_seen = snapshot.seats().last_seen()?.and_then(rfc3339);
     let workspaces: BTreeSet<String> = roster
         .iter()
         .flat_map(RosterSeat::assigned_workspaces)

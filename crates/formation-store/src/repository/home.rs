@@ -241,6 +241,7 @@ pub struct GroupSnapshot<'a> {
     has_pickup: bool,
     has_pickup_replace: bool,
     has_pickup_intent: bool,
+    has_seat_prior_seen: bool,
     has_unit: bool,
     has_mode: bool,
     has_handoff: bool,
@@ -260,6 +261,7 @@ impl<'a> GroupSnapshot<'a> {
             has_pickup: sqlite::has_home_pickup(version),
             has_pickup_replace: sqlite::has_home_pickup_replace(version),
             has_pickup_intent: sqlite::has_home_pickup_intent(version),
+            has_seat_prior_seen: sqlite::has_home_seat_prior_seen(version),
             has_unit: sqlite::has_home_unit(version),
             has_mode: sqlite::has_home_mode(version),
             has_handoff: sqlite::has_home_handoff(version),
@@ -373,6 +375,7 @@ impl<'a> GroupSnapshot<'a> {
             group_id: &self.record.id,
             available: self.has_coordination,
             has_session_routing: self.has_session_routing,
+            has_seat_prior_seen: self.has_seat_prior_seen,
         }
     }
 
