@@ -69,11 +69,11 @@ Claude's Stop hook uses `asyncRewake` and exits with code 2 when mail arrives, w
 
 | State | Meaning | How Formation knows |
 | --- | --- | --- |
-| `listening` | It reads new mail now | A Claude seat has a live hook waiter. An idle Codex seat can be woken by the sender (no wake has already been claimed for its idle period). An Antigravity seat, or one without a hook, was active in the last 90 seconds, as it is while it polls its inbox |
+| `listening` | It reads new mail now | A Claude seat has a live hook waiter. An idle Codex seat can be woken by the sender (no wake has been claimed for its idle period), or its claimed wake is in flight (its oldest undelivered mail is under 2 minutes old). An Antigravity seat, or one without a hook, was active in the last 90 seconds, as it is while it polls its inbox |
 | `working` | It reads its mail when its turn ends | Its host reported the start of a turn and not the end |
 | `away` | Somebody has to wake it | None of the above |
 
-A waiter that died counts until its 45-second lease ends. A chat that was closed in the middle of a turn still looks like `working`. An idle Codex seat whose wake was already claimed without starting a turn looks like `away`.
+A waiter that died counts until its 45-second lease ends. A chat that was closed in the middle of a turn still looks like `working`. An idle Codex seat whose claimed wake has started no turn is `away` once its oldest undelivered mail is 2 minutes old, or when none is waiting, since no later send wakes it. The claim time is not stored: a turn end hands over waiting mail, so the oldest mail at an idle seat is the one that claimed the wake. The bound is twice the minute within which [the queued turn started](#verification).
 
 **Unread mail is reported.** The watch reader looks every 30 seconds for undelivered mail older than 10 minutes at a seat that is `away` (or at an idle Codex seat that still has not started a turn), or older than 60 minutes at one that is `working` and was not active in those 60 minutes. Activity is the start of a turn, a hook or a mail command, so a turn shorter than an hour never causes a notice. It mails the sender, or for watch mail the seat that added the watch, one line that names the oldest receipt, the seat's last activity and how to wake it. A sender gets one notice for each absence of a seat. A notice is never reported itself, `general` gets none, and a retired seat causes none. The notices are watch mail named `unread_mail`. They need no stored state: the notice for a receipt is the record that it was sent. Without a reader there are no notices.
 
@@ -87,7 +87,7 @@ The old Stop hook waited inside the turn, which kept typed input pending. Seven 
 
 The new Codex Stop hook checks for mail and returns without a hold. The prompt hook marks the bound seat busy before reading mail. Stop marks it idle before its final check and marks it busy again when it hands over a continuation.
 
-Ordinary sends and the leased watch reader commit mail before checking for a wake. A sender may claim one wake per idle period on the current Codex binding. Formation calls `codex queue --thread <session id> --message <text>` with a fixed line and a timeout. The receiving prompt hook reads the durable envelope. If a send crosses Stop and the hook delivers first, at most one queue line from that idle interval can arrive with an empty inbox. A failed submission leaves the receipt stored for the next normal hook.
+Ordinary sends and the leased watch reader commit mail before checking for a wake. A sender may claim one wake per idle period on the current Codex binding. The seat stays `listening` while that wake is [in flight](#when-a-seat-will-read-its-mail). Formation calls `codex queue --thread <session id> --message <text>` with a fixed line and a timeout. The receiving prompt hook reads the durable envelope. If a send crosses Stop and the hook delivers first, at most one queue line from that idle interval can arrive with an empty inbox. A failed submission leaves the receipt stored for the next normal hook.
 
 The queued line explicitly attributes itself to Formation and carries no envelope content. Apply the usual approval rules to the line and the hook-delivered envelope. The operator refreshes and trusts the plugin hooks when adopting the cutover. [Session network](../_archived/0-formation/references/network.md#rules), [Plugin package](../../usage.md#plugin-package)
 

@@ -3186,6 +3186,25 @@ fn idle_codex_seat_with_failed_or_unconsumed_wake_raises_unread_mail() {
         serde_json::from_slice(&out.stdout).unwrap()
     };
 
+    let state_of = |name: &str| -> String {
+        let out = run(
+            None,
+            &["mail", "--group", "trial", "--as", "sender", "who"],
+            b"",
+        );
+        assert!(out.status.success(), "{out:?}");
+        let who: Value = serde_json::from_slice(&out.stdout).unwrap();
+        who["seats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|seat| seat["name"] == name)
+            .unwrap()["recipient_state"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+
     for seat in ["reader", "sender"] {
         let joined = run(None, &["mail", "--group", "trial", "join", seat], b"");
         assert!(joined.status.success(), "{seat}: {joined:?}");
@@ -3205,15 +3224,20 @@ fn idle_codex_seat_with_failed_or_unconsumed_wake_raises_unread_mail() {
         codex_hook(session, "stop");
     }
 
-    // Two messages to `closed`: the first claims the wake while still listening; the second sees
-    // `away` because the idle period's wake claim was already spent.
+    // Two messages to `closed`: the first claims the wake, and the second, sent while that wake is
+    // in flight, still sees `listening`.
     let first_closed = send("closed", "closed-1");
     assert_eq!(
         first_closed["recipient_state"], "listening",
         "{first_closed}"
     );
     let second_closed = send("closed", "closed-2");
-    assert_eq!(second_closed["recipient_state"], "away", "{second_closed}");
+    assert_eq!(
+        second_closed["recipient_state"], "listening",
+        "{second_closed}"
+    );
+
+    assert_eq!(state_of("closed"), "listening");
 
     // One message to `unclaimed` (we clear `wake_requested` below to test missed-wake defense),
     // one to `woken` (consumed via user-prompt hook before AWAY_SECONDS), and one to `fresh`
@@ -3231,8 +3255,7 @@ fn idle_codex_seat_with_failed_or_unconsumed_wake_raises_unread_mail() {
         );
         assert!(out.status.success(), "{out:?}");
     };
-    // Age `closed` and `unclaimed` past AWAY_SECONDS (10 minutes) with deterministic `seen`;
-    // keep `fresh` recent.
+    // Age `closed` and `unclaimed` past AWAY_SECONDS (10 minutes) with deterministic `seen`.
     update(
         "UPDATE group_message SET sent = unixepoch() - 660
           WHERE recipient IN ('closed', 'unclaimed');
@@ -3242,26 +3265,12 @@ fn idle_codex_seat_with_failed_or_unconsumed_wake_raises_unread_mail() {
           WHERE name = 'unclaimed';",
     );
 
-    let who = run(
-        None,
-        &["mail", "--group", "trial", "--as", "sender", "who"],
-        b"",
-    );
-    assert!(who.status.success(), "{who:?}");
-    let who: Value = serde_json::from_slice(&who.stdout).unwrap();
-    let state_of = |name: &str| -> String {
-        who["seats"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|seat| seat["name"] == name)
-            .unwrap()["recipient_state"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    };
-    assert_eq!(state_of("closed"), "away", "{who}");
-    assert_eq!(state_of("woken"), "listening", "{who}");
+    // `fresh` is past the in-flight bound but not yet due a notice.
+    update("UPDATE group_message SET sent = unixepoch() - 150 WHERE recipient = 'fresh';");
+
+    assert_eq!(state_of("closed"), "away");
+    assert_eq!(state_of("fresh"), "away");
+    assert_eq!(state_of("woken"), "listening");
 
     let expected = [
         "closed has not read your 2 messages from receipt 1. It is away since \
