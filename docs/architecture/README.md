@@ -2,7 +2,7 @@
 type: architecture
 summary: End-to-end data flow across Formation's crates and links to each component architecture page.
 created_date: 2026-12-08
-updated_date: 2026-12-21
+updated_date: 2026-12-25
 ---
 
 # Formation architecture overview
@@ -44,7 +44,7 @@ Audit events record structured input evidence, replacing protected values such a
 
 Inside one write transaction, the [send flow](../../crates/formation-core/src/app/mail/send.rs) validates the input, refreshes the sender's **presence** (last-seen timestamp) and checks recipient membership, duplicate replay and `held` presence (whether a process was recently waiting on the recipient's mailbox) before inserting the envelope and returning its **receipt** (sequence number).
 
-After committing new mail, four paths share [the wake decision](../../crates/formation-core/src/app/wake.rs): `mail` send, the leased **watch** (timed probe) reader, `grant` notifications and `request` notifications. Once a wake claim commits, the CLI launches the bounded queue command through a **host port** (an adapter that supervises an external subprocess).
+After committing new mail, five paths share [the wake decision](../../crates/formation-core/src/app/wake.rs): `mail` send, the leased **watch** (timed probe) reader, `watch` set notifications, `grant` notifications and `request` notifications. Once a wake claim commits, the CLI launches the bounded queue command through a **host port** (an adapter that supervises an external subprocess).
 
 The inbox flow releases each read snapshot before sleeping between polls. Presence renewals during `mail inbox` and `mail who` act as operational heartbeats.
 
