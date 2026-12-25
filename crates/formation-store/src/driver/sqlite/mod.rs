@@ -306,3 +306,7 @@ pub(crate) fn has_home_predecessor(version: u32) -> bool {
 pub(crate) fn has_home_pickup_intent(version: u32) -> bool {
     version >= schema::HOME_PICKUP_INTENT_SCHEMA_VERSION
 }
+
+pub(crate) fn has_home_seat_prior_seen(version: u32) -> bool {
+    version >= schema::HOME_SEAT_PRIOR_SEEN_SCHEMA_VERSION
+}

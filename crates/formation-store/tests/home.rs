@@ -142,7 +142,7 @@ fn open_two_groups_and_replay_crashed_open_against_one_private_home_db()
         snap.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 16,
+            schema_version: 17,
         }
     );
     assert!(snap.groups().list()?.is_empty());
