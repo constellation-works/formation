@@ -60,10 +60,19 @@ store.rs
 | Unit | Contents |
 | --- | --- |
 | `contract/` | Pure record shapes (`artifact`, `audit`, `card`, `duty`, `grant`, `group`, `handoff`, `home`, `message`, `redaction`, `request`, `roster`, `rule`, `watch`), `HookProvider`, `ADMIRAL`, home store constants and coordination/transfer/artifact/WAL-maintenance records (`HOME_DB_FILENAME`, `HOME_FORMAT_VERSION`, `HomeStoreInfo`, `HomeWalFileBytes`, `WalCheckpointMode`, `WalCheckpointFrames`, `WalMaintenanceOutcome`, `WalMaintenanceReport`, `CloseGroupMaintenance`, `CloseGroupOutcome`, `OpeningAttemptRecord`, `GroupSeatState`, `SeatBindResult`, `SeatHistoryEvent`, `SeatHistoryEntry`, `TransferKind`, `TransferAuthorization`, `TransferSession`, `SessionTransferOutcome`, `TransferRequest`, `TransferRecord`, `ArtifactRecord`, `ArtifactRef`, `ArtifactAttribution`, `ArtifactVisibility`, `ArtifactAccess`, `ArtifactVerification`, `HomeBackupManifest`, `HomeRestoreReport`) and identifier validators (`ArtifactId`, `ArtifactOperationId`, `ArtifactFileName`, `GroupId`, `OpeningAttempt`, `SessionId`, `identifier`, `bounded_identifier`, `artifact_id`, `artifact_operation_id`, `artifact_file_name`, `group_id`, `opening_attempt`, `session_id`, `is_valid_sha256_hex`). `contract/roster.rs` holds the one primary-plus-list workspace traversal that the owned and borrowed roster views share |
-| `driver/` | SQLite opening (`driver/sqlite/mod.rs`) with a bounded write lock wait (5 seconds by default, configurable on `HomeStore`) for both per-room `inbox.sqlite3` and per-home `formation.sqlite3`, schema version checks, ordered migrations under `driver/sqlite/schema/`, `PRAGMA synchronous=FULL` verification and WAL checkpoint helpers (`checkpoint_passive` via `cw_sqlite::Writer::connection()` and `checkpoint_truncate` via `cw_sqlite::Writer::checkpoint_truncate()`, bridging `cw-sqlite` 0.1.1 gaps: no passive checkpoint wrapper, no frame-count return from `checkpoint_truncate`, and no public `open_existing_writer`) |
+| `driver/` | SQLite opening (`driver/sqlite/mod.rs`), schema version checks, ordered migrations under `driver/sqlite/schema/`, `PRAGMA synchronous=FULL` verification and WAL checkpoint helpers. Each is listed under [Driver contents](#driver-contents). |
 | `error.rs` | `Failure` enum mapping file, SQLite, missing-room/home, invalid-home-path, JSON-encoding, procedure-state (also used for roster position overflow), request-timestamp, scaffold, home/group fencing/format/plan/revision/lifecycle, seat-generation/retirement, cross-group conflict, transfer-authorization, artifact authorization/conflict/verification and backup/restore errors to `cw_base::Error` |
 | `repository/` | Read-only legacy-room readers (including closure reads and interim-group refusal), group rows, per-home persistence, WAL maintenance, verification artifacts and scaffold files. Each file is listed under [Repository contents](#repository-contents). |
 | `store.rs` | The read-only `Store` facade for legacy rooms and the `HomeStore` facade for one versioned `formation.sqlite3` per home. Their methods are listed under [Store facade methods](#store-facade-methods). |
+
+### Driver contents
+
+| Part | Holds |
+| --- | --- |
+| Opening | `driver/sqlite/mod.rs` opens per-room `inbox.sqlite3` and per-home `formation.sqlite3` with a bounded write lock wait: 5 seconds by default, configurable on `HomeStore`. |
+| Schema | Opening checks the schema version, applies ordered migrations under `driver/sqlite/schema/`, and verifies `PRAGMA synchronous=FULL`. |
+| WAL checkpoints | `checkpoint_passive` via `cw_sqlite::Writer::connection()` and `checkpoint_truncate` via `cw_sqlite::Writer::checkpoint_truncate()`. |
+| `cw-sqlite` 0.1.1 gaps | The WAL helpers bridge gaps: no passive checkpoint wrapper, no frame-count return from `checkpoint_truncate`, and no public `open_existing_writer`. |
 
 ### Store facade methods
 
