@@ -5,13 +5,17 @@
 # marking DIRTY worktrees, worktrees with HIDDEN_EDITS (tracked files edited
 # while marked skip-worktree or assume-unchanged, or absent while only
 # assume-unchanged), worktrees with IGNORED files, worktrees kept for
-# SUBMODULE work, UNREADABLE worktrees, MISSING worktrees (PRUNABLE or LOCKED),
-# UNMERGED worktrees/branches, and orbit/* branches, and changes nothing. A
-# selected worktree that exists with a valid .git link is also marked
-# CONTAINS_DAMAGED when it contains a damaged registered worktree,
+# SUBMODULE work, LOCKED worktrees, UNREADABLE worktrees, MISSING worktrees
+# (PRUNABLE or LOCKED), UNMERGED worktrees/branches, and orbit/* branches, and
+# changes nothing. A selected worktree that exists with a valid .git link is
+# also marked CONTAINS_DAMAGED when it contains a damaged registered worktree,
 # CONTAINS_PRIMARY when it contains the primary worktree, CONTAINS_INVOKING when
-# it contains the invoking checkout, or CONTAINS_PROTECTED when it contains a
-# checkout on main or agent-main; --confirm keeps it.
+# it contains the invoking checkout, CONTAINS_PROTECTED when it contains a
+# checkout on main or agent-main, or CONTAINS_KEPT when it contains a selected
+# worktree that --confirm keeps (such as one with hidden edits, unsaved
+# submodule work, a lock, unreadable state, or another kept worktree inside
+# it); --confirm keeps it. A selected worktree whose contained selected
+# worktrees --confirm removes first gets no CONTAINS_* mark.
 #
 # With --confirm (DESTRUCTIVE): saves each dirty worktree's uncommitted
 # changes (staged and working-tree) as patch files in a reported directory
@@ -54,8 +58,14 @@
 # whose directory still exists without a valid .git link to its own git
 # directory is inspected from that git directory (never an enclosing
 # repository) and kept along with its .git/worktrees/<name> directory, as is
-# any selected worktree that contains it. A selected worktree that contains the
-# invoking checkout or a checkout on main or agent-main is kept the same way.
+# any selected worktree that contains it. A locked worktree is kept and
+# reported without removing it or writing backups. Selected worktrees are
+# processed with contained worktrees before any worktree that holds them, so a
+# contained worktree is backed up and removed first when both may go; a
+# selected worktree is kept and reported while any registered worktree inside
+# it still exists (including a kept selected worktree, a damaged worktree, the
+# primary worktree, the invoking checkout, or a checkout on main or
+# agent-main).
 # Never prompts or reads stdin; --confirm is the only confirmation flag.
 #
 # WARNING: Do not run with --confirm on a host where an Orbit drain is in
@@ -77,17 +87,23 @@ Lists every linked worktree and local branch except the primary and invoking
 checkouts, main, agent-main and their checked-out branches.
 
   (no flags)  Dry run: print worktrees and branches that would be removed,
-              marking DIRTY, HIDDEN_EDITS, IGNORED, SUBMODULE, UNREADABLE,
-              MISSING, UNMERGED, and ORBIT items; change nothing. HIDDEN_EDITS
-              marks a worktree holding tracked edits hidden by skip-worktree
-              or assume-unchanged (or deletions of files marked only
-              assume-unchanged; absent skip-worktree files are a sparse
-              checkout and stay clean). A selected worktree that exists with a
-              valid .git link is also marked CONTAINS_DAMAGED when it contains
-              a damaged registered worktree, CONTAINS_PRIMARY when it contains
-              the primary worktree, CONTAINS_INVOKING when it contains the
-              invoking checkout, or CONTAINS_PROTECTED when it contains a
-              checkout on main or agent-main; --confirm keeps it.
+              marking DIRTY, HIDDEN_EDITS, IGNORED, SUBMODULE, LOCKED,
+              UNREADABLE, MISSING, UNMERGED, and ORBIT items; change nothing.
+              HIDDEN_EDITS marks a worktree holding tracked edits hidden by
+              skip-worktree or assume-unchanged (or deletions of files marked
+              only assume-unchanged; absent skip-worktree files are a sparse
+              checkout and stay clean). LOCKED marks a locked worktree (present
+              or missing), which --confirm keeps. A selected worktree that
+              exists with a valid .git link is also marked CONTAINS_DAMAGED
+              when it contains a damaged registered worktree, CONTAINS_PRIMARY
+              when it contains the primary worktree, CONTAINS_INVOKING when it
+              contains the invoking checkout, CONTAINS_PROTECTED when it
+              contains a checkout on main or agent-main, or CONTAINS_KEPT when
+              it contains a selected worktree that --confirm keeps (such as one
+              with hidden edits, unsaved submodule work, a lock, unreadable
+              state, or another kept worktree inside it); --confirm keeps it. A
+              selected worktree whose contained selected worktrees --confirm
+              removes first gets no CONTAINS_* mark.
   --confirm   Save each dirty worktree's uncommitted changes (staged and
               working-tree) as patch files in a reported directory, and the
               files Git ignores as a .ignored.tar beside them, pin the
@@ -119,9 +135,15 @@ checkouts, main, agent-main and their checked-out branches.
               registered worktree whose directory exists without a valid .git
               link to its own git directory is marked UNREADABLE from its own
               git directory and kept along with that git directory, as is any
-              selected worktree that contains it. A selected worktree that
-              contains the invoking checkout or a checkout on main or
-              agent-main is kept the same way.
+              selected worktree that contains it. A locked worktree is kept and
+              reported without removing it or writing backups. Selected
+              worktrees are processed with contained worktrees before any
+              worktree that holds them, so a contained worktree is backed up
+              and removed first when both may go; a selected worktree is kept
+              and reported while any registered worktree inside it still exists
+              (including a kept selected worktree, a damaged worktree, the
+              primary worktree, the invoking checkout, or a checkout on main or
+              agent-main).
   -h, --help  Show this help and exit.
 
 Do not run with --confirm on a host where an Orbit drain is in progress.
@@ -1184,15 +1206,56 @@ worktree_contains_path() {
   path_within "$target_real" "$outer_real"
 }
 
-# Checks whether removing worktree $1 would delete any kept damaged worktree,
-# any other currently registered damaged worktree whose directory still exists
-# on disk, the primary worktree, the invoking checkout, or a checkout on main or
-# agent-main. Returns 0 when safe, 1 (printing the reason on stdout) when $1
-# must be kept or when worktree registrations cannot be verified.
-check_contained_damaged_worktree() {
+# True when worktree $1 is locked (either flagged at discovery in $2 or
+# carrying a `locked` file in its admin git directory).
+worktree_is_locked() {
+  local wt_path=$1
+  local discovered_locked=${2:-0}
+  if [[ "$discovered_locked" -eq 1 ]]; then
+    return 0
+  fi
+  if find_worktree_git_dir "$wt_path" &&
+    [[ -e "$found_wt_git_dir/locked" || -L "$found_wt_git_dir/locked" ]]; then
+    return 0
+  fi
+  return 1
+}
+
+# Joins one or more dry-run mark tokens with ", ".
+format_marks() {
+  local mark out=""
+  for mark in "$@"; do
+    if [[ -n "$out" ]]; then
+      out+=", $mark"
+    else
+      out=$mark
+    fi
+  done
+  printf '%s' "$out"
+}
+
+# True when $1 was already marked as removed during dry-run simulation. Always
+# false during --confirm, where `simulated_removed_paths` stays empty and
+# removed worktrees are already gone from Git's worktree list.
+is_simulated_removed() {
+  local path=$1
+  local removed
+  for removed in ${simulated_removed_paths[@]+"${simulated_removed_paths[@]}"}; do
+    [[ "$removed" != "$path" ]] || return 0
+  done
+  return 1
+}
+
+# Checks whether removing worktree $1 would delete any kept damaged worktree or
+# any other currently registered worktree whose directory still exists on disk
+# (primary, damaged, invoking, main/agent-main, or any other registered
+# worktree not already removed). Returns 0 when safe, 1 (printing the reason on
+# stdout) when $1 must be kept or when worktree registrations cannot be
+# verified.
+check_contained_worktree() {
   local wt_path=$1
   local kept listing field cand_path="" cand_branch="" cand_prunable=0
-  local cand_real idx
+  local cand_real idx first_registered=""
   local -a cand_paths=()
   local -a cand_branches=()
   local -a cand_prunables=()
@@ -1205,8 +1268,9 @@ check_contained_damaged_worktree() {
   done
 
   # Also check live registrations in case a nested worktree is unselected (for
-  # example, on main or agent-main) or became damaged after the first pass.
-  # Held in memory, not in a file: TMPDIR may lie inside a removed worktree.
+  # example, on main or agent-main), was kept earlier in this run, was added
+  # after discovery, or became damaged after the first pass. Held in memory,
+  # not in a file: TMPDIR may lie inside a removed worktree.
   if ! listing=$(git worktree list --porcelain -z </dev/null | tr '\0' '\001'); then
     echo "cannot re-read worktree registrations"
     return 1
@@ -1240,6 +1304,7 @@ check_contained_damaged_worktree() {
     cand_prunable=${cand_prunables[idx]}
     [[ "$cand_path" != "$wt_path" ]] || continue
     [[ -e "$cand_path" || -L "$cand_path" ]] || continue
+    is_simulated_removed "$cand_path" && continue
     worktree_contains_path "$wt_path" "$cand_path" || continue
     if [[ "$cand_path" == "$primary_path" ]]; then
       echo "contains primary worktree $cand_path"
@@ -1265,9 +1330,75 @@ check_contained_damaged_worktree() {
       echo "contains protected worktree $cand_path"
       return 1
     fi
+    if [[ -z "$first_registered" ]]; then
+      first_registered=$cand_path
+    fi
   done
 
+  if [[ -n "$first_registered" ]]; then
+    echo "contains registered worktree $first_registered"
+    return 1
+  fi
+
   return 0
+}
+
+# True when remaining_wt_indices entry $1 contains entry $2, using the
+# precomputed raw, lexically normalized and canonical paths in `rem_raw`,
+# `rem_norm` and `rem_real`.
+rem_entry_contains() {
+  local outer_i=$1
+  local inner_i=$2
+  path_within "${rem_raw[inner_i]}" "${rem_raw[outer_i]}" ||
+    path_within "${rem_norm[inner_i]}" "${rem_norm[outer_i]}" ||
+    path_within "${rem_real[inner_i]}" "${rem_real[outer_i]}"
+}
+
+# Depth-first post-order helper for `order_contained_worktrees`.
+visit_contained_worktree() {
+  local i=$1
+  local j
+  rem_state[i]=1
+  for ((j = 0; j < rem_count; j++)); do
+    [[ "$j" -ne "$i" ]] || continue
+    [[ "${rem_state[j]}" -eq 0 ]] || continue
+    if rem_entry_contains "$i" "$j" && ! rem_entry_contains "$j" "$i"; then
+      visit_contained_worktree "$j"
+    fi
+  done
+  rem_state[i]=2
+  ordered_wt_indices+=("${remaining_wt_indices[i]}")
+}
+
+# Reorders `remaining_wt_indices` so every contained worktree is processed
+# before any worktree that holds it, preserving Git's order for unrelated
+# worktrees.
+order_contained_worktrees() {
+  local rem_count=${#remaining_wt_indices[@]}
+  if [[ "$rem_count" -le 1 ]]; then
+    return 0
+  fi
+  local i wt_path norm real
+  local -a rem_raw=()
+  local -a rem_norm=()
+  local -a rem_real=()
+  local -a rem_state=()
+  local -a ordered_wt_indices=()
+  for ((i = 0; i < rem_count; i++)); do
+    wt_path=${wt_paths[remaining_wt_indices[i]]}
+    rem_raw[i]=$wt_path
+    norm=$(normalize_abs_path "$wt_path")
+    rem_norm[i]=${norm%$'\001'}
+    real=$(real_or_parent_path "$wt_path")
+    rem_real[i]=${real%$'\001'}
+    rem_state[i]=0
+  done
+  for ((i = 0; i < rem_count; i++)); do
+    if [[ "${rem_state[i]}" -eq 0 ]]; then
+      visit_contained_worktree "$i"
+    fi
+  done
+  remaining_wt_indices=("${ordered_wt_indices[@]}")
 }
 
 # Keeps a selected worktree whose directory still exists on disk but whose
@@ -1534,6 +1665,14 @@ if [[ "$confirm" -eq 0 ]]; then
   if [[ "${#selected_wt_indices[@]}" -eq 0 ]]; then
     echo "  (none)"
   else
+    kept_damaged_paths=()
+    simulated_removed_paths=()
+    remaining_wt_indices=()
+    wt_dry_marks=()
+
+    # First pass mirrors --confirm's pre-removal phase: classify missing and
+    # damaged worktrees and collect kept damaged paths before inspecting
+    # healthy linked worktrees deepest-first.
     for wt_idx in "${selected_wt_indices[@]}"; do
       wt_path=${wt_paths[wt_idx]}
       branch=${wt_branches[wt_idx]}
@@ -1543,10 +1682,11 @@ if [[ "$confirm" -eq 0 ]]; then
       if [[ ! -e "$wt_path" ]]; then
         marks+=("MISSING")
         inspect_worktree_git_dir "$wt_path"
-        if [[ "$locked" -eq 1 ]]; then
+        if worktree_is_locked "$wt_path" "$locked"; then
           marks+=("LOCKED")
         elif [[ "$git_dir_unreadable" -eq 0 && "$git_dir_submodule" -eq 0 ]]; then
           marks+=("PRUNABLE")
+          simulated_removed_paths+=("$wt_path")
         fi
         if [[ "$git_dir_unreadable" -eq 1 ]]; then
           marks+=("UNREADABLE")
@@ -1557,78 +1697,128 @@ if [[ "$confirm" -eq 0 ]]; then
         if [[ "$git_dir_unmerged" -eq 1 ]]; then
           marks+=("UNMERGED")
         fi
+        if [[ "$branch" == orbit/* ]]; then
+          marks+=("ORBIT")
+        fi
+        wt_dry_marks[wt_idx]=$(format_marks "${marks[@]}")
       elif [[ "$prunable" -eq 1 ]] || ! worktree_links_own_git_dir "$wt_path"; then
+        kept_damaged_paths+=("$wt_path")
         inspect_worktree_git_dir "$wt_path"
         marks+=("UNREADABLE")
+        if worktree_is_locked "$wt_path" "$locked"; then
+          marks+=("LOCKED")
+        fi
         if [[ "$git_dir_submodule" -eq 1 ]]; then
           marks+=("SUBMODULE")
         fi
         if [[ "$git_dir_unmerged" -eq 1 ]]; then
           marks+=("UNMERGED")
         fi
+        if [[ "$branch" == orbit/* ]]; then
+          marks+=("ORBIT")
+        fi
+        wt_dry_marks[wt_idx]=$(format_marks "${marks[@]}")
       else
-        status_rc=0
-        status_out=$(worktree_status "$wt_path" 2>/dev/null) || status_rc=$?
-        if [[ "$status_rc" -ne 0 ]]; then
+        remaining_wt_indices+=("$wt_idx")
+      fi
+    done
+
+    # Inspect remaining worktrees in the same contained-first order --confirm
+    # uses, so an outer worktree gets CONTAINS_KEPT only when a contained
+    # selected worktree would be kept rather than removed first.
+    order_contained_worktrees
+
+    for wt_idx in ${remaining_wt_indices[@]+"${remaining_wt_indices[@]}"}; do
+      wt_path=${wt_paths[wt_idx]}
+      branch=${wt_branches[wt_idx]}
+      locked=${wt_locked[wt_idx]}
+      marks=()
+      will_keep=0
+
+      status_rc=0
+      status_out=$(worktree_status "$wt_path" 2>/dev/null) || status_rc=$?
+      if [[ "$status_rc" -ne 0 ]]; then
+        marks+=("UNREADABLE")
+        will_keep=1
+      elif [[ -n "$status_out" ]]; then
+        marks+=("DIRTY")
+      fi
+      if [[ "$status_rc" -eq 0 ]]; then
+        held_submodules=()
+        hidden_edits=()
+        if ! add_held_submodules "$wt_path" "" 2>/dev/null ||
+          ! list_saveable_ignored "$wt_path" 2>/dev/null ||
+          ! list_hidden_edits "$wt_path" 2>/dev/null; then
           marks+=("UNREADABLE")
-        elif [[ -n "$status_out" ]]; then
-          marks+=("DIRTY")
-        fi
-        if [[ "$status_rc" -eq 0 ]]; then
-          held_submodules=()
-          hidden_edits=()
-          if ! add_held_submodules "$wt_path" "" 2>/dev/null ||
-            ! list_saveable_ignored "$wt_path" 2>/dev/null ||
-            ! list_hidden_edits "$wt_path" 2>/dev/null; then
-            marks+=("UNREADABLE")
-          else
-            if [[ "${#hidden_edits[@]}" -gt 0 ]]; then
-              marks+=("HIDDEN_EDITS")
-            fi
-            if [[ "${#ignored_paths[@]}" -gt 0 ]]; then
-              marks+=("IGNORED")
-            fi
-            if [[ "${#held_submodules[@]}" -gt 0 ]]; then
-              marks+=("SUBMODULE")
-            fi
+          will_keep=1
+        else
+          if [[ "${#hidden_edits[@]}" -gt 0 ]]; then
+            marks+=("HIDDEN_EDITS")
+            will_keep=1
+          fi
+          if [[ "${#ignored_paths[@]}" -gt 0 ]]; then
+            marks+=("IGNORED")
+          fi
+          if [[ "${#held_submodules[@]}" -gt 0 ]]; then
+            marks+=("SUBMODULE")
+            will_keep=1
           fi
         fi
+      fi
+      if worktree_is_locked "$wt_path" "$locked"; then
+        marks+=("LOCKED")
+        will_keep=1
+      fi
 
-        # The same check --confirm makes before it removes a worktree.
-        if ! contained_reason=$(check_contained_damaged_worktree "$wt_path"); then
-          case "$contained_reason" in
-            "contains damaged worktree "*) marks+=("CONTAINS_DAMAGED") ;;
-            "contains primary worktree "*) marks+=("CONTAINS_PRIMARY") ;;
-            "contains invoking worktree "*) marks+=("CONTAINS_INVOKING") ;;
-            "contains protected worktree "*) marks+=("CONTAINS_PROTECTED") ;;
-            *) marks+=("UNREADABLE") ;;
-          esac
+      # Run the same containment check --confirm makes before removing a
+      # worktree; contained selected worktrees that --confirm removes first are
+      # in simulated_removed_paths, leaving only worktrees that stay.
+      if ! contained_reason=$(check_contained_worktree "$wt_path"); then
+        will_keep=1
+        case "$contained_reason" in
+          "contains damaged worktree "* | "contains kept damaged worktree "*)
+            marks+=("CONTAINS_DAMAGED")
+            ;;
+          "contains primary worktree "*) marks+=("CONTAINS_PRIMARY") ;;
+          "contains invoking worktree "*) marks+=("CONTAINS_INVOKING") ;;
+          "contains protected worktree "*) marks+=("CONTAINS_PROTECTED") ;;
+          "contains registered worktree "*) marks+=("CONTAINS_KEPT") ;;
+          *)
+            if [[ " ${marks[*]-} " != *" UNREADABLE "* ]]; then
+              marks+=("UNREADABLE")
+            fi
+            ;;
+        esac
+      fi
+
+      if wt_head=$(git -C "$wt_path" rev-parse --verify -q HEAD </dev/null 2>/dev/null); then
+        if ! is_merged_commit "$wt_head"; then
+          marks+=("UNMERGED")
         fi
-
-        if wt_head=$(git -C "$wt_path" rev-parse --verify -q HEAD </dev/null 2>/dev/null); then
-          if ! is_merged_commit "$wt_head"; then
-            marks+=("UNMERGED")
-          fi
-        elif [[ "$status_rc" -eq 0 ]] &&
-          ! git -C "$wt_path" symbolic-ref -q HEAD </dev/null >/dev/null 2>&1; then
+      elif [[ "$status_rc" -eq 0 ]] &&
+        ! git -C "$wt_path" symbolic-ref -q HEAD </dev/null >/dev/null 2>&1; then
+        will_keep=1
+        if [[ " ${marks[*]-} " != *" UNREADABLE "* ]]; then
           marks+=("UNREADABLE")
         fi
       fi
+
       if [[ "$branch" == orbit/* ]]; then
         marks+=("ORBIT")
       fi
       if [[ "${#marks[@]}" -eq 0 ]]; then
         marks+=("clean")
       fi
-      marks_str=""
-      for mark in "${marks[@]}"; do
-        if [[ -n "$marks_str" ]]; then
-          marks_str+=", $mark"
-        else
-          marks_str=$mark
-        fi
-      done
-      echo "  $wt_path  branch=${branch:-detached}  [$marks_str]"
+      if [[ "$will_keep" -eq 0 ]]; then
+        simulated_removed_paths+=("$wt_path")
+      fi
+      wt_dry_marks[wt_idx]=$(format_marks "${marks[@]}")
+    done
+
+    for wt_idx in "${selected_wt_indices[@]}"; do
+      wt_path=${wt_paths[wt_idx]}
+      branch=${wt_branches[wt_idx]}
+      echo "  $wt_path  branch=${branch:-detached}  [${wt_dry_marks[wt_idx]}]"
     done
   fi
 
@@ -1647,14 +1837,7 @@ if [[ "$confirm" -eq 0 ]]; then
       if [[ "${#marks[@]}" -eq 0 ]]; then
         marks+=("merged")
       fi
-      marks_str=""
-      for mark in "${marks[@]}"; do
-        if [[ -n "$marks_str" ]]; then
-          marks_str+=", $mark"
-        else
-          marks_str=$mark
-        fi
-      done
+      marks_str=$(format_marks "${marks[@]}")
       echo "  $branch  [$marks_str]"
     done
   fi
@@ -1671,6 +1854,7 @@ patch_idx=0
 saved_files=0
 keep_missing_worktrees=$has_unselected_missing
 kept_damaged_paths=()
+simulated_removed_paths=()
 remaining_wt_indices=()
 
 # Inspect and prune safe missing worktrees individually before any global
@@ -1696,6 +1880,8 @@ if [[ "$keep_missing_worktrees" -eq 0 ]]; then
   echo "Pruning unreachable worktrees..."
   git worktree prune </dev/null
 fi
+
+order_contained_worktrees
 
 echo "Removing worktrees..."
 
@@ -1723,8 +1909,15 @@ for wt_idx in ${remaining_wt_indices[@]+"${remaining_wt_indices[@]}"}; do
     continue
   fi
 
-  if ! contained_reason=$(check_contained_damaged_worktree "$wt_path"); then
+  if ! contained_reason=$(check_contained_worktree "$wt_path"); then
     warn "worktree $contained_reason; keeping: $wt_path"
+    failed_items+=("worktree: $wt_path")
+    failures=$((failures + 1))
+    continue
+  fi
+
+  if worktree_is_locked "$wt_path" "$locked"; then
+    warn "worktree is locked; keeping: $wt_path"
     failed_items+=("worktree: $wt_path")
     failures=$((failures + 1))
     continue
@@ -1883,8 +2076,15 @@ for wt_idx in ${remaining_wt_indices[@]+"${remaining_wt_indices[@]}"}; do
     continue
   fi
 
-  if ! contained_reason=$(check_contained_damaged_worktree "$wt_path"); then
+  if ! contained_reason=$(check_contained_worktree "$wt_path"); then
     warn "worktree $contained_reason; keeping: $wt_path"
+    failed_items+=("worktree: $wt_path")
+    failures=$((failures + 1))
+    continue
+  fi
+
+  if worktree_is_locked "$wt_path" "$locked"; then
+    warn "worktree is locked; keeping: $wt_path"
     failed_items+=("worktree: $wt_path")
     failures=$((failures + 1))
     continue

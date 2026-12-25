@@ -8,8 +8,8 @@
 # those files cannot be saved, an unmerged commit restored from the reported
 # backup ref (including a missing detached worktree pinned before pruning or
 # kept when pinning fails), a worktree kept when it changes after the
-# listing, and a selected worktree kept when it contains a nested invoking or
-# agent-main checkout under an ignored directory.
+# listing, and a selected worktree kept when it contains a nested invoking,
+# agent-main, locked or hidden-edit checkout under an ignored directory.
 set -euo pipefail
 
 fail() {
@@ -721,6 +721,209 @@ nested_agent_main_checkout_keeps_outer_worktree() {
   fi
 }
 
+# A selected worktree that contains a locked selected worktree under an ignored
+# directory is marked CONTAINS_KEPT on dry run (with the nested checkout marked
+# LOCKED) and kept on --confirm while an unrelated selected worktree is still
+# removed.
+nested_locked_worktree_keeps_outer_worktree() {
+  local repo="$tmp_real/nested-locked-repo"
+  local outer="$tmp_real/nested-locked-outer"
+  local nested="$outer/ig/locked"
+  local other="$tmp_real/nested-locked-other"
+  local dry_out="$tmp/nested-locked-dry-out"
+  local dry_err="$tmp/nested-locked-dry-err"
+  local out="$tmp/nested-locked-out"
+  local err="$tmp/nested-locked-err"
+  local nested_gitdir before_refs before_worktrees outer_line nested_line
+  local registered rc=0
+
+  git init -q -b main "$repo"
+  printf 'base\n' >"$repo/tracked.txt"
+  git -C "$repo" add tracked.txt
+  git -C "$repo" commit -q -m base
+  git -C "$repo" branch agent-main
+  git -C "$repo" branch outer-topic
+  git -C "$repo" branch nested-locked
+  git -C "$repo" branch other-topic
+  printf 'ig/\n' >"$repo/.git/info/exclude"
+  git -C "$repo" worktree add -q "$outer" outer-topic
+  git -C "$repo" worktree add -q "$nested" nested-locked
+  git -C "$repo" worktree add -q "$other" other-topic
+  printf 'staged edit\n' >"$nested/staged.txt"
+  git -C "$nested" add staged.txt
+  printf 'working edit\n' >"$nested/tracked.txt"
+  git -C "$repo" worktree lock --reason 'keep locked' "$nested"
+  nested_gitdir=$(git -C "$nested" rev-parse --absolute-git-dir)
+
+  before_refs=$(git -C "$repo" for-each-ref --format='%(refname) %(objectname)')
+  before_worktrees=$(git -C "$repo" worktree list --porcelain)
+  if ! (cd "$repo" && TMPDIR="$tmp" bash "$script") >"$dry_out" 2>"$dry_err"; then
+    cat "$dry_err" >&2
+    fail "dry run for nested locked worktree failed"
+  fi
+  outer_line=$(grep -F -- "  $outer  " "$dry_out" | head -n 1 || true)
+  [[ -n "$outer_line" ]] ||
+    fail "dry run did not list outer worktree containing locked worktree: $(cat "$dry_out")"
+  printf '%s\n' "$outer_line" | grep -F 'CONTAINS_KEPT' >/dev/null ||
+    fail "dry run did not mark outer worktree CONTAINS_KEPT: $outer_line"
+  if printf '%s\n' "$outer_line" | grep -F '[clean]' >/dev/null; then
+    fail "dry run marked outer worktree containing locked worktree [clean]: $outer_line"
+  fi
+  nested_line=$(grep -F -- "  $nested  " "$dry_out" | head -n 1 || true)
+  [[ -n "$nested_line" ]] ||
+    fail "dry run did not list nested locked worktree: $(cat "$dry_out")"
+  printf '%s\n' "$nested_line" | grep -F 'LOCKED' >/dev/null ||
+    fail "dry run did not mark nested locked worktree LOCKED: $nested_line"
+  [[ "$before_refs" == "$(git -C "$repo" for-each-ref --format='%(refname) %(objectname)')" ]] ||
+    fail "dry run changed refs for nested locked worktree"
+  [[ "$before_worktrees" == "$(git -C "$repo" worktree list --porcelain)" ]] ||
+    fail "dry run changed worktree registrations for nested locked worktree"
+  [[ "$(cat "$nested/tracked.txt")" == 'working edit' ]] ||
+    fail "dry run changed nested locked worktree content"
+  [[ "$(git -C "$nested" diff --cached --name-only)" == 'staged.txt' ]] ||
+    fail "dry run changed nested locked worktree staged state"
+
+  set +e
+  (cd "$repo" && TMPDIR="$tmp" bash "$script" --confirm) >"$out" 2>"$err"
+  rc=$?
+  set -e
+
+  [[ "$rc" -eq 1 ]] || {
+    cat "$err" >&2
+    cat "$out" >&2
+    fail "nested locked confirm exited $rc, expected 1"
+  }
+  grep -F -- "worktree is locked; keeping: $nested" "$err" >/dev/null ||
+    fail "nested locked worktree was not reported kept on stderr: $(cat "$err")"
+  grep -F -- "contains registered worktree $nested" "$err" >/dev/null ||
+    fail "nested locked containment reason was not reported on stderr: $(cat "$err")"
+  grep -F -- "keeping: $outer" "$err" >/dev/null ||
+    fail "outer worktree was not reported kept on stderr: $(cat "$err")"
+  if grep -F 'Saved ' "$out" >/dev/null; then
+    fail "kept nested locked worktrees unexpectedly wrote backups: $(cat "$out")"
+  fi
+  [[ -d "$outer" ]] || fail "outer worktree containing locked worktree was deleted"
+  [[ -d "$nested" ]] || fail "nested locked worktree was deleted"
+  [[ -d "$nested_gitdir" ]] || fail "nested locked admin gitdir was pruned"
+  [[ "$(cat "$nested/tracked.txt")" == 'working edit' ]] ||
+    fail "nested locked worktree working edit changed"
+  [[ "$(cat "$nested/staged.txt")" == 'staged edit' ]] ||
+    fail "nested locked worktree staged file changed"
+  [[ "$(git -C "$nested" diff --cached --name-only)" == 'staged.txt' ]] ||
+    fail "nested locked worktree staged state changed"
+  git -C "$repo" show-ref --verify --quiet refs/heads/outer-topic ||
+    fail "outer branch was deleted in nested locked scenario"
+  git -C "$repo" show-ref --verify --quiet refs/heads/nested-locked ||
+    fail "nested locked branch was deleted"
+  registered=$(git -C "$repo" worktree list --porcelain)
+  printf '%s\n' "$registered" | grep -Fx -- "worktree $outer" >/dev/null ||
+    fail "outer worktree is no longer registered in nested locked scenario"
+  printf '%s\n' "$registered" | grep -Fx -- "worktree $nested" >/dev/null ||
+    fail "nested locked worktree is no longer registered"
+  [[ ! -e "$other" ]] || fail "unrelated worktree was kept in nested locked scenario"
+  if git -C "$repo" show-ref --verify --quiet refs/heads/other-topic; then
+    fail "unrelated branch survived in nested locked scenario"
+  fi
+}
+
+# A selected worktree that contains a selected worktree with assume-unchanged
+# hidden edits under an ignored directory is marked CONTAINS_KEPT on dry run
+# (with the nested checkout marked HIDDEN_EDITS) and kept on --confirm while an
+# unrelated selected worktree is still removed.
+nested_hidden_edits_worktree_keeps_outer_worktree() {
+  local repo="$tmp_real/nested-hidden-repo"
+  local outer="$tmp_real/nested-hidden-outer"
+  local nested="$outer/ig/hidden"
+  local other="$tmp_real/nested-hidden-other"
+  local dry_out="$tmp/nested-hidden-dry-out"
+  local dry_err="$tmp/nested-hidden-dry-err"
+  local out="$tmp/nested-hidden-out"
+  local err="$tmp/nested-hidden-err"
+  local nested_gitdir before_refs before_worktrees outer_line nested_line
+  local registered rc=0
+
+  git init -q -b main "$repo"
+  printf 'base\n' >"$repo/secret.txt"
+  git -C "$repo" add secret.txt
+  git -C "$repo" commit -q -m base
+  git -C "$repo" branch agent-main
+  git -C "$repo" branch outer-topic
+  git -C "$repo" branch nested-hidden
+  git -C "$repo" branch other-topic
+  printf 'ig/\n' >"$repo/.git/info/exclude"
+  git -C "$repo" worktree add -q "$outer" outer-topic
+  git -C "$repo" worktree add -q "$nested" nested-hidden
+  git -C "$repo" worktree add -q "$other" other-topic
+  git -C "$nested" update-index --assume-unchanged secret.txt
+  printf 'hidden edit\n' >"$nested/secret.txt"
+  nested_gitdir=$(git -C "$nested" rev-parse --absolute-git-dir)
+
+  before_refs=$(git -C "$repo" for-each-ref --format='%(refname) %(objectname)')
+  before_worktrees=$(git -C "$repo" worktree list --porcelain)
+  if ! (cd "$repo" && TMPDIR="$tmp" bash "$script") >"$dry_out" 2>"$dry_err"; then
+    cat "$dry_err" >&2
+    fail "dry run for nested hidden-edits worktree failed"
+  fi
+  outer_line=$(grep -F -- "  $outer  " "$dry_out" | head -n 1 || true)
+  [[ -n "$outer_line" ]] ||
+    fail "dry run did not list outer worktree containing hidden-edits worktree: $(cat "$dry_out")"
+  printf '%s\n' "$outer_line" | grep -F 'CONTAINS_KEPT' >/dev/null ||
+    fail "dry run did not mark outer worktree CONTAINS_KEPT: $outer_line"
+  if printf '%s\n' "$outer_line" | grep -F '[clean]' >/dev/null; then
+    fail "dry run marked outer worktree containing hidden-edits worktree [clean]: $outer_line"
+  fi
+  nested_line=$(grep -F -- "  $nested  " "$dry_out" | head -n 1 || true)
+  [[ -n "$nested_line" ]] ||
+    fail "dry run did not list nested hidden-edits worktree: $(cat "$dry_out")"
+  printf '%s\n' "$nested_line" | grep -F 'HIDDEN_EDITS' >/dev/null ||
+    fail "dry run did not mark nested hidden-edits worktree HIDDEN_EDITS: $nested_line"
+  [[ "$before_refs" == "$(git -C "$repo" for-each-ref --format='%(refname) %(objectname)')" ]] ||
+    fail "dry run changed refs for nested hidden-edits worktree"
+  [[ "$before_worktrees" == "$(git -C "$repo" worktree list --porcelain)" ]] ||
+    fail "dry run changed worktree registrations for nested hidden-edits worktree"
+  [[ "$(cat "$nested/secret.txt")" == 'hidden edit' ]] ||
+    fail "dry run changed nested hidden-edits worktree content"
+
+  set +e
+  (cd "$repo" && TMPDIR="$tmp" bash "$script" --confirm) >"$out" 2>"$err"
+  rc=$?
+  set -e
+
+  [[ "$rc" -eq 1 ]] || {
+    cat "$err" >&2
+    cat "$out" >&2
+    fail "nested hidden-edits confirm exited $rc, expected 1"
+  }
+  grep -F -- "keeping worktree for hidden edit (skip-worktree/assume-unchanged): $nested/secret.txt" \
+    "$err" >/dev/null ||
+    fail "nested hidden-edits worktree was not reported kept on stderr: $(cat "$err")"
+  grep -F -- "contains registered worktree $nested" "$err" >/dev/null ||
+    fail "nested hidden-edits containment reason was not reported on stderr: $(cat "$err")"
+  grep -F -- "keeping: $outer" "$err" >/dev/null ||
+    fail "outer worktree was not reported kept on stderr: $(cat "$err")"
+  if grep -F 'Saved ' "$out" >/dev/null; then
+    fail "kept nested hidden-edits worktrees unexpectedly wrote backups: $(cat "$out")"
+  fi
+  [[ -d "$outer" ]] || fail "outer worktree containing hidden-edits worktree was deleted"
+  [[ -d "$nested" ]] || fail "nested hidden-edits worktree was deleted"
+  [[ -d "$nested_gitdir" ]] || fail "nested hidden-edits admin gitdir was pruned"
+  [[ "$(cat "$nested/secret.txt")" == 'hidden edit' ]] ||
+    fail "nested hidden-edits worktree content changed"
+  git -C "$repo" show-ref --verify --quiet refs/heads/outer-topic ||
+    fail "outer branch was deleted in nested hidden-edits scenario"
+  git -C "$repo" show-ref --verify --quiet refs/heads/nested-hidden ||
+    fail "nested hidden-edits branch was deleted"
+  registered=$(git -C "$repo" worktree list --porcelain)
+  printf '%s\n' "$registered" | grep -Fx -- "worktree $outer" >/dev/null ||
+    fail "outer worktree is no longer registered in nested hidden-edits scenario"
+  printf '%s\n' "$registered" | grep -Fx -- "worktree $nested" >/dev/null ||
+    fail "nested hidden-edits worktree is no longer registered"
+  [[ ! -e "$other" ]] || fail "unrelated worktree was kept in nested hidden-edits scenario"
+  if git -C "$repo" show-ref --verify --quiet refs/heads/other-topic; then
+    fail "unrelated branch survived in nested hidden-edits scenario"
+  fi
+}
+
 help_says_ignored_files_are_saved() {
   local help_out line
   help_out=$(make -C "$root" help)
@@ -743,6 +946,8 @@ if [[ "$contaminated_child" -eq 0 ]]; then
   worktree_changed_after_listing_is_kept
   nested_invoking_checkout_keeps_outer_worktree
   nested_agent_main_checkout_keeps_outer_worktree
+  nested_locked_worktree_keeps_outer_worktree
+  nested_hidden_edits_worktree_keeps_outer_worktree
   help_says_ignored_files_are_saved
   printf '%s\n' 'cleanup-branches fixture passed'
 fi
