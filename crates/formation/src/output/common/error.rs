@@ -83,6 +83,20 @@ pub(crate) fn contract_usage_error(code: &str, message: &str, mode: Mode) -> Exi
     }
 }
 
+/// Finish a clap parse outcome that is not a hook invocation. Help and version
+/// keep clap's own stdout exit; a usage error reaches stderr through the sink,
+/// one escaped line per line of clap's text, with clap's exit code. Clap repeats
+/// an unknown argument as typed, so its controls must not reach a terminal raw.
+pub(crate) fn clap_usage_error(error: &clap::Error) -> ExitCode {
+    if !error.use_stderr() {
+        error.exit()
+    }
+    let rendered = error.render().to_string();
+    let mut sink = cw_cli::Sink::stdio(super::terminal::decide(Mode::Human));
+    sink.notice_lines(rendered.lines());
+    ExitCode::from(u8::try_from(error.exit_code()).unwrap_or(2))
+}
+
 /// Collapse line separators to spaces so a human diagnostic stays on one stderr line.
 fn single_line(message: &str) -> String {
     message.replace(
