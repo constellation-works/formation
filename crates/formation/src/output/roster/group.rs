@@ -449,12 +449,16 @@ fn write_deployed_unit_detail(out: &mut impl Write, unit: &DeployedUnit) -> io::
     writeln!(out, "authority     grants no authority or routes")?;
     writeln!(out, "members ({}):", unit.member_count)?;
     for member in &unit.members {
+        // A generation records a home-group join; `held` is present only
+        // when a mailbox row exists, the legacy-room join evidence.
         let state = if member.retired_at.is_some() {
             "retired"
         } else if member.held == Some(true) {
             "held"
         } else if member.seen.is_some() {
             "seen"
+        } else if member.generation.is_some() || member.held.is_some() {
+            "never seen"
         } else {
             "not joined"
         };
