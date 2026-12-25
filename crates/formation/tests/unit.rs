@@ -2596,3 +2596,53 @@ fn replayed_unit_add_words_a_missing_start_from_the_seat_rank_and_provider() {
         "join in an agent session: formation mail join scribe-sgt-1 --group g-35"
     );
 }
+
+#[test]
+fn unit_show_calls_a_joined_seat_without_activity_never_seen() {
+    let home = Home::new();
+    home.open_plan("g-84", "att-open-84", &minimal_battalion_plan());
+
+    let member = |shown: &Value| shown["members"][0].clone();
+    let human =
+        |home: &Home| home.run_v2_human(None, &["unit", "show", "hq", "--group", "g-84"], b"");
+    let shown_json = |home: &Home| {
+        home.ok(
+            None,
+            &["unit", "show", "hq", "--group", "g-84", "--json"],
+            b"",
+        )
+    };
+
+    // Never joined: `not joined`, with no generation recorded.
+    let before = human(&home);
+    assert!(before.contains("(colonel, not joined)"), "{before}");
+    assert_eq!(member(&shown_json(&home))["generation"], Value::Null);
+
+    // Freshly joined, no activity yet: `never seen`, as `group show` prints,
+    // even though the member carries no `seen` timestamp.
+    home.join("g-84", "0-colonel", "sess-colonel-1");
+    let fresh = human(&home);
+    assert!(fresh.contains("(colonel, never seen)"), "{fresh}");
+    assert!(!fresh.contains("(colonel, not joined)"), "{fresh}");
+    let fresh_member = member(&shown_json(&home));
+    assert_eq!(fresh_member["generation"], 1);
+    assert_eq!(fresh_member["seen"], Value::Null);
+    let group = home.run_v2_human(None, &["group", "show", "--group", "g-84"], b"");
+    assert!(group.contains("never seen"), "{group}");
+
+    // Record activity, then rebind to a new session: the rebind resets
+    // `seen`, so the bound seat is again `never seen`, never `not joined`.
+    home.ok(
+        Some("sess-colonel-1"),
+        &["mail", "who", "--group", "g-84", "--json"],
+        b"",
+    );
+    assert!(member(&shown_json(&home))["seen"].is_string());
+    home.join("g-84", "0-colonel", "sess-colonel-2");
+    let rebound = human(&home);
+    assert!(rebound.contains("(colonel, never seen)"), "{rebound}");
+    assert!(!rebound.contains("(colonel, not joined)"), "{rebound}");
+    let rebound_member = member(&shown_json(&home));
+    assert_eq!(rebound_member["generation"], 2);
+    assert_eq!(rebound_member["seen"], Value::Null);
+}
