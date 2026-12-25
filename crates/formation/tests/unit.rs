@@ -24,6 +24,9 @@ const PLAN: &[u8] = include_bytes!("../../../examples/plan.json");
 
 const DUTY: &[u8] = include_bytes!("../../../examples/duty.toml");
 
+/// A command line, and its `outcome` or the code and text of its refusal.
+type GateRow = (String, Result<&'static str, (&'static str, &'static str)>);
+
 struct Home {
     root: TempRoot,
 }
@@ -2645,4 +2648,128 @@ fn unit_show_calls_a_joined_seat_without_activity_never_seen() {
     let rebound_member = member(&shown_json(&home));
     assert_eq!(rebound_member["generation"], 2);
     assert_eq!(rebound_member["seen"], Value::Null);
+}
+
+// One gate answers both unit kinds; the codes, texts and their order are the surface.
+#[test]
+fn unit_add_replay_and_conflict_gate_words_each_answer_for_both_kinds() {
+    let home = Home::new();
+    home.open_plan("g-36", "att-open-36", PLAN);
+    home.join("g-36", "0-colonel", "sess-colonel");
+
+    let platoon = "unit add platoon alpha --provider codex --mode defend --group g-36 --json";
+    let squad = "unit add squad beta --parent scribe --reason r --scope beta --exit-condition done \
+                 --group g-36 --json";
+    let platoon_keyed = format!("{platoon} --request-id req-alpha");
+    let squad_keyed = format!("{squad} --private helper-x --request-id req-beta");
+    let run = |command: &str| {
+        let args: Vec<&str> = command.split_whitespace().collect();
+        home.run(Some("sess-colonel"), &args, b"")
+    };
+    let check = |rows: &[GateRow]| {
+        for (command, expected) in rows {
+            let out = run(command);
+            match expected {
+                Ok(outcome) => {
+                    assert!(out.status.success(), "{command}: {out:?}");
+                    let added: Value = serde_json::from_slice(&out.stdout).unwrap();
+                    assert_eq!(added["outcome"], *outcome, "{command}");
+                }
+                Err((code, message)) => {
+                    assert!(!out.status.success(), "{command}: {out:?}");
+                    let error: Value = serde_json::from_slice(&out.stderr).unwrap();
+                    assert_eq!(error["code"], *code, "{command}: {error}");
+                    assert_eq!(error["error"], *message, "{command}: {error}");
+                }
+            }
+        }
+    };
+
+    let bound_platoon =
+        "request `req-alpha` is already bound to unit `alpha` with a different assignment";
+    let bound_squad =
+        "request `req-beta` is already bound to unit `beta` with a different assignment";
+    let private_id = "identifier `helper-x` is already used by a private helper";
+    let advisor_id = "identifier `architecture` is already used by an advisor";
+    check(&[
+        (platoon_keyed.clone(), Ok("created")),
+        (squad_keyed.clone(), Ok("created")),
+        (platoon_keyed.clone(), Ok("replayed")),
+        (
+            format!("{platoon_keyed} --reason changed"),
+            Err(("unit_conflict", bound_platoon)),
+        ),
+        (
+            platoon_keyed.replace("alpha --provider", "other --provider"),
+            Err(("unit_conflict", bound_platoon)),
+        ),
+        (
+            platoon.to_owned(),
+            Err((
+                "unit_conflict",
+                "unit `alpha` already exists in group `g-36` with a different assignment",
+            )),
+        ),
+        (
+            format!("{squad} --request-id req-beta"),
+            Err(("unit_conflict", bound_squad)),
+        ),
+        (
+            format!("{squad} --private helper-x"),
+            Err((
+                "unit_conflict",
+                "unit `beta` already exists in group `g-36` with a different assignment",
+            )),
+        ),
+        (
+            platoon.replace("alpha", "helper-x"),
+            Err(("duplicate_id", private_id)),
+        ),
+        (
+            squad.replace("squad beta", "squad helper-x"),
+            Err(("duplicate_id", private_id)),
+        ),
+        (
+            platoon.replace("alpha", "architecture"),
+            Err(("duplicate_id", advisor_id)),
+        ),
+        (
+            squad.replace("squad beta", "squad architecture"),
+            Err(("duplicate_id", advisor_id)),
+        ),
+    ]);
+
+    for unit in ["squad beta", "platoon alpha"] {
+        let retire = format!(
+            "unit retire {unit} --confirm --claims none --evidence log-1 --worktree none \
+             --helper-results merged --group g-36 --json"
+        );
+        let out = run(&retire);
+        assert!(out.status.success(), "{retire}: {out:?}");
+    }
+
+    // Retirement answers before the assignment is compared.
+    check(&[
+        (
+            format!("{platoon_keyed} --reason changed"),
+            Err((
+                "unit_retired",
+                "request `req-alpha` belongs to retired unit `alpha` and cannot reactivate it",
+            )),
+        ),
+        (
+            platoon.to_owned(),
+            Err((
+                "unit_retired",
+                "unit `alpha` is retired in group `g-36` and cannot be reactivated",
+            )),
+        ),
+        (
+            squad.to_owned(),
+            Err((
+                "unit_retired",
+                "unit `beta` is retired in group `g-36` and cannot be reactivated",
+            )),
+        ),
+    ]);
 }
