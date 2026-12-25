@@ -4,7 +4,7 @@ summary: Application workflows, domain rules, composition and shared runtime in 
 reader: a contributor adding or changing a subject workflow, domain rule, environment lookup or runtime check
 question: what does formation-core own, how are its apps and runtime structured, and what are its public entry points?
 created_date: 2026-12-08
-updated_date: 2026-12-24
+updated_date: 2026-12-25
 ---
 
 # formation-core
@@ -43,6 +43,7 @@ Each subject under `app/` keeps its command and outcome types beside its workflo
 | `app/hook.rs` | Mail delivery into client **hooks** (Claude Code, Codex and Antigravity callbacks), including generation-fenced Claude waiter leases across indexed `formation.sqlite3` session routes |
 | `app/init/` | Offline installation and reconciliation of the embedded skill, provider hooks and the init receipt |
 | `app/mail/` | Group join for each **seat** (participant), **presence** (`who`), send, inbox polling, sent history, log, threads and acknowledgements |
+| `app/redact.rs` | Applies the shared durability redactor (`formation_store::contract::redaction::RedactedText`) with the secret values captured in `Env` to descriptive fields before persistence |
 | `app/request/` | Opening, advising, passing, settling, reopening, carrying and listing delegated-authority requests. Known workspaces and settlement membership read the store's borrowed `RosterSeat` workspace view; routing policy stays here |
 | `app/roster/` | Pure platoon-plan tree validation and expansion (`plan.rs`), the shared platoon-command rank and unit definition catalog (`catalog.rs`), group opening, change, staffing and close, seats and briefs, the reader of closed legacy rooms (`legacy.rs`), the limits and parsing of the lines filed on a brief (`brief/`), and **group authority** (`keeper.rs`: the general or the group's opening colonel), which `app/grant/` and `app/request/` call for house loads, grant revocation and carry-over |
 | `app/status/` | Read-only single-snapshot overview combining roster, inbox, requests, watch state and recent mail |
@@ -84,7 +85,7 @@ Root exports and environment builders:
 
 | Item | Location | Purpose |
 | --- | --- | --- |
-| `Env::from_process` and builders (`with_terminal`, `with_home`, `with_mail_options`, `scribe_join`) | `composition.rs` (re-exported in `lib.rs`) | Captures process inputs and applies CLI flags, a home override or Scribe seat discovery |
+| `Env::from_process`, builders (`with_terminal`, `with_home`, `with_mail_options`, `scribe_join`) and `sets_a_room` | `composition.rs` (re-exported in `lib.rs`) | Captures process inputs, applies CLI flags, a home override or Scribe seat discovery, and reports deprecated `FORMATION_ROOM` presence |
 | `Error`, `Kind` | `lib.rs` | Re-exports `cw_base::Error` and `cw_base::Kind` for the CLI |
 | `app::init::installed_providers` | `app/init/mod.rs` | Reads previously installed providers from an init receipt |
 
