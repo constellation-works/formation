@@ -6,6 +6,10 @@ use formation_store::contract::{GroupSeatState, HookProvider};
 
 use crate::runtime;
 
+/// How long a claimed Codex wake counts as in flight. The queued turn starts within a minute on the
+/// tested desktop build.
+const WAKE_SECONDS: i64 = 2 * 60;
+
 /// When a seat will read new mail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -29,18 +33,24 @@ impl Reach {
     }
 }
 
-/// The reach of `seat` at `now`, given whether a live hook waiter holds its mailbox.
+/// The reach of `seat` at `now`, given whether a live hook waiter holds its mailbox and when its
+/// oldest undelivered mail was sent.
 ///
 /// Only a Claude seat has a waiter, so its last activity proves nothing once the waiter is gone.
-/// An idle Codex seat is woken by the sender once per idle period; after a wake is claimed without
-/// starting a turn, no later send wakes it. The others are listening while they poll their inbox.
-pub(super) fn of(seat: &GroupSeatState, waiter: bool, now: i64) -> Reach {
+/// An idle Codex seat is woken by the sender once per idle period, and no later send wakes it
+/// again. The claim time is not stored: a turn end hands over waiting mail, so the oldest mail at
+/// an idle seat is the one that claimed the wake, and its age is the wake's. The others are
+/// listening while they poll their inbox.
+pub(super) fn of(seat: &GroupSeatState, waiter: bool, waiting: Option<i64>, now: i64) -> Reach {
     let polls = runtime::held(seat.seen, now);
+    let waking = waiting.is_some_and(|sent| sent > now - WAKE_SECONDS);
     match (seat.hook_provider, seat.hook_busy) {
         _ if seat.retired_at.is_some() => Reach::Away,
         _ if waiter => Reach::Listening,
         (Some(_), Some(true)) => Reach::Working,
-        (Some(HookProvider::Codex), Some(false)) if !seat.wake_requested => Reach::Listening,
+        (Some(HookProvider::Codex), Some(false)) if !seat.wake_requested || waking => {
+            Reach::Listening
+        }
         (Some(HookProvider::Codex | HookProvider::Claude), _) => Reach::Away,
         (Some(HookProvider::Antigravity) | None, _) if polls => Reach::Listening,
         (Some(HookProvider::Antigravity) | None, _) => Reach::Away,
@@ -57,6 +67,7 @@ pub(in crate::app) fn read(
         return Ok(None);
     };
     let waiter = tx.hook_waiter().is_waiting(name, now)?;
-    let reach = of(&seat, waiter, now);
+    let waiting = tx.messages().oldest_undelivered_sent(name)?;
+    let reach = of(&seat, waiter, waiting, now);
     Ok(Some((seat, reach)))
 }

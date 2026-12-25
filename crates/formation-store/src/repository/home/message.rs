@@ -218,6 +218,19 @@ impl GroupMessagesMut<'_> {
             .map_err(error::sql)
     }
 
+    /// When the oldest mail eligible for hook delivery in this group was sent.
+    pub fn oldest_undelivered_sent(&self, seat_name: &str) -> Result<Option<i64>, Error> {
+        self.conn
+            .query_row(
+                "SELECT min(sent) FROM group_message
+                  WHERE group_id = ?1 AND recipient = ?2
+                    AND ack = 0 AND delivered IS NULL",
+                params![self.group_id.as_str(), seat_name],
+                |row| row.get(0),
+            )
+            .map_err(error::sql)
+    }
+
     /// Visit eligible mail in this group in receipt order until the visitor returns false.
     pub fn visit_undelivered(
         &self,

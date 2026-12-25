@@ -398,7 +398,7 @@ formation mail show 42
 
 `formation mail send` requires the exact seat name; `colonel` alone is not an address.
 
-The answer and `formation mail who` say when the seat will read its mail: `listening` means now, `working` means when its turn ends, and `away` means somebody has to wake it. While a watch reader runs, a sender gets one mail when its message lies unread for 10 minutes at a seat that is away, or for 60 minutes at one that is working and shows no activity.
+The answer and `formation mail who` say when the seat will read its mail: `listening` means now, `working` means when its turn ends, and `away` means somebody has to wake it. An idle Codex seat stays `listening` after a send has queued its wake, until its oldest undelivered mail is 2 minutes old; if no turn has started by then, it is `away`. While a watch reader runs, a sender gets one mail when its message lies unread for 10 minutes at a seat that is away, or for 60 minutes at one that is working and shows no activity.
 
 Each message is stored with a numeric **receipt** (such as `42` above). Use `--id` with a fresh identifier per new message, and reuse the same ID if you retry a send. For text with quotes, backticks or line breaks, pass `--body-stdin` instead of `--body` and give the text on standard input, for example `< note.md`. `formation mail ack 42 43 44` acknowledges several receipts, all or none.
 

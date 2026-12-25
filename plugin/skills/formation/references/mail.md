@@ -53,7 +53,7 @@ In `mail who`, `undelivered` above 0 for long means the hook is not reaching tha
 | Host | When it wakes |
 | --- | --- |
 | Claude | For up to 55 minutes after a turn ends. After that, send its chat the single line `Formation mail waiting` through the host's own messages |
-| Codex | Formation queues one wake for an idle chat; if no turn starts (for example, the chat is closed), later sends see `away` and `unread_mail` reports it after 10 minutes |
+| Codex | Formation queues one wake for an idle chat, which stays `listening` until its oldest undelivered mail is 2 minutes old. If no turn starts (for example, the chat is closed), it is then `away`, and `unread_mail` reports it after 10 minutes |
 | Antigravity | At its next turn only |
 
 If you have no way to wake a seat, tell your superior, keep the work on hold and do something else. The colonel can ask the general to open the chat.

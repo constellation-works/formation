@@ -66,23 +66,75 @@ fn a_seats_reach_follows_its_host_and_its_waiter() -> Result<(), Box<dyn std::er
     use HookProvider::{Antigravity, Claude, Codex};
     use Reach::{Away, Listening, Working};
 
-    // Provider, busy, live waiter, wake requested, seconds since the last activity, reach.
+    // Provider, busy, live waiter, wake requested, age of the oldest waiting mail, seconds since
+    // the last activity, reach.
     let rows = [
-        (Some(Claude), Some(false), true, false, 10, Listening),
-        (Some(Claude), Some(false), false, false, 10, Away),
-        (Some(Claude), Some(true), false, false, 4_000, Working),
-        (Some(Codex), Some(false), false, false, 4_000, Listening),
-        (Some(Codex), Some(false), false, true, 4_000, Away),
-        (Some(Codex), None, false, false, 10, Away),
-        (Some(Codex), Some(true), false, false, 10, Working),
-        (Some(Antigravity), Some(false), false, false, 10, Listening),
-        (Some(Antigravity), Some(false), false, false, 4_000, Away),
-        (None, None, false, false, 10, Listening),
-        (None, None, false, false, 4_000, Away),
+        (Some(Claude), Some(false), true, false, None, 10, Listening),
+        (Some(Claude), Some(false), false, false, None, 10, Away),
+        (Some(Claude), Some(true), false, false, None, 4_000, Working),
+        (
+            Some(Codex),
+            Some(false),
+            false,
+            false,
+            None,
+            4_000,
+            Listening,
+        ),
+        (
+            Some(Codex),
+            Some(false),
+            false,
+            true,
+            Some(0),
+            4_000,
+            Listening,
+        ),
+        (
+            Some(Codex),
+            Some(false),
+            false,
+            true,
+            Some(119),
+            4_000,
+            Listening,
+        ),
+        (
+            Some(Codex),
+            Some(false),
+            false,
+            true,
+            Some(120),
+            4_000,
+            Away,
+        ),
+        (Some(Codex), Some(false), false, true, None, 10, Away),
+        (Some(Codex), None, false, false, None, 10, Away),
+        (Some(Codex), Some(true), false, false, None, 10, Working),
+        (
+            Some(Antigravity),
+            Some(false),
+            false,
+            false,
+            None,
+            10,
+            Listening,
+        ),
+        (
+            Some(Antigravity),
+            Some(false),
+            false,
+            false,
+            None,
+            4_000,
+            Away,
+        ),
+        (None, None, false, false, None, 10, Listening),
+        (None, None, false, false, None, 4_000, Away),
     ];
     let root = cw_testkit::TempRoot::new("FORMATION")?;
     let group = open_group(root.path(), "g-1");
-    for (hook_provider, hook_busy, waiter, wake_requested, idle, expected) in rows {
+    for (hook_provider, hook_busy, waiter, wake_requested, age, idle, expected) in rows {
         let mut seat = GroupSeatState {
             group_id: group.clone(),
             name: "captain".into(),
@@ -95,11 +147,17 @@ fn a_seats_reach_follows_its_host_and_its_waiter() -> Result<(), Box<dyn std::er
             retired_at: None,
         };
         let row = format!(
-            "{hook_provider:?} busy {hook_busy:?} waiter {waiter} wake {wake_requested} idle {idle}"
+            "{hook_provider:?} busy {hook_busy:?} waiter {waiter} wake {wake_requested} \
+             mail age {age:?} idle {idle}"
         );
-        assert_eq!(reach::of(&seat, waiter, 10_000), expected, "{row}");
+        let waiting = age.map(|age| 10_000 - age);
+        assert_eq!(reach::of(&seat, waiter, waiting, 10_000), expected, "{row}");
         seat.retired_at = Some(9_999);
-        assert_eq!(reach::of(&seat, waiter, 10_000), Away, "retired {row}");
+        assert_eq!(
+            reach::of(&seat, waiter, waiting, 10_000),
+            Away,
+            "retired {row}"
+        );
     }
     Ok(())
 }
