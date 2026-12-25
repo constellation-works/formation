@@ -29,7 +29,7 @@ pub fn run(env: formation_core::Env) -> ExitCode {
         Err(error) if error.use_stderr() && hook_invocation => {
             return output::hook_usage(&error);
         }
-        Err(error) => error.exit(),
+        Err(error) => return output::clap_usage_error(&error),
     };
     // Clap propagates global options after validation, so one occurrence on each
     // side of a subcommand otherwise silently replaces the first value.
@@ -41,7 +41,7 @@ pub fn run(env: formation_core::Env) -> ExitCode {
         if hook_invocation {
             return output::hook_usage(&error);
         }
-        error.exit();
+        return output::clap_usage_error(&error);
     }
     if matches.subcommand_name() == Some("completions") {
         if matches.get_one::<String>("group").is_some() {
@@ -55,7 +55,7 @@ pub fn run(env: formation_core::Env) -> ExitCode {
     }
     let args = match cli::Cli::from_arg_matches(&matches) {
         Ok(args) => args,
-        Err(error) => error.exit(),
+        Err(error) => return output::clap_usage_error(&error),
     };
     if !matches!(args.command, Command::Hook(_)) {
         output::init_logging();
