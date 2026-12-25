@@ -9,7 +9,9 @@
 # backup ref (including a missing detached worktree pinned before pruning or
 # kept when pinning fails), a worktree kept when it changes after the
 # listing, and a selected worktree kept when it contains a nested invoking,
-# agent-main, locked or hidden-edit checkout under an ignored directory.
+# agent-main, locked, hidden-edit, unsavable (a symlink to a directory, or
+# ignored files over the size cap) checkout under an ignored directory; the dry
+# run marks each such outer worktree CONTAINS_KEPT, as --confirm keeps it.
 set -euo pipefail
 
 fail() {
@@ -924,6 +926,207 @@ nested_hidden_edits_worktree_keeps_outer_worktree() {
   fi
 }
 
+# A selected worktree that contains a selected worktree holding an untracked
+# symlink to a directory under an ignored directory is marked UNSAVABLE on dry
+# run, which marks the outer worktree CONTAINS_KEPT and its contained branch
+# IN_KEPT_WORKTREE. --confirm keeps both (a patch cannot capture a symlink to a
+# directory) and removes an unrelated selected worktree.
+nested_unsavable_symlink_keeps_outer_worktree() {
+  local repo="$tmp_real/nested-symlink-repo"
+  local outer="$tmp_real/nested-symlink-outer"
+  local nested="$outer/ig/linked"
+  local other="$tmp_real/nested-symlink-other"
+  local target="$tmp_real/nested-symlink-target"
+  local dry_out="$tmp/nested-symlink-dry-out"
+  local dry_err="$tmp/nested-symlink-dry-err"
+  local out="$tmp/nested-symlink-out"
+  local err="$tmp/nested-symlink-err"
+  local nested_gitdir before_refs before_worktrees outer_line nested_line branch_line
+  local registered rc=0
+
+  git init -q -b main "$repo"
+  git -C "$repo" commit -q --allow-empty -m base
+  git -C "$repo" branch agent-main
+  git -C "$repo" branch outer-topic
+  git -C "$repo" branch nested-symlink
+  git -C "$repo" branch other-topic
+  printf 'ig/\n' >"$repo/.git/info/exclude"
+  git -C "$repo" worktree add -q "$outer" outer-topic
+  git -C "$repo" worktree add -q "$nested" nested-symlink
+  git -C "$repo" worktree add -q "$other" other-topic
+  mkdir -p "$target"
+  ln -s "$target" "$nested/linked"
+  nested_gitdir=$(git -C "$nested" rev-parse --absolute-git-dir)
+
+  before_refs=$(git -C "$repo" for-each-ref --format='%(refname) %(objectname)')
+  before_worktrees=$(git -C "$repo" worktree list --porcelain)
+  if ! (cd "$repo" && TMPDIR="$tmp" bash "$script") >"$dry_out" 2>"$dry_err"; then
+    cat "$dry_err" >&2
+    fail "dry run for nested symlink worktree failed"
+  fi
+  outer_line=$(grep -F -- "  $outer  " "$dry_out" | head -n 1 || true)
+  [[ -n "$outer_line" ]] ||
+    fail "dry run did not list outer worktree containing symlink worktree: $(cat "$dry_out")"
+  printf '%s\n' "$outer_line" | grep -F 'CONTAINS_KEPT' >/dev/null ||
+    fail "dry run did not mark outer worktree CONTAINS_KEPT: $outer_line"
+  if printf '%s\n' "$outer_line" | grep -F '[clean]' >/dev/null; then
+    fail "dry run marked outer worktree containing symlink worktree [clean]: $outer_line"
+  fi
+  nested_line=$(grep -F -- "  $nested  " "$dry_out" | head -n 1 || true)
+  [[ -n "$nested_line" ]] ||
+    fail "dry run did not list nested symlink worktree: $(cat "$dry_out")"
+  printf '%s\n' "$nested_line" | grep -F 'UNSAVABLE' >/dev/null ||
+    fail "dry run did not mark nested symlink worktree UNSAVABLE: $nested_line"
+  branch_line=$(grep -F -- "  nested-symlink  [" "$dry_out" | head -n 1 || true)
+  printf '%s\n' "$branch_line" | grep -F 'IN_KEPT_WORKTREE' >/dev/null ||
+    fail "dry run did not mark branch nested-symlink IN_KEPT_WORKTREE: $branch_line"
+  [[ "$before_refs" == "$(git -C "$repo" for-each-ref --format='%(refname) %(objectname)')" ]] ||
+    fail "dry run changed refs for nested symlink worktree"
+  [[ "$before_worktrees" == "$(git -C "$repo" worktree list --porcelain)" ]] ||
+    fail "dry run changed worktree registrations for nested symlink worktree"
+  [[ -L "$nested/linked" ]] || fail "dry run changed nested symlink worktree content"
+
+  set +e
+  (cd "$repo" && TMPDIR="$tmp" bash "$script" --confirm) >"$out" 2>"$err"
+  rc=$?
+  set -e
+
+  [[ "$rc" -eq 1 ]] || {
+    cat "$err" >&2
+    cat "$out" >&2
+    fail "nested symlink confirm exited $rc, expected 1"
+  }
+  grep -F -- "cannot capture untracked directory (or symlink to one) as patch: $nested/linked" "$err" \
+    >/dev/null || fail "nested symlink was not reported uncapturable on stderr: $(cat "$err")"
+  grep -F -- "keeping dirty worktree: $nested" "$err" >/dev/null ||
+    fail "nested symlink worktree was not reported kept on stderr: $(cat "$err")"
+  grep -F -- "contains registered worktree $nested" "$err" >/dev/null ||
+    fail "nested symlink containment reason was not reported on stderr: $(cat "$err")"
+  grep -F -- "keeping: $outer" "$err" >/dev/null ||
+    fail "outer worktree was not reported kept on stderr: $(cat "$err")"
+  if grep -F 'Saved ' "$out" >/dev/null; then
+    fail "kept nested symlink worktrees unexpectedly wrote backups: $(cat "$out")"
+  fi
+  [[ -d "$outer" ]] || fail "outer worktree containing symlink worktree was deleted"
+  [[ -d "$nested" ]] || fail "nested symlink worktree was deleted"
+  [[ -d "$nested_gitdir" ]] || fail "nested symlink admin gitdir was pruned"
+  [[ -L "$nested/linked" && -d "$target" ]] || fail "nested symlink or its target changed"
+  git -C "$repo" show-ref --verify --quiet refs/heads/outer-topic ||
+    fail "outer branch was deleted in nested symlink scenario"
+  git -C "$repo" show-ref --verify --quiet refs/heads/nested-symlink ||
+    fail "nested symlink branch was deleted"
+  registered=$(git -C "$repo" worktree list --porcelain)
+  printf '%s\n' "$registered" | grep -Fx -- "worktree $outer" >/dev/null ||
+    fail "outer worktree is no longer registered in nested symlink scenario"
+  printf '%s\n' "$registered" | grep -Fx -- "worktree $nested" >/dev/null ||
+    fail "nested symlink worktree is no longer registered"
+  [[ ! -e "$other" ]] || fail "unrelated worktree was kept in nested symlink scenario"
+  if git -C "$repo" show-ref --verify --quiet refs/heads/other-topic; then
+    fail "unrelated branch survived in nested symlink scenario"
+  fi
+}
+
+# A selected worktree that contains a selected worktree whose ignored files
+# exceed CLEANUP_BRANCHES_IGNORED_MAX_BYTES under an ignored directory is marked
+# UNSAVABLE on dry run, which marks the outer worktree CONTAINS_KEPT. --confirm
+# keeps both (their .ignored.tar would be over the cap) and removes an unrelated
+# selected worktree.
+nested_oversized_ignored_keeps_outer_worktree() {
+  local repo="$tmp_real/nested-oversized-repo"
+  local outer="$tmp_real/nested-oversized-outer"
+  local nested="$outer/ig/oversized"
+  local other="$tmp_real/nested-oversized-other"
+  local dry_out="$tmp/nested-oversized-dry-out"
+  local dry_err="$tmp/nested-oversized-dry-err"
+  local out="$tmp/nested-oversized-out"
+  local err="$tmp/nested-oversized-err"
+  local nested_gitdir before_refs before_worktrees outer_line nested_line branch_line
+  local registered rc=0
+
+  git init -q -b main "$repo"
+  git -C "$repo" commit -q --allow-empty -m base
+  git -C "$repo" branch agent-main
+  git -C "$repo" branch outer-topic
+  git -C "$repo" branch nested-oversized
+  git -C "$repo" branch other-topic
+  printf 'ig/\n' >"$repo/.git/info/exclude"
+  git -C "$repo" worktree add -q "$outer" outer-topic
+  git -C "$repo" worktree add -q "$nested" nested-oversized
+  git -C "$repo" worktree add -q "$other" other-topic
+  mkdir -p "$nested/ig"
+  dd if=/dev/zero of="$nested/ig/large.bin" bs=20000 count=1 2>/dev/null
+  nested_gitdir=$(git -C "$nested" rev-parse --absolute-git-dir)
+
+  before_refs=$(git -C "$repo" for-each-ref --format='%(refname) %(objectname)')
+  before_worktrees=$(git -C "$repo" worktree list --porcelain)
+  if ! (cd "$repo" && TMPDIR="$tmp" CLEANUP_BRANCHES_IGNORED_MAX_BYTES=15000 bash "$script") \
+    >"$dry_out" 2>"$dry_err"; then
+    cat "$dry_err" >&2
+    fail "dry run for nested oversized worktree failed"
+  fi
+  outer_line=$(grep -F -- "  $outer  " "$dry_out" | head -n 1 || true)
+  [[ -n "$outer_line" ]] ||
+    fail "dry run did not list outer worktree containing oversized worktree: $(cat "$dry_out")"
+  printf '%s\n' "$outer_line" | grep -F 'CONTAINS_KEPT' >/dev/null ||
+    fail "dry run did not mark outer worktree CONTAINS_KEPT: $outer_line"
+  if printf '%s\n' "$outer_line" | grep -F '[clean]' >/dev/null; then
+    fail "dry run marked outer worktree containing oversized worktree [clean]: $outer_line"
+  fi
+  nested_line=$(grep -F -- "  $nested  " "$dry_out" | head -n 1 || true)
+  [[ -n "$nested_line" ]] ||
+    fail "dry run did not list nested oversized worktree: $(cat "$dry_out")"
+  printf '%s\n' "$nested_line" | grep -F 'UNSAVABLE' >/dev/null ||
+    fail "dry run did not mark nested oversized worktree UNSAVABLE: $nested_line"
+  branch_line=$(grep -F -- "  nested-oversized  [" "$dry_out" | head -n 1 || true)
+  printf '%s\n' "$branch_line" | grep -F 'IN_KEPT_WORKTREE' >/dev/null ||
+    fail "dry run did not mark branch nested-oversized IN_KEPT_WORKTREE: $branch_line"
+  [[ "$before_refs" == "$(git -C "$repo" for-each-ref --format='%(refname) %(objectname)')" ]] ||
+    fail "dry run changed refs for nested oversized worktree"
+  [[ "$before_worktrees" == "$(git -C "$repo" worktree list --porcelain)" ]] ||
+    fail "dry run changed worktree registrations for nested oversized worktree"
+  [[ -e "$nested/ig/large.bin" ]] || fail "dry run changed nested oversized worktree content"
+
+  set +e
+  (cd "$repo" && TMPDIR="$tmp" CLEANUP_BRANCHES_IGNORED_MAX_BYTES=15000 bash "$script" --confirm) \
+    >"$out" 2>"$err"
+  rc=$?
+  set -e
+
+  [[ "$rc" -eq 1 ]] || {
+    cat "$err" >&2
+    cat "$out" >&2
+    fail "nested oversized confirm exited $rc, expected 1"
+  }
+  grep -F -- 'the .ignored.tar holds over 15000 bytes' "$err" >/dev/null ||
+    fail "nested oversized size limit was not reported: $(cat "$err")"
+  grep -F -- "failed to save ignored files; keeping worktree: $nested" "$err" >/dev/null ||
+    fail "nested oversized worktree was not reported kept on stderr: $(cat "$err")"
+  grep -F -- "contains registered worktree $nested" "$err" >/dev/null ||
+    fail "nested oversized containment reason was not reported on stderr: $(cat "$err")"
+  grep -F -- "keeping: $outer" "$err" >/dev/null ||
+    fail "outer worktree was not reported kept on stderr: $(cat "$err")"
+  if grep -F 'Saved ' "$out" >/dev/null; then
+    fail "kept nested oversized worktrees unexpectedly wrote backups: $(cat "$out")"
+  fi
+  [[ -d "$outer" ]] || fail "outer worktree containing oversized worktree was deleted"
+  [[ -d "$nested" ]] || fail "nested oversized worktree was deleted"
+  [[ -d "$nested_gitdir" ]] || fail "nested oversized admin gitdir was pruned"
+  [[ -e "$nested/ig/large.bin" ]] || fail "nested oversized ignored file was deleted"
+  git -C "$repo" show-ref --verify --quiet refs/heads/outer-topic ||
+    fail "outer branch was deleted in nested oversized scenario"
+  git -C "$repo" show-ref --verify --quiet refs/heads/nested-oversized ||
+    fail "nested oversized branch was deleted"
+  registered=$(git -C "$repo" worktree list --porcelain)
+  printf '%s\n' "$registered" | grep -Fx -- "worktree $outer" >/dev/null ||
+    fail "outer worktree is no longer registered in nested oversized scenario"
+  printf '%s\n' "$registered" | grep -Fx -- "worktree $nested" >/dev/null ||
+    fail "nested oversized worktree is no longer registered"
+  [[ ! -e "$other" ]] || fail "unrelated worktree was kept in nested oversized scenario"
+  if git -C "$repo" show-ref --verify --quiet refs/heads/other-topic; then
+    fail "unrelated branch survived in nested oversized scenario"
+  fi
+}
+
 help_says_ignored_files_are_saved() {
   local help_out line
   help_out=$(make -C "$root" help)
@@ -948,6 +1151,8 @@ if [[ "$contaminated_child" -eq 0 ]]; then
   nested_agent_main_checkout_keeps_outer_worktree
   nested_locked_worktree_keeps_outer_worktree
   nested_hidden_edits_worktree_keeps_outer_worktree
+  nested_unsavable_symlink_keeps_outer_worktree
+  nested_oversized_ignored_keeps_outer_worktree
   help_says_ignored_files_are_saved
   printf '%s\n' 'cleanup-branches fixture passed'
 fi
