@@ -4,7 +4,7 @@ summary: Persistence contracts, SQLite driver and transactional repositories in 
 reader: a contributor adding a record type, SQLite migration, repository query or filesystem adapter
 question: what does formation-store own, how are records and storage separated, and how do callers reach stored state?
 created_date: 2026-12-08
-updated_date: 2026-12-25
+updated_date: 2026-12-26
 ---
 
 # formation-store
@@ -103,7 +103,7 @@ One module can create several tables. For example, `seat` creates `seats`, `hook
 
 `cw-fs` enforces private permissions for Formation's own data directory, whereas provider configuration directories are shared user configuration (commonly `0755` or `0644`).
 
-`repository/scaffold.rs` is therefore the sole module exempt from the file rules in `clippy.toml`. It never follows symbolic links, refuses entries writable by group or other users (a plugin registry read through `peek` is the one exception), and performs locked durable binary replacement for `formation update`.
+`repository/scaffold.rs` is therefore the sole module exempt from the file rules in `clippy.toml`. Its `inspect` and `read_owned` checks avoid symbolic links and refuse entries writable by group or other users; `peek`, `read` and `read_for_replace` skip that write-bit check, `canonical` and `is_executable` follow links, and `durable_replace` performs locked binary replacement for `formation update`.
 
 ## Dependencies
 

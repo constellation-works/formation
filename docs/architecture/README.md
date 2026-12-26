@@ -2,7 +2,7 @@
 type: architecture
 summary: End-to-end data flow across Formation's crates and links to each component architecture page.
 created_date: 2026-12-08
-updated_date: 2026-12-25
+updated_date: 2026-12-26
 ---
 
 # Formation architecture overview
@@ -83,7 +83,7 @@ Both setup commands run offline with respect to rooms and operate on the Formati
 
 The [init app](../../crates/formation-core/src/app/init/mod.rs) needs no room. Its [CLI handler](../../crates/formation/src/command/init.rs) embeds the plugin payload at compile time (`include_bytes!` and `include_str!`) and passes it in, while composition resolves the Formation home and each provider's configuration directory.
 
-Provider directories are shared user configuration that `cw-fs` refuses as not private. The store's [scaffold repository](../../crates/formation-store/src/repository/scaffold.rs) is therefore the one module exempt from the file rules in `clippy.toml`: it never follows symbolic links and refuses entries writable by group or other users (a plugin registry read through `peek` is the one exception).
+Provider directories are shared user configuration that `cw-fs` refuses as not private. The store's [scaffold repository](../../crates/formation-store/src/repository/scaffold.rs) is therefore the one module exempt from the file rules in `clippy.toml`. Its `inspect` and `read_owned` checks avoid symbolic links and refuse entries writable by group or other users; `peek`, `read` and `read_for_replace` skip that write-bit check, while `canonical` and `is_executable` follow links.
 
 ### Updating the binary
 
