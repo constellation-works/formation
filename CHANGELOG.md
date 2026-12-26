@@ -15,6 +15,11 @@
 - `mail leave` gives up a session's own seat when that seat is not on the roster, so the session
   can join another group.
 
+### Changed
+
+- Error messages, and the paths and names that `init`, `update` and `rule` print, show line
+  separators and text-direction marks as visible escapes, as they do control characters.
+
 ## 0.7.0 - 2026-12-22
 
 Formation has one command line. A shift runs as a **group** in one database per home, and
