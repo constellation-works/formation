@@ -8,10 +8,12 @@
 # those files cannot be saved, an unmerged commit restored from the reported
 # backup ref (including a missing detached worktree pinned before pruning or
 # kept when pinning fails), a worktree kept when it changes after the
-# listing, and a selected worktree kept when it contains a nested invoking,
-# agent-main, locked, hidden-edit, unsavable (a symlink to a directory, or
-# ignored files over the size cap) checkout under an ignored directory; the dry
-# run marks each such outer worktree CONTAINS_KEPT, as --confirm keeps it.
+# listing, intent-to-add (git add -N) worktrees whose saved staged and
+# working-tree patches restore cleanly with git apply, and a selected worktree
+# kept when it contains a nested invoking, agent-main, locked, hidden-edit,
+# unsavable (a symlink to a directory, or ignored files over the size cap)
+# checkout under an ignored directory; the dry run marks each such outer
+# worktree CONTAINS_KEPT, as --confirm keeps it.
 set -euo pipefail
 
 fail() {
@@ -1127,6 +1129,140 @@ nested_oversized_ignored_keeps_outer_worktree() {
   fi
 }
 
+# A dirty worktree holding intent-to-add (`git add -N`) entries alongside
+# staged and working-tree edits (including an intent-to-add path deleted from
+# disk), and one holding only an intent-to-add file, save non-conflicting
+# `.staged.patch` and `.patch` files that restore cleanly with `git apply`.
+intent_to_add_patches_restore_cleanly() {
+  local repo="$tmp_real/ita-repo"
+  local mixed="$tmp_real/ita-mixed"
+  local solo="$tmp_real/ita-solo"
+  local restored_mixed="$tmp_real/ita-restored-mixed"
+  local restored_solo="$tmp_real/ita-restored-solo"
+  local dry_out="$tmp/ita-dry-out"
+  local dry_err="$tmp/ita-dry-err"
+  local out="$tmp/ita-out"
+  local err="$tmp/ita-err"
+  local before_refs before_worktrees line path
+  local mixed_staged="" mixed_patch="" solo_staged="" solo_patch=""
+
+  git init -q -b main "$repo"
+  printf 'hello\n' >"$repo/a.txt"
+  printf 'world\n' >"$repo/b.txt"
+  git -C "$repo" add a.txt b.txt
+  git -C "$repo" commit -q -m base
+  git -C "$repo" branch agent-main
+  git -C "$repo" branch ita-mixed
+  git -C "$repo" branch ita-solo
+  git -C "$repo" worktree add -q "$mixed" ita-mixed
+  git -C "$repo" worktree add -q "$solo" ita-solo
+
+  printf 'staged change\n' >"$mixed/a.txt"
+  git -C "$mixed" add a.txt
+  printf 'wt change\n' >"$mixed/b.txt"
+  printf 'ita content\n' >"$mixed/ita.txt"
+  git -C "$mixed" add -N ita.txt
+  printf 'gone content\n' >"$mixed/gone-ita.txt"
+  git -C "$mixed" add -N gone-ita.txt
+  rm "$mixed/gone-ita.txt"
+
+  printf 'solo content\n' >"$solo/solo.txt"
+  git -C "$solo" add -N solo.txt
+
+  before_refs=$(git -C "$repo" for-each-ref --format='%(refname) %(objectname)')
+  before_worktrees=$(git -C "$repo" worktree list --porcelain)
+  if ! (cd "$repo" && TMPDIR="$tmp" bash "$script") >"$dry_out" 2>"$dry_err"; then
+    cat "$dry_err" >&2
+    fail "dry run for intent-to-add worktrees failed"
+  fi
+  grep -F -- "$mixed  branch=ita-mixed  [DIRTY]" "$dry_out" >/dev/null ||
+    fail "dry run did not mark mixed intent-to-add worktree DIRTY: $(cat "$dry_out")"
+  grep -F -- "$solo  branch=ita-solo  [DIRTY]" "$dry_out" >/dev/null ||
+    fail "dry run did not mark solo intent-to-add worktree DIRTY: $(cat "$dry_out")"
+  [[ "$before_refs" == "$(git -C "$repo" for-each-ref --format='%(refname) %(objectname)')" ]] ||
+    fail "dry run changed refs for intent-to-add worktrees"
+  [[ "$before_worktrees" == "$(git -C "$repo" worktree list --porcelain)" ]] ||
+    fail "dry run changed worktree registrations for intent-to-add worktrees"
+
+  if ! (cd "$repo" && TMPDIR="$tmp" bash "$script" --confirm) >"$out" 2>"$err"; then
+    cat "$err" >&2
+    cat "$out" >&2
+    fail "confirm for intent-to-add worktrees failed"
+  fi
+  [[ ! -e "$mixed" && ! -e "$solo" ]] ||
+    fail "intent-to-add worktrees survived confirm"
+
+  while IFS= read -r line; do
+    case "$line" in
+      "Saved dirty worktree staged patch: "*)
+        path=${line#Saved dirty worktree staged patch: }
+        path=${path%% (*}
+        case "$line" in
+          *"branch: ita-mixed,"*) mixed_staged=$path ;;
+          *"branch: ita-solo,"*) solo_staged=$path ;;
+        esac
+        ;;
+      "Saved dirty worktree patch: "*)
+        path=${line#Saved dirty worktree patch: }
+        path=${path%% (*}
+        case "$line" in
+          *"branch: ita-mixed,"*) mixed_patch=$path ;;
+          *"branch: ita-solo,"*) solo_patch=$path ;;
+        esac
+        ;;
+    esac
+  done <"$out"
+
+  [[ -n "$mixed_staged" && -s "$mixed_staged" ]] ||
+    fail "mixed intent-to-add worktree did not save a staged patch: $(cat "$out")"
+  [[ -n "$mixed_patch" && -s "$mixed_patch" ]] ||
+    fail "mixed intent-to-add worktree did not save a working-tree patch: $(cat "$out")"
+
+  git -C "$repo" worktree add -q --detach "$restored_mixed" main
+  if ! git -C "$restored_mixed" apply --index "$mixed_staged" >"$tmp/ita-apply-staged.err" 2>&1; then
+    cat "$tmp/ita-apply-staged.err" >&2
+    fail "git apply --index failed on mixed staged patch"
+  fi
+  if ! git -C "$restored_mixed" apply "$mixed_patch" >"$tmp/ita-apply-wt.err" 2>&1; then
+    cat "$tmp/ita-apply-wt.err" >&2
+    fail "git apply failed on mixed working-tree patch after staged patch"
+  fi
+  if grep -F -- 'ita.txt' "$mixed_staged" >/dev/null; then
+    fail "mixed staged patch unexpectedly includes ita.txt: $(cat "$mixed_staged")"
+  fi
+  if grep -F -- 'gone-ita.txt' "$mixed_staged" >/dev/null; then
+    fail "mixed staged patch unexpectedly includes gone-ita.txt: $(cat "$mixed_staged")"
+  fi
+  [[ "$(cat "$restored_mixed/a.txt")" == "staged change" ]] ||
+    fail "restored staged edit in a.txt differs"
+  [[ "$(git -C "$restored_mixed" diff --cached --name-only)" == "a.txt" ]] ||
+    fail "restored index does not match staged edits only: $(git -C "$restored_mixed" diff --cached --name-only)"
+  [[ -z "$(git -C "$restored_mixed" diff -- a.txt)" ]] ||
+    fail "restored a.txt has unexpected unstaged diff"
+  [[ "$(cat "$restored_mixed/b.txt")" == "wt change" ]] ||
+    fail "restored working-tree edit in b.txt differs"
+  [[ -z "$(git -C "$restored_mixed" diff --cached -- b.txt)" ]] ||
+    fail "restored b.txt was unexpectedly staged"
+  [[ "$(cat "$restored_mixed/ita.txt")" == "ita content" ]] ||
+    fail "restored intent-to-add file ita.txt differs"
+  [[ ! -e "$restored_mixed/gone-ita.txt" ]] ||
+    fail "deleted intent-to-add file gone-ita.txt unexpectedly appeared on restore"
+
+  [[ -z "$solo_staged" ]] ||
+    fail "solo intent-to-add worktree unexpectedly saved a staged patch: $solo_staged"
+  [[ -n "$solo_patch" && -s "$solo_patch" ]] ||
+    fail "solo intent-to-add worktree did not save a working-tree patch: $(cat "$out")"
+  git -C "$repo" worktree add -q --detach "$restored_solo" main
+  if ! git -C "$restored_solo" apply "$solo_patch" >"$tmp/ita-apply-solo.err" 2>&1; then
+    cat "$tmp/ita-apply-solo.err" >&2
+    fail "git apply failed on solo intent-to-add patch"
+  fi
+  [[ "$(cat "$restored_solo/solo.txt")" == "solo content" ]] ||
+    fail "restored solo intent-to-add file differs"
+  [[ -z "$(git -C "$restored_solo" diff --cached --name-only)" ]] ||
+    fail "restored solo intent-to-add worktree unexpectedly staged files"
+}
+
 help_says_ignored_files_are_saved() {
   local help_out line
   help_out=$(make -C "$root" help)
@@ -1153,6 +1289,7 @@ if [[ "$contaminated_child" -eq 0 ]]; then
   nested_hidden_edits_worktree_keeps_outer_worktree
   nested_unsavable_symlink_keeps_outer_worktree
   nested_oversized_ignored_keeps_outer_worktree
+  intent_to_add_patches_restore_cleanly
   help_says_ignored_files_are_saved
   printf '%s\n' 'cleanup-branches fixture passed'
 fi
