@@ -83,7 +83,9 @@ Both setup commands run offline with respect to rooms and operate on the Formati
 
 The [init app](../../crates/formation-core/src/app/init/mod.rs) needs no room. Its [CLI handler](../../crates/formation/src/command/init.rs) embeds the plugin payload at compile time (`include_bytes!` and `include_str!`) and passes it in, while composition resolves the Formation home and each provider's configuration directory.
 
-Provider directories are shared user configuration that `cw-fs` refuses as not private. The store's [scaffold repository](../../crates/formation-store/src/repository/scaffold.rs) is therefore the one module exempt from the file rules in `clippy.toml`. Its `inspect` and `read_owned` checks avoid symbolic links and refuse entries writable by group or other users; `peek`, `read` and `read_for_replace` skip that write-bit check, while `canonical` and `is_executable` follow links.
+Provider directories are shared user configuration that `cw-fs` refuses as not private. The store's [scaffold repository](../../crates/formation-store/src/repository/scaffold.rs) is therefore the one module exempt from the file rules in `clippy.toml`. Its `inspect` and `read_owned` checks avoid symbolic links and refuse entries writable by group or other users; `peek`, `read` and `read_for_replace` skip that write-bit check.
+
+Links are followed by `canonical`, `is_executable`, `chmod`, and `write`'s mode-setting step (`set_mode` via `std::fs::set_permissions`). `inspect`, `peek` and `read` open by path after `lstat` without rechecking file identity, so a swap in that window is followed; `read_owned` (on its shared-mode path) and `read_for_replace` recheck identity.
 
 ### Updating the binary
 

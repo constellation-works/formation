@@ -103,7 +103,9 @@ One module can create several tables. For example, `seat` creates `seats`, `hook
 
 `cw-fs` enforces private permissions for Formation's own data directory, whereas provider configuration directories are shared user configuration (commonly `0755` or `0644`).
 
-`repository/scaffold.rs` is therefore the sole module exempt from the file rules in `clippy.toml`. Its `inspect` and `read_owned` checks avoid symbolic links and refuse entries writable by group or other users; `peek`, `read` and `read_for_replace` skip that write-bit check, `canonical` and `is_executable` follow links, and `durable_replace` performs locked binary replacement for `formation update`.
+`repository/scaffold.rs` is therefore the sole module exempt from the file rules in `clippy.toml`. Its `inspect` and `read_owned` checks avoid symbolic links and refuse entries writable by group or other users; `peek`, `read` and `read_for_replace` skip that write-bit check, and `durable_replace` performs locked binary replacement for `formation update`.
+
+Links are followed by `canonical`, `is_executable`, `chmod`, and `write`'s mode-setting step (`set_mode` via `std::fs::set_permissions`). `inspect`, `peek` and `read` open by path after `lstat` without rechecking file identity, so a swap in that window is followed; `read_owned` (on its shared-mode path) and `read_for_replace` recheck identity.
 
 ## Dependencies
 
