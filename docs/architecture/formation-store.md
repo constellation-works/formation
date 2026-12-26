@@ -70,8 +70,8 @@ store.rs
 | Part | Holds |
 | --- | --- |
 | Opening | `driver/sqlite/mod.rs` opens per-room `inbox.sqlite3` and per-home `formation.sqlite3` with a bounded write lock wait: 5 seconds by default, configurable on `HomeStore`. |
-| Schema | Opening checks the schema version, applies ordered migrations under `driver/sqlite/schema/`, and verifies `PRAGMA synchronous=FULL`. |
-| WAL checkpoints | `checkpoint_passive` via `cw_sqlite::Writer::connection()` and `checkpoint_truncate` via `cw_sqlite::Writer::checkpoint_truncate()`. |
+| Schema | Opening checks the schema version and applies ordered migrations under `driver/sqlite/schema/`. |
+| WAL checkpoints | `checkpoint_passive` via `cw_sqlite::Writer::connection()` and `checkpoint_truncate` via `cw_sqlite::Writer::checkpoint_truncate()`. `is_synchronous_full` verifies `PRAGMA synchronous=FULL` for `maintain_wal_passive` and `reclaim_idle_wal`. |
 | `cw-sqlite` 0.1.1 gaps | The WAL helpers bridge gaps: no passive checkpoint wrapper, no frame-count return from `checkpoint_truncate`, and no public `open_existing_writer`. |
 
 ### Store facade methods
