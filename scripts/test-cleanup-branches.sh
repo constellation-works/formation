@@ -1263,6 +1263,82 @@ intent_to_add_patches_restore_cleanly() {
     fail "restored solo intent-to-add worktree unexpectedly staged files"
 }
 
+# A locked worktree on an unmerged branch is kept without writing a backup:
+# --confirm names the worktree that holds the branch, leaves the branch at
+# its tip, writes no refs/cleanup-backups ref for it, and counts one failed
+# removal.
+locked_unmerged_worktree_keeps_branch_without_backup() {
+  local repo="$tmp_real/locked-unmerged-repo"
+  local locked="$tmp_real/locked-unmerged-wt"
+  local dry_out="$tmp/locked-unmerged-dry-out"
+  local dry_err="$tmp/locked-unmerged-dry-err"
+  local out="$tmp/locked-unmerged-out"
+  local err="$tmp/locked-unmerged-err"
+  local tip rc=0 backups branch_line kept
+
+  git init -q -b main "$repo"
+  git -C "$repo" commit -q --allow-empty -m base
+  git -C "$repo" branch agent-main
+  git -C "$repo" worktree add -q -b locked-topic "$locked" main
+  printf 'locked\n' >"$locked/locked.txt"
+  git -C "$locked" add locked.txt
+  git -C "$locked" commit -q -m 'locked work'
+  tip=$(git -C "$repo" rev-parse refs/heads/locked-topic)
+  git -C "$repo" worktree lock --reason 'keep locked' "$locked"
+
+  verify_fixture_checkout "$repo"
+
+  if ! (cd "$repo" && TMPDIR="$tmp" bash "$script") >"$dry_out" 2>"$dry_err"; then
+    cat "$dry_err" >&2
+    fail "dry run for locked unmerged worktree failed"
+  fi
+  grep -F -- "  $locked  branch=locked-topic" "$dry_out" >/dev/null ||
+    fail "dry run did not list locked unmerged worktree: $(cat "$dry_out")"
+  grep -F 'LOCKED' "$dry_out" >/dev/null ||
+    fail "dry run did not mark locked worktree LOCKED: $(cat "$dry_out")"
+  branch_line=$(grep -F -- '  locked-topic  ' "$dry_out" | head -n 1 || true)
+  [[ -n "$branch_line" ]] ||
+    fail "dry run did not list locked-topic branch: $(cat "$dry_out")"
+  printf '%s\n' "$branch_line" | grep -F 'UNMERGED' >/dev/null ||
+    fail "dry run did not mark locked-topic UNMERGED: $branch_line"
+  printf '%s\n' "$branch_line" | grep -F 'IN_KEPT_WORKTREE' >/dev/null ||
+    fail "dry run did not mark locked-topic IN_KEPT_WORKTREE: $branch_line"
+
+  set +e
+  (cd "$repo" && TMPDIR="$tmp" bash "$script" --confirm) >"$out" 2>"$err"
+  rc=$?
+  set -e
+  [[ "$rc" -eq 1 ]] || {
+    cat "$err" >&2
+    cat "$out" >&2
+    fail "locked unmerged confirm exited $rc, expected 1"
+  }
+  grep -F -- "worktree is locked; keeping: $locked" "$err" >/dev/null ||
+    fail "locked worktree was not reported kept: $(cat "$err")"
+  kept=$(grep -F 'keeping branch locked-topic:' "$err" | head -n 1 || true)
+  [[ -n "$kept" ]] ||
+    fail "locked branch was not reported kept: $(cat "$err")"
+  case "$kept" in
+    *"$locked"*) ;;
+    *) fail "locked branch holder was not reported: $kept" ;;
+  esac
+  if grep -F 'Preserved unmerged tip:' "$out" | grep -F 'heads/locked-topic' >/dev/null; then
+    fail "backup ref was written for locked branch: $(cat "$out")"
+  fi
+  if grep -F 'Deleting branch: locked-topic' "$out" >/dev/null; then
+    fail "locked branch was deleted: $(cat "$out")"
+  fi
+  backups=$(git -C "$repo" for-each-ref --format='%(refname)' refs/cleanup-backups/)
+  if printf '%s\n' "$backups" | grep -F '/heads/locked-topic' >/dev/null; then
+    fail "backup ref was written for locked branch: $backups"
+  fi
+  [[ "$(git -C "$repo" rev-parse refs/heads/locked-topic)" == "$tip" ]] ||
+    fail "locked branch moved or was deleted"
+  [[ -d "$locked" ]] || fail "locked worktree was deleted"
+  grep -Fx -- '  branch: locked-topic' "$err" >/dev/null ||
+    fail "locked branch is not counted as a failed removal: $(cat "$err")"
+}
+
 help_says_ignored_files_are_saved() {
   local help_out line
   help_out=$(make -C "$root" help)
@@ -1286,6 +1362,7 @@ if [[ "$contaminated_child" -eq 0 ]]; then
   nested_invoking_checkout_keeps_outer_worktree
   nested_agent_main_checkout_keeps_outer_worktree
   nested_locked_worktree_keeps_outer_worktree
+  locked_unmerged_worktree_keeps_branch_without_backup
   nested_hidden_edits_worktree_keeps_outer_worktree
   nested_unsavable_symlink_keeps_outer_worktree
   nested_oversized_ignored_keeps_outer_worktree
