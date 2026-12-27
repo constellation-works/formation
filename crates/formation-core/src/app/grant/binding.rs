@@ -54,6 +54,18 @@ pub struct RuleView {
     pub retired_at: Option<String>,
 }
 
+impl RuleView {
+    /// The seat that recorded the rule in the operator's name; none when the operator entered it.
+    pub fn relayed_by(&self) -> Option<&str> {
+        super::rule::relayed_by(self.entered_by.as_deref())
+    }
+
+    /// The seat that retired the rule in the operator's name; none when the operator retired it.
+    pub fn retirement_relayed_by(&self) -> Option<&str> {
+        super::rule::relayed_by(self.retired_by.as_deref())
+    }
+}
+
 /// Workspace-scoped rules grouped under one workspace name for a cross-room seat.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SeatRuleGroup {

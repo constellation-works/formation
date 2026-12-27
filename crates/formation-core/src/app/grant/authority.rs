@@ -52,6 +52,8 @@ pub struct ListQuery {
     pub rank: Option<String>,
     /// Only lines from this layer.
     pub origin: Option<GrantOrigin>,
+    /// In the plain grant list, only entries a seat recorded in the operator's name.
+    pub relayed: bool,
 }
 
 impl ListQuery {

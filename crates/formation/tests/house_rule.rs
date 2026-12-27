@@ -924,6 +924,55 @@ fn named_seats_are_checked_against_the_roster_only_on_load() {
     assert_eq!(result["unchanged"], true);
 }
 
+#[cfg(unix)]
+#[test]
+fn rules_a_seat_loaded_are_listed_as_relayed_and_the_generals_own_are_not() {
+    let (root, group) = setup_group();
+    let list = ["rule", "list", "--group", &group, "--relayed"];
+    assert!(house_load(&root, &group, &catalog_v2()).status.success());
+
+    let all = ok_json(&root, &["rule", "list", "--group", &group, "--json"]);
+    let relayed = ok_json(&root, &[&list[..], &["--json"]].concat());
+    assert!(!relayed["rules"].as_array().unwrap().is_empty());
+    assert_eq!(relayed["rules"], all["rules"]);
+    assert_eq!(relayed["rules"][0]["relayed_by"], "0-colonel");
+    let id = relayed["rules"][0]["id"].as_str().unwrap();
+    let shown = ok_text(&root, &["rule", "show", id, "--group", &group]);
+    assert!(
+        shown.contains("general, relayed by 0-colonel at "),
+        "{shown}"
+    );
+    let text = ok_text(&root, &list);
+    assert!(
+        text.lines()
+            .all(|line| line.ends_with("relayed by 0-colonel")),
+        "{text}"
+    );
+
+    // The general loads another catalog from a terminal: those rules are his own.
+    let mut own = catalog_v2();
+    let dropped = own["rules"].as_array_mut().unwrap().pop().unwrap();
+    for rule in own["rules"].as_array_mut().unwrap() {
+        rule["source"] = json!("the general's file");
+    }
+    let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
+    cmd.env("FORMATION_HOME", home(&root))
+        .args(["house", "load", "--group", &group]);
+    let loaded =
+        support::on_terminal_with_input(cmd, root.path(), &serde_json::to_vec(&own).unwrap());
+    assert!(loaded.status.success(), "{}", loaded.stderr);
+    let relayed = ok_json(&root, &[&list[..], &["--json"]].concat());
+    assert_eq!(relayed["rules"], json!([]));
+    let shown = ok_text(&root, &["rule", "show", id, "--group", &group]);
+    assert!(shown.contains("general at "), "{shown}");
+    assert!(!shown.contains("relayed"), "{shown}");
+    let retired = ok_json(&root, &[&list[..], &["--retired", "--json"]].concat());
+    assert_eq!(retired["rules"].as_array().unwrap().len(), 1, "{retired}");
+    assert_eq!(retired["rules"][0]["id"], dropped["id"]);
+    assert_eq!(retired["rules"][0]["relayed_by"], "0-colonel");
+    assert_eq!(retired["rules"][0]["retired_by"], "general");
+}
+
 #[test]
 fn rule_list_and_show_bind_filter_and_format_per_design() {
     let (root, group) = setup_group();

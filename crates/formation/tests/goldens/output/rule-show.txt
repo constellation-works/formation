@@ -5,4 +5,4 @@ about        drain
 text         Start your site drain yourself; tell the colonel.
 source       colonel chat 2026-12-07
 instead_of   general-starts-drains
-entered      0-colonel at 00:00
+entered      general, relayed by 0-colonel at 00:00

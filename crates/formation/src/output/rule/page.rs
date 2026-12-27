@@ -24,6 +24,8 @@ const HOUSE: &str = "house";
 pub(crate) struct Filter<'a> {
     pub(crate) workspace: Option<&'a str>,
     pub(crate) about: Option<&'a str>,
+    /// Whether the list holds only what seats recorded for the general; each rule then names them.
+    pub(crate) relayed: bool,
 }
 
 /// One listed rule, with the workspaces where it is in force and where another rule replaces it.
@@ -83,6 +85,7 @@ impl<'a> Page<'a> {
             filter: Filter {
                 workspace: list.filter_workspace.as_deref(),
                 about: list.about.as_deref(),
+                relayed: false,
             },
             retired: list.retired,
             entries,
@@ -130,6 +133,9 @@ impl<'a> Page<'a> {
         );
         if let Some(subject) = self.filter.about {
             text.push_str(&format!(" about {}", display_line(subject)));
+        }
+        if self.filter.relayed {
+            text.push_str(", recorded for the general by a seat");
         }
         let workspace = self
             .filter
@@ -193,6 +199,9 @@ impl<'a> Page<'a> {
             if !ids.is_empty() {
                 notes.push(format!("{relation} {}", ids.join(", ")));
             }
+        }
+        if self.filter.relayed {
+            notes.extend(super::relay_text(rule));
         }
         if rule.about.len() > 1 {
             notes.push(format!("also about {}", rule.about[1..].join(", ")));

@@ -1443,8 +1443,8 @@ fn grant_list_output() {
         for (columns, gone) in [
             (120, &[][..]),
             (105, &["FLAGS"][..]),
-            (90, &["ENTERED BY", "FLAGS"][..]),
-            (80, &["FROM", "ENTERED BY", "FLAGS"][..]),
+            (90, &["FROM", "FLAGS"][..]),
+            (80, &["FROM", "FLAGS"][..]),
         ] {
             let output = on_columns(&root, &cwd, columns, &list);
             assert_eq!(left_out(&output.stderr), gone, "at {columns}");
@@ -1476,16 +1476,17 @@ fn grant_list_output() {
                 "LIMIT",
             ],
         );
-        // One seat's view: `FLAGS` is empty in every row, and `FROM` stays while it fits.
+        // One seat's view: `FLAGS` goes before `FROM`, which stays while it fits.
         let seat = ["grant", "list", "--group", room, "--seat", "site-lt"];
         let output = on_columns(&root, &cwd, 80, &seat);
         assert!(left_out(&output.stderr).is_empty(), "{}", output.stderr);
         assert_eq!(
             headers(&output.stdout, "CLASS"),
-            ["CLASS", "WORKSPACE", "FROM", "LIMIT"]
+            ["CLASS", "WORKSPACE", "FROM", "FLAGS", "LIMIT"]
         );
         let output = on_columns(&root, &cwd, 36, &seat);
-        assert_eq!(left_out(&output.stderr), ["FROM"]);
+        // The table of what is withheld drops `FLAGS` alone.
+        assert_eq!(left_out(&output.stderr), ["FROM", "FLAGS", "FLAGS"]);
         assert_eq!(
             headers(&output.stdout, "CLASS"),
             ["CLASS", "WORKSPACE", "LIMIT"]

@@ -114,6 +114,8 @@ pub enum Command<'a> {
         about: Option<String>,
         /// Whether to list retired rules instead of active rules.
         retired: bool,
+        /// Only rules a seat recorded or retired in the operator's name.
+        relayed: bool,
     },
     /// Show one rule record by identifier.
     ShowRule {
@@ -151,6 +153,13 @@ pub struct GrantView {
     pub self_entered: bool,
     /// Where the entry lives: the room for a day entry, the house file for a standing one.
     pub origin: Origin,
+}
+
+impl GrantView {
+    /// The seat that recorded the entry in the operator's name; none when the operator entered it.
+    pub fn relayed_by(&self) -> Option<&str> {
+        rule::relayed_by(self.entered_by.as_deref())
+    }
 }
 
 /// Grant outcomes, independent of CLI presentation.
@@ -299,6 +308,7 @@ impl<'a> App for GrantApp<'a> {
                         workspace,
                         about,
                         retired,
+                        relayed,
                     } => list_rules(
                         store,
                         &mail.room,
@@ -308,6 +318,7 @@ impl<'a> App for GrantApp<'a> {
                             workspace: workspace.as_deref(),
                             about: about.as_deref(),
                             retired,
+                            relayed,
                         },
                     ),
                     Command::ShowRule { id } => show_rule(store, &mail.caller, &id),
@@ -386,6 +397,7 @@ impl<'a> App for GrantApp<'a> {
                         workspace,
                         about,
                         retired,
+                        relayed,
                     } => list_rules_group(
                         home,
                         group,
@@ -395,6 +407,7 @@ impl<'a> App for GrantApp<'a> {
                             workspace: workspace.as_deref(),
                             about: about.as_deref(),
                             retired,
+                            relayed,
                         },
                     ),
                     Command::ShowRule { id } => {

@@ -47,6 +47,7 @@ In `mail who`, `undelivered` above 0 for long means the hook is not reaching tha
 
 - Only the colonel writes to `general`. Other seats [open a request](authority.md#raise-a-decision). If the general mailed you a question, you may answer it with `--re`.
 - Mail from `general` marked as sent from a terminal has the same weight as the general's words in chat. Formation cannot prove who typed it. If it looks wrong, ask the colonel.
+- A recorded answer of the general comes as mail from the seat that relayed it. Read the request with `request show` before you act on it.
 
 ## Wake a seat
 

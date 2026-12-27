@@ -2,7 +2,7 @@
 title: Formation — Delegated authority design
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-22
+updated_date: 2026-12-27
 status: Accepted
 feature: delegated-authority
 doc_role: design
@@ -151,7 +151,7 @@ formation request show <request>
 | `advise` | Appends the recommendation to the record. While the request is open with a non-general holder, Formation mails that holder; it leaves the request's state and holder unchanged. No holder notice is sent for a settled or general-held request | — |
 | `settle` | Records the choice and the grant that covers it (with several bound workspaces, the winning entry for each, sorted by workspace, as `settlement.workspaces`; a null `grant_id` is a catalog default, and the settlement's own `grant_id` is the lowest of them), and mails each joined seat it [reaches](#who-hears-a-settlement) once, with the request id on the envelope | No entry covers this seat, class and every bound workspace. The refusal names who holds the class. A binding of `all` is refused as `room_wide_binding` |
 | `pass` | Moves the request to its next holder, as the [routing table](#request-routing-table) shows | The caller does not hold it, or the table shows a refusal (request and mail unchanged) |
-| `settle --general` | Records the general's answer with where he gave it, and mails the [same seats](#who-hears-a-settlement). Run by him, or by the seat he told | — |
+| `settle --general` | Records the general's answer with where he gave it, and mails the [same seats](#who-hears-a-settlement). Run by the seat he told: the record, the list and the mail say `general, relayed by <seat>`, the mail comes from that seat, and `self-entered` is added when that seat had asked. From a terminal he settles without the flag | — |
 | `reopen` | Marks a settlement overturned and returns the request to the general. It always mails the general, and mails each joined seat among the asker and the settling seat, other than the general, once each | The caller is a seat acting without `--general` |
 
 The `all` refusal also applies to defaulted and older stored bindings, including records without a binding list whose target is `all`. They remain readable and the general can settle them; alternatively open a new request with concrete bound workspaces. Existing settlements remain unchanged. This avoids treating a group-wide grant as proof that narrower workspace withholds or limits were checked.
@@ -204,7 +204,7 @@ Each row is one seat. `reports_to` is that seat's parent in the applied roster: 
 - **Recovery.** Correct the reporting line with `formation roster update <seat> --reports-to <parent>` as the colonel or the general. Retry the refused command after that.
 - **`--settle` is not routed.** An authorized `request open --settle <option>` settles the asker's own question under its effective authority and needs no parent.
 
-- **The asker reads the state, not the mail.** A message from another session stays a request and never an approval. A request in state `settled` is the approval: it names either the general's answer and its source, or a seat and a grant that `grant check` confirms.
+- **The asker reads the state, not the mail.** A message from another session stays a request and never an approval. A request in state `settled` is the approval. It names a seat and a grant that `grant check` confirms, the general from a terminal, or the general's answer as a seat relayed it. **The limit:** a relayed answer is that seat's report of his words. Formation checks neither the words nor the source, so only a terminal settlement is his own act.
 - **A grant permits and never obliges.** A holder that is unsure passes the request up with what it found.
 - **`--blocking`** means the asker's work has stopped. Everything else waits for the next batch.
 - **A request's id names its group,** so one still open at close keeps its id when `formation request carry --from <source> --group <destination>` copies it into the next group. Carry authority is judged in each group separately. The general passes both checks when he runs it from a terminal with no session and no `--as` seat. Otherwise the destination requires its opening colonel: a session bound to that group's active colonel seat there, or, with no session, `--as` naming that seat while it is active there. A closed versioned source requires its opening colonel's occupant at close: a session caller whose session is the `replaced_session_id` on that seat's final `GroupClose` history entry — the occupant bound to that seat at close and released then, whoever performed the close, the general included — or, with no session, `--as` naming that opening colonel seat while its seat record exists in the source. A general-held request stays with the general. A seat holder keeps the request when it is the new roster's colonel or an ancestor of the asker there. Otherwise it goes to the new roster's colonel, or to the general if the asker or that colonel is missing.
@@ -223,7 +223,7 @@ The general may still decide anything in any chat, at any time.
 ### What the general reads
 
 - **One list.** `formation request list --waiting general` is everything that waits on him. The colonel presents it at each wake and at the end of any turn he is in, each item with its options and one recommendation. The hand-kept lines on the colonel's record go. Blocking requests come first.
-- **One log.** The same turn lists what was settled under a grant since the last time: the request, the choice, the seat and the grant. He overturns one with `reopen`. Formation undoes nothing; what was already done is undone by a new order.
+- **One log.** The same turn lists what was settled under a grant since the last time: the request, the choice, the seat and the grant. It also lists what a seat recorded in his name: the answers, grants and rules that `request list`, `grant list` and `rule list` give with `--relayed`. He overturns a decision with `reopen` and revokes a grant. Formation undoes nothing; what was already done is undone by a new order.
 - **Notice.** A `--blocking` request that reaches the general is announced at once through the host's notification where the colonel's host has one. Everything else waits for the list.
 
 A grant suits a class whose decisions a later change can reverse, because the log is read after the fact. `release` and the irreversible half of `direction` are poor candidates, and the catalog says so beside them.
@@ -290,6 +290,6 @@ The operator, 2026-11-27, in the advisor's chat, approved the scope as drafted. 
 
 ## Concerns & Honest Limitations
 
-Not verified by a check: that a holder judges a limit as the general meant it. The log shows the limit beside each choice so that he can see where it was read too widely. Formation also cannot tell the general from a session, because every seat runs as his user. A grant is a record with an audit trail and a `self-entered` mark, and carries the same trust as his relayed words do today.
+Not verified by a check: that a holder judges a limit as the general meant it. The log shows the limit beside each choice so that he can see where it was read too widely. Formation also cannot tell the general from a session, because every seat runs as his user. A grant a seat recorded names that seat as its relay, is marked `self-entered` where the seat gains from it, and carries the same trust as any [relayed answer](#routing-rules).
 
 ## Task References

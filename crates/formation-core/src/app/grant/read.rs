@@ -24,6 +24,7 @@ pub(super) struct RuleQuery<'a> {
     pub(super) workspace: Option<&'a str>,
     pub(super) about: Option<&'a str>,
     pub(super) retired: bool,
+    pub(super) relayed: bool,
 }
 
 pub(super) fn list_grants(
@@ -93,6 +94,7 @@ fn render_grant_list(
                 let self_entered = rule::is_self_entered(&record, roster);
                 grant_view(record, self_entered)
             })
+            .filter(|view| !query.relayed || view.relayed_by().is_some())
             .collect();
         Ok(Outcome::RoomList(views))
     }
@@ -275,6 +277,7 @@ fn render_rule_list(
         workspace,
         about,
         retired,
+        relayed,
     } = query;
     if let Some(seat_name) = seat {
         if version.is_platoon() && seat_name == Rank::Private.as_str() {
@@ -288,7 +291,12 @@ fn render_rule_list(
             list,
         })
     } else {
-        let rules = binding::filter_room_rules(records, workspace, about);
+        let mut rules = binding::filter_room_rules(records, workspace, about);
+        if relayed {
+            rules.retain(|rule| {
+                rule.relayed_by().is_some() || rule.retirement_relayed_by().is_some()
+            });
+        }
         Ok(Outcome::RuleRoomList {
             group: group.to_owned(),
             rules,

@@ -20,6 +20,7 @@ line per rule: the id, the sentence, the subjects, the workspaces when not `all`
 
 Examples:
   formation rule list
+  formation rule list --relayed
   formation rule list --seat 0-colonel
   formation rule list --seat site-lt --about drain --json")]
 pub(super) struct List {
@@ -35,6 +36,9 @@ pub(super) struct List {
     /// Show retired rules instead of active rules.
     #[arg(long)]
     retired: bool,
+    /// Only rules a seat recorded or retired for the general.
+    #[arg(long, conflicts_with = "seat")]
+    relayed: bool,
     /// Print a JSON document.
     #[arg(long)]
     pub(super) json: bool,
@@ -45,6 +49,7 @@ pub(super) fn run(env: &Env, args: List, mode: output::Mode) -> ExitCode {
     let filter = output::RuleFilter {
         workspace: workspace.as_deref(),
         about: about.as_deref(),
+        relayed: args.relayed,
     };
     grant::exec(
         env,
@@ -53,6 +58,7 @@ pub(super) fn run(env: &Env, args: List, mode: output::Mode) -> ExitCode {
             workspace: args.workspace,
             about: args.about,
             retired: args.retired,
+            relayed: args.relayed,
         },
         |result| match result {
             Ok(grant::Outcome::RuleRoomList {

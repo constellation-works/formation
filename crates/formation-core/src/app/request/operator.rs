@@ -47,7 +47,7 @@ pub(super) fn group_operator_change(
         let version = GroupVersion::from_format(tx.record().format_version);
         let operator = version.operator();
         let roster = grant::require_roster_group_tx(tx)?;
-        let (entered_by, terminal) = if matches!(home_group.caller, Caller::Admiral) {
+        let (relayed_by, terminal) = if matches!(home_group.caller, Caller::Admiral) {
             (None, true)
         } else {
             let entered = change::joined_group_caller(tx, &home_group.caller)?;
@@ -88,7 +88,7 @@ pub(super) fn group_operator_change(
                     workspaces: Vec::new(),
                     note: change::checked_note(note)?,
                     source,
-                    entered_by,
+                    entered_by: relayed_by.clone(),
                     terminal,
                     at: now,
                 });
@@ -123,11 +123,28 @@ pub(super) fn group_operator_change(
         };
         request.updated_at = now;
         tx.requests().update(&request)?;
+        // A seat's report of the operator's answer comes from that seat, never from the operator.
+        let (sender, action) = match &relayed_by {
+            None => (operator, verb.to_owned()),
+            Some(seat) => {
+                let what = if verb == "settled" {
+                    format!("{verb} with the {operator}'s answer")
+                } else {
+                    format!("{verb} for the {operator}")
+                };
+                let asked = if *seat == request.asker {
+                    " (self-entered)"
+                } else {
+                    ""
+                };
+                (seat.as_str(), format!("{what}, relayed by {seat}{asked}"))
+            }
+        };
         for recipient in &recipients {
-            mail_group_operator_request(tx, operator, &request, recipient, verb, now, terminal)?;
+            mail_group_operator_request(tx, sender, &request, recipient, &action, now, terminal)?;
         }
         if verb == "reopened" {
-            mail_group_operator_request(tx, operator, &request, operator, verb, now, terminal)?;
+            mail_group_operator_request(tx, sender, &request, operator, &action, now, terminal)?;
         }
         Ok((request, recipients))
     })?;
@@ -141,7 +158,7 @@ pub(super) fn group_operator_change(
 
 pub(super) fn mail_group_operator_request(
     tx: &GroupTx<'_>,
-    operator: &str,
+    sender: &str,
     request: &Request,
     recipient: &str,
     action: &str,
@@ -149,13 +166,13 @@ pub(super) fn mail_group_operator_request(
     terminal: bool,
 ) -> Result<(), Error> {
     let mut sequence = tx.messages().next_receipt()?;
-    let id = runtime::reserve_envelope_id(tx, operator, &mut sequence, "request")?;
+    let id = runtime::reserve_envelope_id(tx, sender, &mut sequence, "request")?;
     let body = format!(
         "Request {} {action}. Run `formation request show {}` for details.",
         request.id, request.id
     );
     let messages = tx.messages();
-    let receipt = messages.insert(operator, recipient, &id, &body, now.unix_timestamp())?;
+    let receipt = messages.insert(sender, recipient, &id, &body, now.unix_timestamp())?;
     mark_group_request_message(tx, receipt, &request.id, terminal)
 }
 
