@@ -25,8 +25,8 @@ use super::legacy;
 use super::plan::{self, ExpandedPlan};
 use super::staffing::start_action;
 use super::{
-    AssignableKind, authorize_structural, check_assignable, occupied_obligations, retired_set_tx,
-    validate_optional_text, validate_seat_id, validate_unit_id,
+    AssignableKind, authorize_structural, check_assignable, check_not_closed, occupied_obligations,
+    retired_set_tx, validate_optional_text, validate_seat_id, validate_unit_id,
 };
 use crate::app::grant;
 use crate::composition;
@@ -80,6 +80,16 @@ pub enum FieldChange<T> {
     Set(T),
     /// Clear the stored value.
     Clear,
+}
+
+impl<T: Clone> FieldChange<T> {
+    fn apply(&self, current: Option<&T>) -> Option<T> {
+        match self {
+            Self::Keep => current.cloned(),
+            Self::Set(value) => Some(value.clone()),
+            Self::Clear => None,
+        }
+    }
 }
 
 /// Request to add one individual seat to a versioned group.
@@ -730,17 +740,15 @@ pub(super) fn update(ctx: &Ctx<'_>, request: UpdateSeatRequest) -> Result<SeatMu
         FieldChange::Set(list) => Some(validate_workspaces(list)?),
         FieldChange::Keep | FieldChange::Clear => None,
     };
-    if let FieldChange::Set(model) = &request.model {
-        validate_optional_text(Some(model.as_str()), "model")?;
-    }
-    if let FieldChange::Set(effort) = &request.effort {
-        validate_optional_text(Some(effort.as_str()), "effort")?;
-    }
-    if let FieldChange::Set(record) = &request.record {
-        validate_optional_text(Some(record.as_str()), "record")?;
-    }
-    if let FieldChange::Set(crew) = &request.crew {
-        validate_optional_text(Some(crew.as_str()), "crew")?;
+    for (field, change) in [
+        ("model", &request.model),
+        ("effort", &request.effort),
+        ("record", &request.record),
+        ("crew", &request.crew),
+    ] {
+        if let FieldChange::Set(value) = change {
+            validate_optional_text(Some(value.as_str()), field)?;
+        }
     }
 
     let (store, group_id) = composition::resolve_home_group(ctx.env, HOME_GROUP)?;
@@ -761,11 +769,7 @@ pub(super) fn update(ctx: &Ctx<'_>, request: UpdateSeatRequest) -> Result<SeatMu
             .groups()
             .get(&group_id)?
             .ok_or_else(|| Failure::GroupNotFound(group_id.to_string()))?;
-        if matches!(record.lifecycle, GroupLifecycle::Closed(_)) {
-            return Err(
-                Failure::Refused("group_state", format!("group `{group_id}` is closed")).into(),
-            );
-        }
+        check_not_closed(&record)?;
         let group = tx.group(&group_id)?;
         let roster = group.roster().seats()?;
         let target = find_exact_seat(&roster, &request.seat, group_id.as_str())?;
@@ -796,36 +800,16 @@ pub(super) fn update(ctx: &Ctx<'_>, request: UpdateSeatRequest) -> Result<SeatMu
         let old_unit = current_units.get(&target.name).cloned();
         let old_crew = current_crews.get(&target.name).cloned();
 
-        let next_unit = match &request.unit {
-            FieldChange::Keep => old_unit.clone(),
-            FieldChange::Set(value) => Some(value.clone()),
-            FieldChange::Clear => None,
-        };
+        let next_unit = request.unit.apply(old_unit.as_ref());
         let next_workspaces = match &request.workspaces {
             FieldChange::Keep => target.assigned_workspaces(),
             FieldChange::Set(_) => new_workspaces.clone().unwrap_or_default(),
             FieldChange::Clear => Vec::new(),
         };
-        let next_model = match &request.model {
-            FieldChange::Keep => target.model.clone(),
-            FieldChange::Set(value) => Some(value.clone()),
-            FieldChange::Clear => None,
-        };
-        let next_effort = match &request.effort {
-            FieldChange::Keep => target.effort.clone(),
-            FieldChange::Set(value) => Some(value.clone()),
-            FieldChange::Clear => None,
-        };
-        let next_record = match &request.record {
-            FieldChange::Keep => target.record.clone(),
-            FieldChange::Set(value) => Some(value.clone()),
-            FieldChange::Clear => None,
-        };
-        let next_crew = match &request.crew {
-            FieldChange::Keep => old_crew.clone(),
-            FieldChange::Set(value) => Some(value.clone()),
-            FieldChange::Clear => None,
-        };
+        let next_model = request.model.apply(target.model.as_ref());
+        let next_effort = request.effort.apply(target.effort.as_ref());
+        let next_record = request.record.apply(target.record.as_ref());
+        let next_crew = request.crew.apply(old_crew.as_ref());
 
         let retired = retired_set_tx(&group)?;
         let next_reports_to = match &request.reports_to {
@@ -1033,11 +1017,7 @@ pub(super) fn retire(ctx: &Ctx<'_>, request: RetireSeatRequest) -> Result<SeatRe
             .groups()
             .get(&group_id)?
             .ok_or_else(|| Failure::GroupNotFound(group_id.to_string()))?;
-        if matches!(record.lifecycle, GroupLifecycle::Closed(_)) {
-            return Err(
-                Failure::Refused("group_state", format!("group `{group_id}` is closed")).into(),
-            );
-        }
+        check_not_closed(&record)?;
         let group = tx.group(&group_id)?;
         let roster = group.roster().seats()?;
         let target = find_exact_seat(&roster, &request.seat, group_id.as_str())?.clone();
