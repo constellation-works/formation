@@ -106,6 +106,8 @@ Claude Code can wake on mail while its Stop hook holds, up to 55 minutes. Later 
 
 Read the [development guide](docs/development.md) for setup and required checks. Changes integrate on `agent-main`.
 
+The [security policy](SECURITY.md) says how to report a vulnerability and what Formation does not protect.
+
 ## License
 
 [MIT](LICENSE).
