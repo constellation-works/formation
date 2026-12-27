@@ -15,6 +15,7 @@ use super::poll::{ProbeVerdict, operator_delivery_refusal, send_changes};
 use super::room::{self, Occupant, Room};
 use super::{ProbeLimits, ProbeRunner, rule, unread};
 use crate::Env;
+use crate::composition::HomeHookContext;
 use crate::runtime::{self, App, AuditAction, Ctx, RoomAccess};
 
 const HEARTBEAT: Duration = Duration::from_secs(15);
@@ -76,21 +77,7 @@ impl<'a> App for ReaderApp<'a> {
         })?;
 
         let result = std::thread::scope(|scope| {
-            let mut reader = Reader {
-                room,
-                occupant,
-                id,
-                ctx,
-                queue: cmd.queue,
-                runner: cmd.runner,
-                jobs: HashMap::new(),
-                pending: VecDeque::new(),
-                role,
-                next_unread: Instant::now(),
-                lease_expires_at: Instant::now() + LEASE_DURATION,
-                io_backoff: IO_BACKOFF_INITIAL,
-            };
-            reader.read_set(scope)
+            Reader::new(ctx, &cmd, room, occupant, id, role).read_set(scope)
         });
         // Release only after cancelling and reaping the probes from this invocation.
         let leave = room.write_unless_closed_group(|tx| tx.leave(id, clock().unix_timestamp()));
@@ -139,6 +126,30 @@ struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
+    fn new(
+        ctx: &'a Ctx<'a>,
+        cmd: &Command<'a>,
+        room: Room<'a>,
+        occupant: Occupant,
+        id: i64,
+        role: WatchRole,
+    ) -> Self {
+        Self {
+            room,
+            occupant,
+            id,
+            ctx,
+            queue: cmd.queue,
+            runner: cmd.runner,
+            jobs: HashMap::new(),
+            pending: VecDeque::new(),
+            role,
+            next_unread: Instant::now(),
+            lease_expires_at: Instant::now() + LEASE_DURATION,
+            io_backoff: IO_BACKOFF_INITIAL,
+        }
+    }
+
     /// Record one completed probe and mail what is new. `false` means the group has closed.
     fn commit(&self, watch: &WatchEntry, verdict: &ProbeVerdict) -> Result<bool, Error> {
         let written = self.room.write_unless_closed_group(|tx| {
@@ -397,6 +408,60 @@ impl<'a> Reader<'a> {
         }
         Ok(())
     }
+}
+
+/// Read the group's watches inside a waiting hook while nobody else does, and until `wait`, one
+/// bounded step of that hook's own wait, returns `false`.
+///
+/// Returns at once when the hook's seat has no watch that lacks a reader. A store error or a lost
+/// lease only ends the reading: the caller goes on waiting and may call again.
+pub(in crate::app) fn read_while_waiting(
+    ctx: &Ctx<'_>,
+    hook: &HomeHookContext,
+    cmd: &Command<'_>,
+    mut wait: impl FnMut() -> bool,
+) -> Result<(), Error> {
+    let room = Room::Group {
+        home: &hook.home,
+        id: &hook.group,
+    };
+    let now = || (ctx.clock)().unix_timestamp();
+    if !room.read(|view| view.lacks_reader(&hook.seat, now()))? {
+        return Ok(());
+    }
+    let occupant = Occupant::bound(&hook.seat, hook.generation);
+    let id = room.write_unless_closed_group(|tx| {
+        tx.ensure_current(&occupant)?;
+        let now = now();
+        tx.register_vacant(&hook.seat, cmd.pid, now, now + LEASE_SECONDS)
+    })?;
+    let Some(id) = id.flatten() else {
+        return Ok(());
+    };
+
+    let result = std::thread::scope(|scope| {
+        let mut reader = Reader::new(ctx, cmd, room, occupant, id, WatchRole::Reader);
+        let mut next_beat = Instant::now() + HEARTBEAT;
+        let mut next_pass = Instant::now();
+        loop {
+            if Instant::now() >= next_pass {
+                match reader.run_pass(scope, &mut next_beat) {
+                    Ok(true) => next_pass = Instant::now() + PASS_INTERVAL,
+                    Ok(false) => return Ok(()),
+                    Err(StorePassError::Retry(error) | StorePassError::Fatal(error)) => {
+                        return Err(error);
+                    }
+                }
+            }
+            if !wait() {
+                return Ok(());
+            }
+        }
+    });
+    // Release only after cancelling and reaping the probes, as the reader command does.
+    let leave = room.write_unless_closed_group(|tx| tx.leave(id, now()));
+    result?;
+    leave.map(|_| ())
 }
 
 /// Run the leased reader and hand its typed outcome to the CLI.

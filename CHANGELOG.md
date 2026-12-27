@@ -17,6 +17,9 @@
 - `request list`, `grant list` and `rule list` take `--relayed`: what a seat recorded in the
   general's name. JSON names that seat in `relayed_by`, and a relayed settlement also has
   `self_entered`.
+- While no watch reader runs, an idle Claude session whose seat receives or added a watch reads the
+  group's watches as it waits for mail. `formation watch run` stays the normal reader. A waiting
+  Claude hook also ends when the process that started it is gone.
 - An idle Claude session that waits for mail takes one turn when a newer Formation upgrades the
   database, so mail reaches it again without a typed message. Before, its hook ended unseen. It
   works from the first update after the one that brings it.

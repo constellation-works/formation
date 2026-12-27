@@ -107,7 +107,7 @@ pub(crate) fn dispatch(
             if global.group.is_some() {
                 return crate::output::hook_error("hook_usage", "--group cannot be used with hook");
             }
-            hook::run(&env, args)
+            hook::run(&env, args, queue)
         }
         Command::Watch(args) => watch::run(env, &global, args, queue),
         Command::Grant(args) => grant::run(env, &global, args, queue),

@@ -111,6 +111,16 @@ pub(super) struct Occupant {
     generation: Option<u64>,
 }
 
+impl Occupant {
+    /// The seat of a session whose binding the caller has already verified.
+    pub(super) fn bound(seat: &str, generation: u64) -> Self {
+        Self {
+            seat: seat.to_owned(),
+            generation: Some(generation),
+        }
+    }
+}
+
 /// A read snapshot of the room or group.
 pub(super) enum View<'v, 'c> {
     Legacy(&'v Snapshot),
@@ -159,6 +169,15 @@ impl View<'_, '_> {
 
     pub(super) fn holds_lease(&self, id: i64, now: i64) -> Result<bool, Error> {
         each!(self, view => view.watch().holds_lease(id, now))
+    }
+
+    /// Whether `seat` receives or added an enabled watch that nobody reads. A legacy room has no
+    /// reader.
+    pub(super) fn lacks_reader(&self, seat: &str, now: i64) -> Result<bool, Error> {
+        match self {
+            Self::Legacy(_) => Ok(false),
+            Self::Group(group) => group.watch().lacks_reader(seat, now),
+        }
     }
 
     pub(super) fn watches(&self) -> Result<Vec<WatchEntry>, Error> {
@@ -373,6 +392,18 @@ impl RoomTx<'_, '_> {
         expires_at: i64,
     ) -> Result<(i64, WatchRole), Error> {
         self.0.watch_reader().register(seat, pid, now, expires_at)
+    }
+
+    pub(super) fn register_vacant(
+        &self,
+        seat: &str,
+        pid: u32,
+        now: i64,
+        expires_at: i64,
+    ) -> Result<Option<i64>, Error> {
+        self.0
+            .watch_reader()
+            .register_vacant(seat, pid, now, expires_at)
     }
 
     pub(super) fn pulse(

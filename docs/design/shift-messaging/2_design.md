@@ -99,7 +99,7 @@ The queued line explicitly attributes itself to Formation and carries no envelop
 
 ### A Claude seat after its hold
 
-The operator approved the longer hold and Trials 6 to 9 on 2026-11-26 ([Decided](#decided), 6). The 3,300-second single-waiter hold is built and shipped in `plugin/hooks/claude.json` and `crates/formation-core/src/app/hook.rs`. Item 5 below remains a proposal for the operator's review; Claude hook runtime changes beyond the 3,300-second hold, host-token storage, rollout, and live-shift trials wait on separate authorization (the operator allowed one change on 2026-12-27, the [turn after an update](#decided), 7), and the approved Codex `codex queue` cutover stays unchanged.
+The operator approved the longer hold and Trials 6 to 9 on 2026-11-26 ([Decided](#decided), 6). The 3,300-second single-waiter hold is built and shipped in `plugin/hooks/claude.json` and `crates/formation-core/src/app/hook.rs`. Item 5 below remains a proposal for the operator's review; Claude hook runtime changes beyond the 3,300-second hold, host-token storage, rollout, and live-shift trials wait on separate authorization (the operator allowed two changes on 2026-12-27, [Decided](#decided), 7 and 8), and the approved Codex `codex queue` cutover stays unchanged.
 
 **Observed on 2026-11-26 (UTC), by the chief.** A Claude sergeant ended its turn at 03:53. Its seat was last seen at 04:02, when the 540-second hold ended. Three sentry-report envelopes then sat unread in the room (delayed roughly an hour) until the chief sent that chat a native Claude session message at about 05:02. Seats that take turns on a timer, such as the sentry and the chief, were not affected.
 
@@ -232,6 +232,7 @@ On 2026-11-25 the operator approved the four recommendations in the initial desi
 5. **A Codex seat holds nothing and is woken by `codex queue`,** as [Typed input during a Codex hold](#typed-input-during-a-codex-hold) describes. The Claude hold stays.
 6. **The Claude hold spans the shift, with one waiter per seat,** and trials 6 to 9 run, as [A Claude seat after its hold](#a-claude-seat-after-its-hold) describes. The socket wake is not decided. The colonel of g-27 approved the notice to a sender on 2026-12-24, under the operator authority the operator gave for that week.
 7. **A waiting Claude session takes one turn after a Formation update.** The operator allowed this change to the Claude hook on 2026-12-27. [How it works](#delivery).
+8. **A waiting Claude hook reads the group's watches while no reader is alive.** The operator allowed this on 2026-12-27, after a trial in a desktop chat. [How it works](../watch/2_design.md#a-waiting-claude-hook-reads).
 
 The operator assigned the Codex trials to the Astra crew. On 2026-11-26 (UTC) the operator confirmed the queue cutover after trial 5 and approved building the longer Claude hold and running its four trials.
 

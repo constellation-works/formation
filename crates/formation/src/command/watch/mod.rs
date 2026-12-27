@@ -4,7 +4,7 @@ mod add;
 mod check;
 mod list;
 mod pause;
-mod probe;
+pub(super) mod probe;
 mod remove;
 mod resume;
 mod run;

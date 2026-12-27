@@ -7,7 +7,7 @@ use std::process::Command as ProcessCommand;
 use crate::command::common::probe::{run_process, stop_requested};
 
 /// Runs caller-supplied probe commands through `sh -c` in isolated process groups.
-pub(super) struct ShellProbeRunner;
+pub(in crate::command) struct ShellProbeRunner;
 
 impl ProbeRunner for ShellProbeRunner {
     fn run(
