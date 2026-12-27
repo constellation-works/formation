@@ -64,7 +64,7 @@ pub(super) fn run(env: &Env, args: List, mode: output::Mode) -> ExitCode {
                 output::rule_seat_list(&group, &list, mode)
             }
             Ok(out) => output::grant_write(&out, mode),
-            Err(error) => output::grant_refusal(&error, mode),
+            Err(error) => output::refusal(&error, mode),
         },
     )
 }

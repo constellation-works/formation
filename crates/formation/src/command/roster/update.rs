@@ -122,7 +122,8 @@ pub(super) fn run(env: &Env, global: &GlobalOptions, args: Update) -> ExitCode {
         match stdin::read_bounded(MAX_INPUT_BYTES) {
             Ok(bytes) => Some(bytes),
             Err(error) => {
-                return output::roster_input_failure(
+                return output::input_failure(
+                    "roster_input",
                     &error.into_io(MAX_INPUT_BYTES, "brief input"),
                     mode,
                 );

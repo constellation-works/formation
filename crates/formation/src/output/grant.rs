@@ -156,14 +156,6 @@ pub(crate) fn write(out: &Outcome, mode: Mode) -> ExitCode {
     super::common::json::write_json(&payload(out))
 }
 
-/// Render a grant refusal in the resolved output mode.
-pub(crate) fn refusal(refused: &formation_core::Error, mode: Mode) -> ExitCode {
-    if mode == Mode::Human {
-        return super::common::error::plain_error(refused);
-    }
-    super::common::error::error(refused)
-}
-
 pub(crate) fn group_list(grants: &[GrantView], mode: Mode) -> ExitCode {
     if grants.is_empty() {
         let _ = writeln!(io::stderr().lock(), "No active grants in this group.");
