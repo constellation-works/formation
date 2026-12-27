@@ -1,8 +1,10 @@
 ---
 type: architecture
 summary: End-to-end data flow across Formation's crates and links to each component architecture page.
+reader: a contributor new to the codebase
+question: how does a command flow through Formation's crates, and which page covers each crate?
 created_date: 2026-12-08
-updated_date: 2026-12-26
+updated_date: 2026-12-27
 ---
 
 # Formation architecture overview
@@ -67,7 +69,7 @@ The [roster app](../../crates/formation-core/src/app/roster/mod.rs) enters throu
 | `roster list` and `roster show` | Read snapshot | Show seats and briefs without renewing presence, from a group or a closed legacy room |
 | `group apply` and `group close` | Write transaction | Recheck the group's revision and state inside the write transaction |
 
-The compatibility reader (`Store::read_compat`) first opens a database strictly: read-only, creating no file, when its `-wal` and `-shm` are both present and the index opens read-only. When one is missing or the index needs recovery, it falls back:
+The compatibility reader (`HomeStore::read_compat` for the home database, `Store::read_compat` for a legacy room) first opens a database strictly: read-only, creating no file, when its `-wal` and `-shm` are both present and the index opens read-only. When one is missing or the index needs recovery, it falls back:
 
 - A legacy room with no `-wal` file is read from its database file alone, with no file created.
 - The home database, and a legacy room with a `-wal` file, use the ordinary reader. In a directory the process can write, that reader may create a missing `-wal` or `-shm`, or rewrite an index that needs recovery, so that it sees the committed rows in the log. For a legacy room, only the `-shm` can appear this way.

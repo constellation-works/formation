@@ -4,12 +4,12 @@ summary: CLI argument parsing, command dispatch, host process ports and output r
 reader: a contributor adding or changing a CLI command, subprocess adapter or output renderer
 question: what does the formation binary crate own, how are its modules arranged, and where does execution enter?
 created_date: 2026-12-08
-updated_date: 2026-12-25
+updated_date: 2026-12-27
 ---
 
 # formation
 
-`formation` is the CLI surface crate: it declares arguments in `cli.rs`, translates subcommands and supervises host subprocesses in `command/`, renders command results in `output/`, and enters through `main`, `formation::run` and `command::dispatch`.
+`formation` is the CLI surface crate: it declares the root parser in `cli.rs`, declares and translates subcommands and supervises host subprocesses in `command/`, renders command results in `output/`, and enters through `main`, `formation::run` and `command::dispatch`.
 
 ## What it owns
 
@@ -47,7 +47,7 @@ output/
 | `hook` | Deliver unread mail through client **hooks** (Claude Code, Codex or Antigravity callbacks) |
 | `house` | Validate and load the house catalog of grants, classes, subjects and rules |
 | `init` | Install the embedded Formation skill and provider hooks |
-| `mail` | Join a group's mailbox, check presence, send, read, log and acknowledge mail |
+| `mail` | Join or leave a group's mailbox, check presence, send, read, log and acknowledge mail |
 | `rank` | List and inspect platoon-command **rank** definitions from the shared catalog |
 | `request` | Open, advise, pass, settle, reopen, carry and list decision requests |
 | `roster` | Add, show, list, update and retire a group's seats |
