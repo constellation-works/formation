@@ -13,7 +13,8 @@
 # kept when it contains a nested invoking, agent-main, locked, hidden-edit,
 # unsavable (a symlink to a directory, or ignored files over the size cap)
 # checkout under an ignored directory; the dry run marks each such outer
-# worktree CONTAINS_KEPT, as --confirm keeps it.
+# worktree CONTAINS_KEPT, as --confirm keeps it. Where a staying worktree's
+# rebase state cannot be read, the dry run marks the branches --confirm keeps.
 set -euo pipefail
 
 fail() {
@@ -1339,6 +1340,49 @@ locked_unmerged_worktree_keeps_branch_without_backup() {
     fail "locked branch is not counted as a failed removal: $(cat "$err")"
 }
 
+# A staying worktree whose rebase state cannot be read might hold any branch:
+# the dry run marks the selected branches IN_KEPT_WORKTREE, --confirm keeps
+# exactly those and counts them as failed removals.
+unreadable_rebase_state_marks_the_branches_confirm_keeps() {
+  local repo="$tmp_real/unreadable-state-repo"
+  local locked="$tmp_real/unreadable-state-wt"
+  local dry_out="$tmp/unreadable-state-dry-out"
+  local err="$tmp/unreadable-state-err"
+  local git_dir branch line rc=0
+
+  git init -q -b main "$repo"
+  git -C "$repo" commit -q --allow-empty -m base
+  git -C "$repo" branch agent-main
+  git -C "$repo" branch merged-topic
+  git -C "$repo" worktree add -q -b rebased-topic "$locked" main
+  git -C "$locked" commit -q --allow-empty -m 'rebased work'
+  git -C "$locked" checkout -q --detach
+  git_dir=$(git -C "$locked" rev-parse --absolute-git-dir)
+  mkdir "$git_dir/rebase-merge"
+  printf 'refs/heads/rebased-topic\n' >"$git_dir/rebase-merge/head-name"
+  chmod 000 "$git_dir/rebase-merge/head-name"
+  git -C "$repo" worktree lock "$locked"
+
+  verify_fixture_checkout "$repo"
+
+  (cd "$repo" && TMPDIR="$tmp" bash "$script") >"$dry_out" ||
+    fail "dry run with unreadable rebase state failed"
+  for branch in merged-topic rebased-topic; do
+    line=$(grep -F -- "  $branch  " "$dry_out" | head -n 1 || true)
+    [[ "$line" == *IN_KEPT_WORKTREE* ]] ||
+      fail "dry run did not mark $branch as kept: $(cat "$dry_out")"
+  done
+
+  (cd "$repo" && TMPDIR="$tmp" bash "$script" --confirm) >/dev/null 2>"$err" || rc=$?
+  [[ "$rc" -eq 1 ]] || fail "confirm exited $rc, expected 1: $(cat "$err")"
+  for branch in merged-topic rebased-topic; do
+    git -C "$repo" show-ref --verify --quiet "refs/heads/$branch" ||
+      fail "confirm deleted $branch, which the dry run marked as kept"
+    grep -Fx -- "  branch: $branch" "$err" >/dev/null ||
+      fail "$branch is not counted as a failed removal: $(cat "$err")"
+  done
+}
+
 help_says_ignored_files_are_saved() {
   local help_out line
   help_out=$(make -C "$root" help)
@@ -1363,6 +1407,7 @@ if [[ "$contaminated_child" -eq 0 ]]; then
   nested_agent_main_checkout_keeps_outer_worktree
   nested_locked_worktree_keeps_outer_worktree
   locked_unmerged_worktree_keeps_branch_without_backup
+  unreadable_rebase_state_marks_the_branches_confirm_keeps
   nested_hidden_edits_worktree_keeps_outer_worktree
   nested_unsavable_symlink_keeps_outer_worktree
   nested_oversized_ignored_keeps_outer_worktree
