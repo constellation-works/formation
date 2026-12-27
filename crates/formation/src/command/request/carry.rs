@@ -16,8 +16,8 @@ pub(super) struct Carry {
     from: String,
 }
 
-pub(super) fn run(env: &Env, args: Carry, format: output::RequestFormat) -> ExitCode {
+pub(super) fn run(env: &Env, args: Carry, mode: output::Mode) -> ExitCode {
     request::exec(env, Command::Carry(args.from), |result| {
-        output::request(result, format)
+        output::request(result, mode)
     })
 }

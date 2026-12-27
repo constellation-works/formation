@@ -95,8 +95,7 @@ impl From<Origin> for GrantOrigin {
     }
 }
 
-pub(super) fn run(env: &Env, args: List) -> ExitCode {
-    let mode = output::resolve_mode(args.json);
+pub(super) fn run(env: &Env, args: List, mode: output::Mode) -> ExitCode {
     let query = ListQuery {
         seat: args.seat,
         by: args.by.map(GroupBy::from),

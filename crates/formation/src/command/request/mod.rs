@@ -14,7 +14,7 @@ use formation_core::Env;
 use std::process::ExitCode;
 
 use crate::command::common::contract::{self, GlobalOptions};
-use crate::output::{self, RequestFormat};
+use crate::output;
 
 #[derive(Args)]
 pub(crate) struct Request {
@@ -47,23 +47,19 @@ pub(crate) fn run(
     queue: &dyn Fn(&str) -> bool,
 ) -> ExitCode {
     let mode = output::resolve_mode(args.json);
-    let format = match mode {
-        output::Mode::Json => RequestFormat::Json,
-        output::Mode::Human | output::Mode::Piped => RequestFormat::Human,
-    };
     let target = match contract::resolve_target(&env, global, mode) {
         Ok(target) => target,
         Err(code) => return code,
     };
     let env = env.with_mail_options(target, args.as_seat);
     match args.verb {
-        Verb::Open(args) => open::run(&env, args, queue, format),
-        Verb::Advise(args) => advise::run(&env, args, queue, format),
-        Verb::Settle(args) => settle::run(&env, args, queue, format),
-        Verb::Reopen(args) => reopen::run(&env, args, queue, format),
-        Verb::Carry(args) => carry::run(&env, args, format),
-        Verb::Pass(args) => pass::run(&env, args, queue, format),
-        Verb::List(args) => list::run(&env, args, format),
-        Verb::Show(args) => show::run(&env, args, format),
+        Verb::Open(args) => open::run(&env, args, queue, mode),
+        Verb::Advise(args) => advise::run(&env, args, queue, mode),
+        Verb::Settle(args) => settle::run(&env, args, queue, mode),
+        Verb::Reopen(args) => reopen::run(&env, args, queue, mode),
+        Verb::Carry(args) => carry::run(&env, args, mode),
+        Verb::Pass(args) => pass::run(&env, args, queue, mode),
+        Verb::List(args) => list::run(&env, args, mode),
+        Verb::Show(args) => show::run(&env, args, mode),
     }
 }

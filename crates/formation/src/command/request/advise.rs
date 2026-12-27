@@ -25,7 +25,7 @@ pub(super) fn run(
     env: &Env,
     args: Advise,
     queue: &dyn Fn(&str) -> bool,
-    format: output::RequestFormat,
+    mode: output::Mode,
 ) -> ExitCode {
     let cmd = Command::Change {
         change: Change::Existing {
@@ -37,5 +37,5 @@ pub(super) fn run(
         },
         queue,
     };
-    request::exec(env, cmd, |result| output::request(result, format))
+    request::exec(env, cmd, |result| output::request(result, mode))
 }

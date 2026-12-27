@@ -23,14 +23,15 @@ pub(super) struct Revoke {
     pub(super) json: bool,
 }
 
-pub(super) fn run(env: &Env, args: Revoke, queue: &dyn Fn(&str) -> bool) -> ExitCode {
+pub(super) fn run(
+    env: &Env,
+    args: Revoke,
+    queue: &dyn Fn(&str) -> bool,
+    mode: output::Mode,
+) -> ExitCode {
     let cmd = grant::Command::Revoke {
         id: args.grant,
         queue,
     };
-    let mode = output::resolve_mode(args.json);
-    grant::exec(env, cmd, |result| match result {
-        Ok(out) => output::grant_write(&out, mode),
-        Err(error) => output::grant_refusal(&error, mode),
-    })
+    super::exec_write(env, cmd, mode)
 }

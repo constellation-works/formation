@@ -23,8 +23,7 @@ pub(super) struct Show {
     pub(super) json: bool,
 }
 
-pub(super) fn run(env: &Env, args: Show) -> ExitCode {
-    let mode = output::resolve_mode(args.json);
+pub(super) fn run(env: &Env, args: Show, mode: output::Mode) -> ExitCode {
     grant::exec(
         env,
         grant::Command::ShowRule { id: args.id },

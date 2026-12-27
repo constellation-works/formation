@@ -40,7 +40,12 @@ pub(super) struct Withhold {
     pub(super) json: bool,
 }
 
-pub(super) fn run(env: &Env, args: Withhold, queue: &dyn Fn(&str) -> bool) -> ExitCode {
+pub(super) fn run(
+    env: &Env,
+    args: Withhold,
+    queue: &dyn Fn(&str) -> bool,
+    mode: output::Mode,
+) -> ExitCode {
     let cmd = grant::Command::Set {
         effect: grant::GrantEffect::Withhold,
         to: args.to,
@@ -51,9 +56,5 @@ pub(super) fn run(env: &Env, args: Withhold, queue: &dyn Fn(&str) -> bool) -> Ex
         source: args.source,
         queue,
     };
-    let mode = output::resolve_mode(args.json);
-    grant::exec(env, cmd, |result| match result {
-        Ok(out) => output::grant_write(&out, mode),
-        Err(error) => output::grant_refusal(&error, mode),
-    })
+    super::exec_write(env, cmd, mode)
 }

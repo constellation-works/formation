@@ -46,7 +46,7 @@ pub(super) fn run(
     env: &Env,
     args: Open,
     queue: &dyn Fn(&str) -> bool,
-    format: output::RequestFormat,
+    mode: output::Mode,
 ) -> ExitCode {
     let cmd = Command::Change {
         change: Change::Open(request::Open {
@@ -63,5 +63,5 @@ pub(super) fn run(
         }),
         queue,
     };
-    request::exec(env, cmd, |result| output::request(result, format))
+    request::exec(env, cmd, |result| output::request(result, mode))
 }
