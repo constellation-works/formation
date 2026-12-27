@@ -536,19 +536,20 @@ fn run_update(env: &Env, global: &GlobalOptions, args: Update) -> ExitCode {
         Err(code) => return code,
     };
 
-    let command = |receipt| {
-        Command::UpdateUnit(roster::ModeRequest {
-            id: args.id,
-            mode: args.mode.into(),
-            receipt_revision: args.receipt,
-            accept: args.accept,
-            receipt,
-        })
+    let receipt = if args.receipt.is_some() {
+        match super::input::read_input(256 * 1024, "roster", mode) {
+            Ok(bytes) => bytes,
+            Err(code) => return code,
+        }
+    } else {
+        Vec::new()
     };
-    if args.receipt.is_some() {
-        return super::input::run(&env, command, mode);
-    }
-    roster::exec(&env, command(Vec::new()), |result| {
-        output::roster_result(result, mode)
-    })
+    let command = Command::UpdateUnit(roster::ModeRequest {
+        id: args.id,
+        mode: args.mode.into(),
+        receipt_revision: args.receipt,
+        accept: args.accept,
+        receipt,
+    });
+    roster::exec(&env, command, |result| output::roster_result(result, mode))
 }

@@ -1,28 +1,18 @@
-//! The bounded roster input shared by check and apply.
+//! Bounded roster standard-input reads that refuse with `roster_input`.
 
-use formation_core::Env;
-use formation_core::app::roster::{self, Command};
-use std::io;
 use std::process::ExitCode;
 
 use crate::command::common::stdin;
 use crate::output;
 
-const MAX_BYTES: u64 = 256 * 1024;
-
-pub(super) fn run(
-    env: &Env,
-    command: impl FnOnce(Vec<u8>) -> Command,
-    mode: output::Mode,
-) -> ExitCode {
-    match read() {
-        Ok(bytes) => roster::exec(env, command(bytes), |result| {
-            output::roster_result(result, mode)
-        }),
-        Err(error) => output::input_failure("roster_input", &error, mode),
+/// Read bounded standard input, refusing oversize or unreadable input as `roster_input`.
+pub(super) fn read_input(limit: u64, label: &str, mode: output::Mode) -> Result<Vec<u8>, ExitCode> {
+    match stdin::read_bounded(limit) {
+        Ok(bytes) => Ok(bytes),
+        Err(error) => Err(output::input_failure(
+            "roster_input",
+            &error.into_io(limit, label),
+            mode,
+        )),
     }
-}
-
-fn read() -> io::Result<Vec<u8>> {
-    stdin::read_bounded(MAX_BYTES).map_err(|error| error.into_io(MAX_BYTES, "roster"))
 }
