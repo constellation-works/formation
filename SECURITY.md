@@ -36,7 +36,8 @@ Where something must be enforced, use a control outside Formation: your agent pr
 **In scope**
 
 - Access to Formation's records by another operating-system account.
-- `formation init`, `formation update` or the npm installer accepting a release whose signature or checksum does not verify, or writing outside the folders they manage.
+- `formation update` or an installer accepting a release whose signature or checksum does not verify.
+- `formation init`, `formation update` or an installer writing outside the folders it manages.
 - Text in mail, records or catalogs that makes Formation run a command, or that hides or changes what a terminal shows.
 - Formation showing a record under a different seat or time than the one it stored.
 
