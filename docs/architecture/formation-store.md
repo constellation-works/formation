@@ -55,6 +55,8 @@ repository/
 store.rs
 ```
 
+`scripts/check-architecture-map.sh` fails when a unit's production code imports a unit or an external crate that its sentence does not name.
+
 ### What each unit holds
 
 | Unit | Contents |
@@ -90,6 +92,7 @@ store.rs
 | `repository/group.rs` | Group record and history rows. |
 | `repository/home.rs` and `repository/home/` | Per-home multi-group persistence, single-group scoped coordination repositories, explicit cross-group transfers and bounded WAL maintenance (`wal_file_bytes`, `maintain_wal_passive`, `reclaim_idle_wal`). |
 | `repository/artifact.rs` | Durable verification artifact staging, private publication, integrity verification and manifest-backed home backup and restore. |
+| `repository/home_db.rs` | `HomeDb`, the crate-private handle on one home: validated binding, lock wait, read snapshots and write transactions. `HomeStore` wraps it, and `repository/artifact.rs` takes it for operations that span several transactions. |
 | `repository/start_hold.rs` | Per-seat advisory start lock files under `<home>/starts/<group id>/` backing `HomeStore::hold_seat_start`. |
 | `repository/scaffold.rs` | `scaffold` file operations, including `lstat`-only `file_len`, which bridges the `cw-fs` 0.1.1 gap where `inspect_file` returns no byte length. |
 

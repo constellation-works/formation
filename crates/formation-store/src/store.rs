@@ -2,22 +2,22 @@
 //! import contract, driver, error, repository, cw-base, cw-fs and cw-sqlite.
 
 use cw_base::Error;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::contract::{
     ArtifactAccess, ArtifactFileName, ArtifactId, ArtifactRecord, ArtifactVerification, CloseGroup,
-    CloseGroupMaintenance, CloseGroupOutcome, GroupId, HOME_DB_FILENAME, HomeBackupManifest,
-    HomeRestoreReport, HomeWalFileBytes, OpenGroup, OpenGroupOutcome, SaveArtifact,
-    SaveArtifactOutcome, WalMaintenanceReport,
+    CloseGroupMaintenance, CloseGroupOutcome, GroupId, HomeBackupManifest, HomeRestoreReport,
+    HomeWalFileBytes, OpenGroup, OpenGroupOutcome, SaveArtifact, SaveArtifactOutcome,
+    WalMaintenanceReport,
 };
 use crate::driver::sqlite;
 use crate::error::Failure;
+use crate::repository::home_db::{DEFAULT_HOME_LOCK_WAIT, HomeDb};
 use crate::repository::{
-    GroupTx, HomeSnapshot, HomeTx, Snapshot, SnapshotReader, artifact, group, home,
+    GroupTx, HomeSnapshot, HomeTx, Snapshot, SnapshotReader, artifact, group, home, scaffold,
+    start_hold,
 };
-
-const DEFAULT_HOME_LOCK_WAIT: Duration = Duration::from_secs(5);
 
 /// A private, same-user local legacy room opened read-only.
 pub struct Store {
@@ -62,7 +62,8 @@ impl Store {
             {
                 // Refuses a newer schema, a rollback journal and a file others can write.
                 db.preflight().map_err(Failure::from)?;
-                let conn = sqlite::open_immutable(&self.root.join("inbox.sqlite3"))?;
+                let real = scaffold::canonical(&self.root.join("inbox.sqlite3"))?;
+                let conn = sqlite::open_immutable(&real)?;
                 let version = conn
                     .pragma_query_value(None, "user_version", |row| row.get(0))
                     .map_err(crate::error::sql)?;
@@ -89,23 +90,14 @@ impl Store {
 
 /// A private, same-user Formation home backed by one versioned `formation.sqlite3` database.
 pub struct HomeStore {
-    root: PathBuf,
-    lock_wait: Duration,
+    db: HomeDb,
 }
 
 impl HomeStore {
     /// Bind to an existing private Formation home store without creating or modifying files.
     pub fn open(root: &Path) -> Result<Self, Error> {
-        validate_home_root(root)?;
-        if !cw_fs::inspect_dir(root).map_err(Failure::from)? {
-            return Err(Failure::HomeNotFound(root.to_owned()).into());
-        }
-        if !cw_fs::inspect_file(&root.join(HOME_DB_FILENAME)).map_err(Failure::from)? {
-            return Err(Failure::HomeNotFound(root.to_owned()).into());
-        }
         Ok(Self {
-            root: root.to_owned(),
-            lock_wait: DEFAULT_HOME_LOCK_WAIT,
+            db: HomeDb::open(root)?,
         })
     }
 
@@ -115,15 +107,8 @@ impl HomeStore {
     /// Rejects invalid paths, symlinks, non-directories, foreign owners and group/other-accessible
     /// entries. Never creates room databases or attempt pointer files.
     pub fn create(root: &Path) -> Result<Self, Error> {
-        validate_home_root(root)?;
-        if !cw_fs::inspect_dir(root).map_err(Failure::from)? {
-            cw_fs::create_private_dir(root).map_err(Failure::from)?;
-            let _ = cw_fs::inspect_dir(root).map_err(Failure::from)?;
-        }
-        let _ = cw_fs::inspect_file(&root.join(HOME_DB_FILENAME)).map_err(Failure::from)?;
         Ok(Self {
-            root: root.to_owned(),
-            lock_wait: DEFAULT_HOME_LOCK_WAIT,
+            db: HomeDb::create(root)?,
         })
     }
 
@@ -137,33 +122,38 @@ impl HomeStore {
     /// Override the bounded SQLite write-lock wait duration on this handle.
     #[must_use]
     pub fn with_lock_wait(mut self, wait: Duration) -> Self {
-        self.lock_wait = wait;
+        self.db.set_lock_wait(wait);
         self
     }
 
     /// The Formation home directory backing this store.
     #[must_use]
     pub fn root(&self) -> &Path {
-        &self.root
+        self.db.root()
     }
 
     /// The path to `formation.sqlite3` inside this home.
     #[must_use]
     pub fn db_path(&self) -> PathBuf {
-        self.root.join(HOME_DB_FILENAME)
+        self.db.db_path()
+    }
+
+    /// The handle the repositories take, for tests that drive one with fault hooks.
+    #[cfg(test)]
+    pub(crate) fn db(&self) -> &HomeDb {
+        &self.db
     }
 
     /// Check whether `formation.sqlite3` has a compatible schema version without creating or
     /// modifying any file.
     pub fn preflight(&self) -> Result<(), Error> {
-        sqlite::open_home(&self.root, self.lock_wait)
-            .preflight()
-            .map_err(|error| Failure::from(error).into())
+        self.db.preflight()
     }
 
     /// Run `PRAGMA quick_check` on `formation.sqlite3` through a read-only connection.
     pub fn check(&self) -> Result<(), Error> {
-        sqlite::open_home(&self.root, self.lock_wait)
+        self.db
+            .sqlite()
             .check()
             .map_err(|error| Failure::from(error).into())
     }
@@ -171,13 +161,13 @@ impl HomeStore {
     /// Observe the byte sizes of `formation.sqlite3` and its `-wal` / `-shm` sidecar files
     /// without opening file descriptors or disturbing SQLite locks.
     pub fn wal_file_bytes(&self) -> Result<HomeWalFileBytes, Error> {
-        home::wal_file_bytes(&self.root)
+        home::wal_file_bytes(self.db.root())
     }
 
     /// Run a bounded non-blocking `PASSIVE` WAL checkpoint against `formation.sqlite3`, deferring
     /// safely on contention and preserving `synchronous=FULL`, read-only access and sidecars.
     pub fn maintain_wal_passive(&self, lock_wait: Duration) -> Result<WalMaintenanceReport, Error> {
-        home::maintain_wal_passive(&self.root, lock_wait)
+        home::maintain_wal_passive(self.db.root(), lock_wait)
     }
 
     /// When the home is idle and `-wal` is at least `min_wal_bytes`, run a bounded `TRUNCATE`
@@ -190,7 +180,7 @@ impl HomeStore {
         min_wal_bytes: u64,
         lock_wait: Duration,
     ) -> Result<WalMaintenanceReport, Error> {
-        home::reclaim_idle_wal(&self.root, min_wal_bytes, lock_wait)
+        home::reclaim_idle_wal(self.db.root(), min_wal_bytes, lock_wait)
     }
 
     /// Open a new versioned group in `formation.sqlite3` or idempotently resume a matching
@@ -229,25 +219,19 @@ impl HomeStore {
 
     /// Open one committed read-only snapshot of `formation.sqlite3`.
     pub fn read(&self) -> Result<HomeSnapshot, Error> {
-        let reader = sqlite::open_home(&self.root, self.lock_wait)
-            .read()
-            .map_err(Failure::from)?;
-        let _ = home::verify_home_format(&reader, reader.version())?;
-        Ok(HomeSnapshot { reader })
+        self.db.read()
     }
 
     /// Open one committed read-only snapshot without creating or updating WAL sidecars.
     pub fn read_strict(&self) -> Result<HomeSnapshot, Error> {
-        let reader = sqlite::open_home(&self.root, self.lock_wait)
-            .read_strict()
-            .map_err(Failure::from)?;
+        let reader = self.db.sqlite().read_strict().map_err(Failure::from)?;
         let _ = home::verify_home_format(&reader, reader.version())?;
         Ok(HomeSnapshot { reader })
     }
 
     /// Open one committed read-only snapshot, avoiding WAL sidecar writes when possible.
     pub fn read_compat(&self) -> Result<HomeSnapshot, Error> {
-        let db = sqlite::open_home(&self.root, self.lock_wait);
+        let db = self.db.sqlite();
         let reader = match db.read_strict() {
             Ok(reader) => reader,
             Err(cw_sqlite::Error::WalUnavailable { .. }) => db.read().map_err(Failure::from)?,
@@ -262,18 +246,7 @@ impl HomeStore {
         &self,
         apply: impl FnOnce(&HomeTx<'_>) -> Result<T, Error>,
     ) -> Result<T, Error> {
-        struct Abort(Error);
-        impl From<cw_sqlite::Error> for Abort {
-            fn from(error: cw_sqlite::Error) -> Self {
-                Self(Failure::from(error).into())
-            }
-        }
-        sqlite::open_home(&self.root, self.lock_wait)
-            .write(|conn| {
-                home::verify_home_table_format(conn).map_err(Abort)?;
-                apply(&HomeTx { conn }).map_err(Abort)
-            })
-            .map_err(|error| error.0)
+        self.db.write(apply)
     }
 
     /// Run `apply` while holding the advisory start lock of `seat` in group `id`, so one run at a
@@ -288,7 +261,7 @@ impl HomeStore {
         seat: &str,
         apply: impl FnOnce() -> Result<T, Error>,
     ) -> Result<T, Error> {
-        crate::repository::start_hold::hold(&self.root, id, seat, apply)
+        start_hold::hold(self.db.root(), id, seat, apply)
     }
 
     /// Commit one atomic write transaction permanently scoped to a single non-closed group;
@@ -311,7 +284,7 @@ impl HomeStore {
     /// a private owner-read-only (`0400`) copy outside SQLite write locks, verifies the read-back
     /// byte count and SHA-256, and marks the record ready only after verification succeeds.
     pub fn save_artifact(&self, request: &SaveArtifact<'_>) -> Result<SaveArtifactOutcome, Error> {
-        artifact::save(self, request)
+        artifact::save(&self.db, request)
     }
 
     /// Save evidence only while the group remains at the artifact's stated revision.
@@ -320,7 +293,7 @@ impl HomeStore {
         request: &SaveArtifact<'_>,
         revision: u64,
     ) -> Result<SaveArtifactOutcome, Error> {
-        artifact::save_with_revision(self, request, Some(revision))
+        artifact::save_with_revision(&self.db, request, Some(revision))
     }
 
     /// Write and verify evidence at `revision` without making it ready. Publish the returned
@@ -330,7 +303,7 @@ impl HomeStore {
         request: &SaveArtifact<'_>,
         revision: u64,
     ) -> Result<ArtifactRecord, Error> {
-        artifact::stage(self, request, revision)
+        artifact::stage(&self.db, request, revision)
     }
 
     /// Verify one persisted artifact's caller authorization, visibility, private permissions,
@@ -341,7 +314,7 @@ impl HomeStore {
         artifact_id: &ArtifactId,
         access: ArtifactAccess<'_>,
     ) -> Result<ArtifactVerification, Error> {
-        artifact::verify(self, group_id, artifact_id, access)
+        artifact::verify(&self.db, group_id, artifact_id, access)
     }
 
     /// Verify every ready artifact in `group_id` visible to `access`.
@@ -350,7 +323,7 @@ impl HomeStore {
         group_id: &GroupId,
         access: ArtifactAccess<'_>,
     ) -> Result<Vec<ArtifactVerification>, Error> {
-        artifact::verify_group(self, group_id, access)
+        artifact::verify_group(&self.db, group_id, access)
     }
 
     /// Read and verify the private bytes of one file-backed artifact after enforcing `access` and
@@ -361,12 +334,12 @@ impl HomeStore {
         artifact_id: &ArtifactId,
         access: ArtifactAccess<'_>,
     ) -> Result<(ArtifactRecord, Vec<u8>), Error> {
-        artifact::read_bytes(self, group_id, artifact_id, access)
+        artifact::read_bytes(&self.db, group_id, artifact_id, access)
     }
 
     /// Whether the group's folder holds anything but empty directories.
     pub fn has_saved_files(&self, group_id: &GroupId) -> Result<bool, Error> {
-        crate::repository::scaffold::holds_files(&self.root.join("groups").join(group_id.as_str()))
+        scaffold::holds_files(&self.db.root().join("groups").join(group_id.as_str()))
     }
 
     /// Compute the canonical private path of a file-backed artifact under
@@ -378,36 +351,12 @@ impl HomeStore {
         artifact_id: &ArtifactId,
         file_name: &ArtifactFileName,
     ) -> PathBuf {
-        artifact::artifact_file_path(&self.root, group_id, artifact_id, file_name)
+        artifact::artifact_file_path(self.db.root(), group_id, artifact_id, file_name)
     }
 
     /// Back up `formation.sqlite3` and every ready durable artifact file together into an empty
     /// private `destination` directory against one consistent `manifest.json`.
     pub fn backup_home(&self, destination: &Path, at: i64) -> Result<HomeBackupManifest, Error> {
-        artifact::backup_home(self, destination, self.lock_wait, at)
+        artifact::backup_home(&self.db, destination, self.db.lock_wait(), at)
     }
-}
-
-fn validate_home_root(root: &Path) -> Result<(), Error> {
-    if root.as_os_str().is_empty() {
-        return Err(Failure::InvalidHomePath("path must not be empty").into());
-    }
-    let Some(text) = root.to_str() else {
-        return Err(Failure::InvalidHomePath("path must be valid UTF-8").into());
-    };
-    if text.bytes().any(|byte| byte == 0) {
-        return Err(Failure::InvalidHomePath("path must not contain NUL bytes").into());
-    }
-    if root
-        .components()
-        .any(|component| matches!(component, Component::ParentDir))
-    {
-        return Err(
-            Failure::InvalidHomePath("path must not contain parent directory traversal").into(),
-        );
-    }
-    if !root.is_absolute() {
-        return Err(Failure::InvalidHomePath("path must be absolute").into());
-    }
-    Ok(())
 }
