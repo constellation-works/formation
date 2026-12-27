@@ -63,6 +63,6 @@ pub(crate) fn run(
 fn exec_write(env: &Env, cmd: grant::Command<'_>, mode: output::Mode) -> ExitCode {
     grant::exec(env, cmd, |result| match result {
         Ok(out) => output::grant_write(&out, mode),
-        Err(error) => output::grant_refusal(&error, mode),
+        Err(error) => output::refusal(&error, mode),
     })
 }

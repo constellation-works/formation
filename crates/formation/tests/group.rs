@@ -611,7 +611,7 @@ fn conflicting_ids_invalid_plans_and_stale_revisions_commit_nothing() {
     assert_eq!(opened["group"], "g-23");
     assert_eq!(opened["id_origin"], "scribe");
 
-    let refusals: [(&[&str], Vec<u8>, &str, i32); 8] = [
+    let refusals: [(&[&str], Vec<u8>, &str, i32); 9] = [
         (
             &[
                 "group",
@@ -684,6 +684,12 @@ fn conflicting_ids_invalid_plans_and_stale_revisions_commit_nothing() {
             &["group", "update", "g-23", "--revision", "4", "--suspend"],
             Vec::new(),
             "stale_group_revision",
+            1,
+        ),
+        (
+            &["group", "check"],
+            vec![b' '; 256 * 1024 + 1],
+            "roster_input",
             1,
         ),
     ];

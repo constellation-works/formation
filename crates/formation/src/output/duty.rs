@@ -77,8 +77,7 @@ pub(crate) fn result(result: Result<Outcome, formation_core::Error>, mode: Mode)
         Ok(Outcome::Checked(check)) => check_output(&check, mode),
         Ok(Outcome::Listed(listing)) => list_output(&listing, mode),
         Ok(Outcome::Shown(view)) => show_output(&view, mode),
-        Err(error) if mode == Mode::Human => super::common::error::plain_error(&error),
-        Err(error) => super::common::error::error(&error),
+        Err(error) => super::common::error::refusal(&error, mode),
     }
 }
 

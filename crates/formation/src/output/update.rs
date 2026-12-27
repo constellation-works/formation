@@ -18,8 +18,7 @@ pub(crate) fn write(result: Result<Report, formation_core::Error>, mode: Mode) -
         Err(error) if error.kind() == formation_core::Kind::Usage => {
             super::common::error::usage_error(&error)
         }
-        Err(error) if mode == Mode::Human => super::common::error::plain_error(&error),
-        Err(error) => super::common::error::error(&error),
+        Err(error) => super::common::error::refusal(&error, mode),
     }
 }
 

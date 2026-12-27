@@ -522,7 +522,7 @@ fn handoff(env: &Env, global: &GlobalOptions, args: Handoff) -> ExitCode {
                 .and_then(|bytes| String::from_utf8(bytes).map_err(std::io::Error::other));
             let body = match body {
                 Ok(body) => body,
-                Err(error) => return output::roster_input_failure(&error, mode),
+                Err(error) => return output::input_failure("roster_input", &error, mode),
             };
             Some(HandoffSubmission {
                 revision,
@@ -558,7 +558,11 @@ fn with_plan(
     stdin::read_bounded(MAX_PLAN_BYTES)
         .map(command)
         .map_err(|error| {
-            output::roster_input_failure(&error.into_io(MAX_PLAN_BYTES, "platoon plan"), mode)
+            output::input_failure(
+                "roster_input",
+                &error.into_io(MAX_PLAN_BYTES, "platoon plan"),
+                mode,
+            )
         })
 }
 

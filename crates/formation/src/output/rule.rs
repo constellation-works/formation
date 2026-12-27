@@ -7,7 +7,6 @@ use formation_core::app::grant::{
     format_rule_line, format_seat_list,
 };
 use serde_json::{Map, Value, json};
-use std::fmt::Display;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
@@ -17,17 +16,6 @@ use super::common::time::{short_time, today};
 use page::Page;
 
 pub(crate) use page::Filter;
-
-/// Render a house catalog input failure in the resolved output mode.
-pub(crate) fn house_input_failure(error: &dyn Display, mode: Mode) -> ExitCode {
-    if mode == Mode::Human {
-        return super::common::error::plain_error(error);
-    }
-    super::common::error::write_json_error(&json!({
-        "code": "house_input",
-        "error": error.to_string(),
-    }))
-}
 
 /// Render an offline `formation house check` summary.
 pub(crate) fn house_check(checked: &CheckedHouse, mode: Mode) -> ExitCode {

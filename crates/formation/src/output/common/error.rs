@@ -12,29 +12,51 @@ pub(crate) fn error(error: &formation_core::Error) -> ExitCode {
     write_json_error(&error_payload(error))
 }
 
-pub(crate) fn usage_error(error: &formation_core::Error) -> ExitCode {
+/// Render a command refusal on stderr: one plain line for a person, one JSON object otherwise.
+pub(crate) fn refusal(refused: &formation_core::Error, mode: Mode) -> ExitCode {
+    if mode == Mode::Human {
+        plain_error(refused)
+    } else {
+        error(refused)
+    }
+}
+
+/// Render a command input failure on stderr: one plain line for a person, one JSON object
+/// otherwise.
+pub(crate) fn input_failure(code: &str, error: &dyn Display, mode: Mode) -> ExitCode {
+    if mode == Mode::Human {
+        plain_error(error)
+    } else {
+        write_json_error(&serde_json::json!({
+            "code": code,
+            "error": error.to_string(),
+        }))
+    }
+}
+
+pub(in crate::output) fn usage_error(error: &formation_core::Error) -> ExitCode {
     write_usage_error(&error_payload(error))
 }
 
-pub(crate) fn failure(error: &dyn Display) -> ExitCode {
+pub(in crate::output) fn failure(error: &dyn Display) -> ExitCode {
     let _ = writeln!(io::stderr().lock(), "formation: {error}");
     ExitCode::FAILURE
 }
 
-pub(crate) fn write_json_error(value: &Value) -> ExitCode {
+pub(in crate::output) fn write_json_error(value: &Value) -> ExitCode {
     let mut err = io::stderr().lock();
     let _ = super::json::to_writer(&mut err, value).and_then(|()| writeln!(err));
     ExitCode::FAILURE
 }
 
-pub(crate) fn write_usage_error(value: &Value) -> ExitCode {
+fn write_usage_error(value: &Value) -> ExitCode {
     let mut err = io::stderr().lock();
     let _ = super::json::to_writer(&mut err, value).and_then(|()| writeln!(err));
     ExitCode::from(2)
 }
 
 /// Render an error's sentence followed by each distinct cause in its source chain.
-pub(crate) fn message(error: &formation_core::Error) -> String {
+pub(in crate::output) fn message(error: &formation_core::Error) -> String {
     let mut text = error.to_string();
     let mut source = StdError::source(error);
     while let Some(cause) = source {
@@ -59,13 +81,13 @@ fn error_payload(error: &formation_core::Error) -> Value {
 /// A room path can carry line separators; the human form collapses them to spaces
 /// so the diagnostic never spans lines. Other controls are visibly escaped. The JSON form keeps
 /// the complete message.
-pub(crate) fn plain_error(error: &dyn Display) -> ExitCode {
+pub(in crate::output) fn plain_error(error: &dyn Display) -> ExitCode {
     let single = single_line(&error.to_string());
     let _ = writeln!(io::stderr().lock(), "error: {}", cw_cli::escape(&single));
     ExitCode::FAILURE
 }
 
-pub(crate) fn plain_usage_error(error: &dyn Display) -> ExitCode {
+pub(in crate::output) fn plain_usage_error(error: &dyn Display) -> ExitCode {
     let single = single_line(&error.to_string());
     let _ = writeln!(io::stderr().lock(), "error: {}", cw_cli::escape(&single));
     ExitCode::from(2)
