@@ -1896,6 +1896,8 @@ fn reinforce_and_retire_preserve_artifact_original_author_and_touch_no_seat_fold
 fn human_unit_output_escapes_stored_text() {
     let home = Home::new();
     home.open_plan("g-42", "unit-text", PLAN);
+    let scope = "docs/a\u{2028}b\u{202e}";
+    let reason = r#"host isn't up at "work\stage""#;
     let added = home.run_v2_human(
         None,
         &[
@@ -1906,9 +1908,9 @@ fn human_unit_output_escapes_stored_text() {
             "--parent",
             "scribe",
             "--scope",
-            "docs/a\u{2028}b\u{202e}",
+            scope,
             "--reason",
-            "backlog",
+            reason,
             "--exit-condition",
             "merged",
             "--group",
@@ -1920,6 +1922,20 @@ fn human_unit_output_escapes_stored_text() {
         added.contains("scope         docs/a\\u{2028}b\\u{202e}\n"),
         "{added}"
     );
+    let show = ["unit", "show", "docs", "--group", "g-42"];
+    let shown = home.run_v2_human(None, &show, b"");
+    assert!(
+        shown.contains("scope         docs/a\\u{2028}b\\u{202e}\n"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains(&format!("reason        {reason}\n")),
+        "{shown}"
+    );
+    assert!(!shown.contains(['\u{2028}', '\u{202e}']), "{shown:?}");
+    let stored = home.ok(None, &[&show[..], &["--json"]].concat(), b"");
+    assert_eq!(stored["scopes"], json!([scope]));
+    assert_eq!(stored["reason"], reason);
 
     let update = [
         "unit", "update", "scribe", "--mode", "attack", "--group", "g-42",
@@ -2002,6 +2018,18 @@ fn human_unit_output_escapes_stored_text() {
             "{line}: {retired}"
         );
     }
+    let show = ["unit", "show", "extra", "--group", "g-42"];
+    let shown = home.run_v2_human(None, &show, b"");
+    assert!(
+        shown.contains("evidence      review\\u{202e} log, second\\u{2029}log\n"),
+        "{shown}"
+    );
+    assert!(!shown.contains(['\u{202e}', '\u{2029}']), "{shown:?}");
+    let stored = home.ok(None, &[&show[..], &["--json"]].concat(), b"");
+    assert_eq!(
+        stored["pickup"]["evidence"],
+        json!(["review\u{202e} log", "second\u{2029}log"])
+    );
 }
 
 #[test]
