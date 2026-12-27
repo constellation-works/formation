@@ -11,9 +11,9 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use super::input;
 use crate::command::common::contract::{self, GlobalOptions};
 use crate::command::common::host::{Host, HostFence};
-use crate::command::common::stdin;
 use crate::output;
 
 /// Largest platoon plan read from stdin.
@@ -517,10 +517,11 @@ fn handoff(env: &Env, global: &GlobalOptions, args: Handoff) -> ExitCode {
     }
     let submission = match args.revision {
         Some(revision) => {
-            let body = stdin::read_bounded(MAX_HANDOFF_BYTES)
-                .map_err(|error| error.into_io(MAX_HANDOFF_BYTES, "handoff report"))
-                .and_then(|bytes| String::from_utf8(bytes).map_err(std::io::Error::other));
-            let body = match body {
+            let bytes = match input::read_input(MAX_HANDOFF_BYTES, "handoff report", mode) {
+                Ok(bytes) => bytes,
+                Err(code) => return code,
+            };
+            let body = match String::from_utf8(bytes).map_err(std::io::Error::other) {
                 Ok(body) => body,
                 Err(error) => return output::input_failure("roster_input", &error, mode),
             };
@@ -555,15 +556,7 @@ fn with_plan(
     mode: output::Mode,
     command: impl FnOnce(Vec<u8>) -> Command,
 ) -> Result<Command, ExitCode> {
-    stdin::read_bounded(MAX_PLAN_BYTES)
-        .map(command)
-        .map_err(|error| {
-            output::input_failure(
-                "roster_input",
-                &error.into_io(MAX_PLAN_BYTES, "platoon plan"),
-                mode,
-            )
-        })
+    input::read_input(MAX_PLAN_BYTES, "platoon plan", mode).map(command)
 }
 
 /// The one explicit group a write names, as GROUP or --group.

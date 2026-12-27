@@ -6,8 +6,8 @@ use formation_core::app::roster::MAX_INPUT_BYTES;
 use formation_core::app::roster::{self, AddSeatRequest, Command};
 use std::process::ExitCode;
 
+use super::input;
 use crate::command::common::contract::{self, GlobalOptions};
-use crate::command::common::stdin;
 use crate::output;
 
 /// Add one individual seat with a stable seat ID to a group.
@@ -72,15 +72,9 @@ pub(super) fn run(env: &Env, global: &GlobalOptions, args: Add) -> ExitCode {
         Err(code) => return code,
     };
     let brief_stdin = if args.brief_stdin {
-        match stdin::read_bounded(MAX_INPUT_BYTES) {
+        match input::read_input(MAX_INPUT_BYTES, "brief input", mode) {
             Ok(bytes) => Some(bytes),
-            Err(error) => {
-                return output::input_failure(
-                    "roster_input",
-                    &error.into_io(MAX_INPUT_BYTES, "brief input"),
-                    mode,
-                );
-            }
+            Err(code) => return code,
         }
     } else {
         None
