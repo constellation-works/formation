@@ -586,7 +586,7 @@ fn target(
 
 fn show(env: &Env, global: &GlobalOptions, args: Show) -> ExitCode {
     let mode = output::resolve_mode(args.json);
-    let target = if let Some(group_pos) = args.group_pos {
+    let env = if let Some(group_pos) = args.group_pos {
         if global.group.is_some() {
             return output::contract_usage_error(
                 "group_selector_conflict",
@@ -594,13 +594,12 @@ fn show(env: &Env, global: &GlobalOptions, args: Show) -> ExitCode {
                 mode,
             );
         }
-        Some(group_pos)
+        env.clone().with_mail_options(Some(group_pos), None)
     } else {
-        match contract::resolve_target(env, global, mode) {
-            Ok(target) => target,
+        match contract::scope_env(env.clone(), global, None, mode) {
+            Ok(env) => env,
             Err(code) => return code,
         }
     };
-    let env = env.clone().with_mail_options(target, None);
     exec(&env, Command::ShowGroup, mode)
 }
