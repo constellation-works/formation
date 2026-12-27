@@ -659,20 +659,25 @@ fn root_help_aliases_and_usage_errors() {
     }
 }
 
-/// A usage error repeats an unknown argument as typed; a control character in it
-/// reaches stderr escaped through the sink, never raw, and still exits 2.
+/// A usage error repeats an unknown argument as typed; a control character, line separator
+/// or direction mark in it reaches stderr escaped through the sink, never raw, and still exits 2.
 /// Version output stays on stdout.
 #[test]
 fn usage_error_escapes_control_characters() {
     let root = TempRoot::new("FORMATION").unwrap();
     let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
-    command.envs(HUMAN).args(["--bogus\u{1b}[31m"]);
+    command
+        .envs(HUMAN)
+        .args(["--bogus\u{1b}[31m\u{2028}\u{202e}"]);
     let result = SpawnedChild::spawn(&mut command).wait_within(support::CHILD_DEADLINE);
     assert_eq!(result.status.code(), Some(2), "{result:?}");
     assert!(result.stdout.is_empty(), "{:?}", result.stdout);
     let stderr = String::from_utf8(result.stderr).unwrap();
-    assert!(stderr.contains(r"\u{1b}[31m"), "{stderr}");
-    assert!(!stderr.contains('\u{1b}'), "{stderr:?}");
+    assert!(stderr.contains(r"\u{1b}[31m\u{2028}\u{202e}"), "{stderr}");
+    assert!(
+        !stderr.contains(['\u{1b}', '\u{2028}', '\u{202e}']),
+        "{stderr:?}"
+    );
 
     let version = run_help(&["--version"]);
     assert!(version.status.success(), "{version:?}");
