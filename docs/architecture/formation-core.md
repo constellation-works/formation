@@ -4,12 +4,12 @@ summary: Application workflows, domain rules, composition and shared runtime in 
 reader: a contributor adding or changing a subject workflow, domain rule, environment lookup or runtime check
 question: what does formation-core own, how are its apps and runtime structured, and what are its public entry points?
 created_date: 2026-12-08
-updated_date: 2026-12-25
+updated_date: 2026-12-27
 ---
 
 # formation-core
 
-`formation-core` owns Formation's subject workflows and pure rules in `app/`, process-environment resolution in `composition.rs`, and the shared execution and audit chokepoint in `runtime/`, exposing `Env` and one `exec` boundary per subject.
+`formation-core` owns Formation's subject workflows and pure rules in `app/`, process-environment resolution in `composition.rs`, and the shared execution and audit chokepoint in `runtime/`, exposing `Env` and an `exec` boundary for each app.
 
 ## What it owns
 
@@ -42,7 +42,7 @@ Each subject under `app/` keeps its command and outcome types beside its workflo
 | `app/grant/` | Authority grants, withholds, house catalogs (`house` commands) and group rules (`rule` commands), with pure rules in `rule.rs`. Reach collects the store's borrowed `RosterSeat` workspace view into sorted sets |
 | `app/hook.rs` | Mail delivery into client **hooks** (Claude Code, Codex and Antigravity callbacks), including generation-fenced Claude waiter leases across indexed `formation.sqlite3` session routes |
 | `app/init/` | Offline installation and reconciliation of the embedded skill, provider hooks and the init receipt |
-| `app/mail/` | Group join for each **seat** (participant), **presence** (`who`), send, inbox polling, sent history, log, threads and acknowledgements |
+| `app/mail/` | Group join and leave for each **seat** (participant), **presence** (`who`), send, inbox polling, sent history, log, threads and acknowledgements |
 | `app/redact.rs` | Applies the shared durability redactor (`formation_store::contract::redaction::RedactedText`) with the secret values captured in `Env` to descriptive fields before persistence |
 | `app/request/` | Opening, advising, passing, settling, reopening, carrying and listing delegated-authority requests. Known workspaces and settlement membership read the store's borrowed `RosterSeat` workspace view; routing policy stays here |
 | `app/roster/` | Pure platoon-plan tree validation and expansion (`plan.rs`), the shared platoon-command rank and unit definition catalog (`catalog.rs`), group opening, change, staffing and close, seats and briefs, the reader of closed legacy rooms (`legacy.rs`), the limits and parsing of the lines filed on a brief (`brief/`), and **group authority** (`keeper.rs`: the general or the group's opening colonel), which `app/grant/` and `app/request/` call for house loads, grant revocation and carry-over |

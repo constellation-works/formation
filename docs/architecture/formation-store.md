@@ -4,7 +4,7 @@ summary: Persistence contracts, SQLite driver and transactional repositories in 
 reader: a contributor adding a record type, SQLite migration, repository query or filesystem adapter
 question: what does formation-store own, how are records and storage separated, and how do callers reach stored state?
 created_date: 2026-12-08
-updated_date: 2026-12-26
+updated_date: 2026-12-27
 ---
 
 # formation-store
@@ -61,7 +61,7 @@ store.rs
 | --- | --- |
 | `contract/` | Pure record shapes (`artifact`, `audit`, `card`, `duty`, `grant`, `group`, `handoff`, `home`, `message`, `redaction`, `request`, `roster`, `rule`, `watch`), `HookProvider`, `ADMIRAL`, home store constants and coordination/transfer/artifact/WAL-maintenance records (`HOME_DB_FILENAME`, `HOME_FORMAT_VERSION`, `HomeStoreInfo`, `HomeWalFileBytes`, `WalCheckpointMode`, `WalCheckpointFrames`, `WalMaintenanceOutcome`, `WalMaintenanceReport`, `CloseGroupMaintenance`, `CloseGroupOutcome`, `OpeningAttemptRecord`, `GroupSeatState`, `SeatBindResult`, `SeatHistoryEvent`, `SeatHistoryEntry`, `TransferKind`, `TransferAuthorization`, `TransferSession`, `SessionTransferOutcome`, `TransferRequest`, `TransferRecord`, `ArtifactRecord`, `ArtifactRef`, `ArtifactAttribution`, `ArtifactVisibility`, `ArtifactAccess`, `ArtifactVerification`, `HomeBackupManifest`, `HomeRestoreReport`) and identifier validators (`ArtifactId`, `ArtifactOperationId`, `ArtifactFileName`, `GroupId`, `OpeningAttempt`, `SessionId`, `identifier`, `bounded_identifier`, `artifact_id`, `artifact_operation_id`, `artifact_file_name`, `group_id`, `opening_attempt`, `session_id`, `is_valid_sha256_hex`). `contract/roster.rs` holds the one primary-plus-list workspace traversal that the owned and borrowed roster views share |
 | `driver/` | SQLite opening (`driver/sqlite/mod.rs`), schema version checks, ordered migrations under `driver/sqlite/schema/`, `PRAGMA synchronous=FULL` verification and WAL checkpoint helpers. Each is listed under [Driver contents](#driver-contents). |
-| `error.rs` | `Failure` enum mapping file, SQLite, missing-room/home, invalid-home-path, JSON-encoding, procedure-state (also used for roster position overflow), request-timestamp, scaffold, home/group fencing/format/plan/revision/lifecycle, seat-generation/retirement, cross-group conflict, transfer-authorization, artifact authorization/conflict/verification and backup/restore errors to `cw_base::Error` |
+| `error.rs` | `Failure` enum mapping file, SQLite, missing-room/home, invalid-home-path, JSON-encoding, roster-position overflow (reported as `procedure_state`), request-timestamp, scaffold, home/group fencing/format/plan/revision/lifecycle, seat-generation/retirement, cross-group conflict, transfer-authorization, artifact authorization/conflict/verification and backup/restore errors to `cw_base::Error` |
 | `repository/` | Read-only legacy-room readers (including closure reads and interim-group refusal), group rows, per-home persistence, WAL maintenance, verification artifacts and scaffold files. Each file is listed under [Repository contents](#repository-contents). |
 | `store.rs` | The read-only `Store` facade for legacy rooms and the `HomeStore` facade for one versioned `formation.sqlite3` per home. Their methods are listed under [Store facade methods](#store-facade-methods). |
 
@@ -84,12 +84,14 @@ store.rs
 | Part | Holds |
 | --- | --- |
 | Record access | Read-only legacy-room SQLite readers behind `Snapshot`, and read/write per-home repositories behind `HomeSnapshot`, `HomeTx`, `GroupSnapshot` and `GroupTx`. |
+| `repository/audit.rs`, `card.rs`, `grant.rs`, `message.rs`, `request.rs`, `roster.rs`, `rule.rs`, `seat.rs`, `watch.rs` and `watch_reader.rs` | Legacy-room record reads, with the read types and row mapping that per-home repositories reuse. |
+| `repository/duty.rs` and `repository/handoff.rs` | Per-home duty events, and handoff drafts and archives. |
 | `repository/room.rs` | Legacy-room closure reads and interim-group refusal. |
 | `repository/group.rs` | Group record and history rows. |
 | `repository/home.rs` and `repository/home/` | Per-home multi-group persistence, single-group scoped coordination repositories, explicit cross-group transfers and bounded WAL maintenance (`wal_file_bytes`, `maintain_wal_passive`, `reclaim_idle_wal`). |
 | `repository/artifact.rs` | Durable verification artifact staging, private publication, integrity verification and manifest-backed home backup and restore. |
 | `repository/start_hold.rs` | Per-seat advisory start lock files under `<home>/starts/<group id>/` backing `HomeStore::hold_seat_start`. |
-| Scaffold files | `scaffold` file operations, including `lstat`-only `file_len`, which bridges the `cw-fs` 0.1.1 gap where `inspect_file` returns no byte length. |
+| `repository/scaffold.rs` | `scaffold` file operations, including `lstat`-only `file_len`, which bridges the `cw-fs` 0.1.1 gap where `inspect_file` returns no byte length. |
 
 `RosterSeat::assigned_workspace_names` borrows the primary-first workspace list that the owned `assigned_workspaces` deduplicates.
 
