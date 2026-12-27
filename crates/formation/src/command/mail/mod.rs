@@ -49,12 +49,11 @@ pub(crate) fn run(
     queue: &dyn Fn(&str) -> bool,
 ) -> ExitCode {
     let mode = output::resolve_mode(args.json);
-    let target = match contract::resolve_target(&env, global, mode) {
-        Ok(target) => target,
+    let env = match contract::scope_env(env, global, args.seat, mode) {
+        Ok(env) => env,
         Err(code) => return code,
     };
-    let explicit_group = target.is_some();
-    let env = env.with_mail_options(target, args.seat);
+    let explicit_group = global.group.is_some();
     match args.action {
         Action::Join(args) => join::run(env, explicit_group, args, mode),
         Action::Leave(_) => leave::run(&env, mode),

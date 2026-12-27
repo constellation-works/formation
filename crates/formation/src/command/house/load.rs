@@ -39,11 +39,10 @@ pub(super) fn run(
     queue: &dyn Fn(&str) -> bool,
 ) -> ExitCode {
     let mode = output::resolve_mode(false);
-    let target = match contract::resolve_target(&env, global, mode) {
-        Ok(target) => target,
+    let env = match contract::scope_env(env, global, args.as_seat, mode) {
+        Ok(env) => env,
         Err(code) => return code,
     };
-    let env = env.with_mail_options(target, args.as_seat);
     match stdin::read_bounded(MAX_BYTES) {
         Ok(bytes) => grant::exec(
             &env,

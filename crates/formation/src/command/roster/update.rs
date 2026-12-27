@@ -114,8 +114,8 @@ pub(super) struct Update {
 
 pub(super) fn run(env: &Env, global: &GlobalOptions, args: Update) -> ExitCode {
     let mode = output::resolve_mode(args.json);
-    let target = match contract::resolve_target(env, global, mode) {
-        Ok(target) => target,
+    let env = match contract::scope_env(env.clone(), global, None, mode) {
+        Ok(env) => env,
         Err(code) => return code,
     };
     let brief_stdin = if args.brief_stdin {
@@ -131,7 +131,6 @@ pub(super) fn run(env: &Env, global: &GlobalOptions, args: Update) -> ExitCode {
     } else {
         None
     };
-    let env = env.clone().with_mail_options(target, None);
     let request = UpdateSeatRequest {
         seat: args.seat,
         unit: field_change(args.unit, args.clear_unit),

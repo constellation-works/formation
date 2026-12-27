@@ -46,11 +46,10 @@ pub(crate) fn run(
         Action::Check(value) => value.json,
     };
     let mode = output::resolve_mode(json);
-    let target = match contract::resolve_target(&env, global, mode) {
-        Ok(target) => target,
+    let env = match contract::scope_env(env, global, args.as_seat, mode) {
+        Ok(env) => env,
         Err(code) => return code,
     };
-    let env = env.with_mail_options(target, args.as_seat);
     match args.action {
         Action::Add(args) => add::run(&env, args, queue, mode),
         Action::Withhold(args) => withhold::run(&env, args, queue, mode),
