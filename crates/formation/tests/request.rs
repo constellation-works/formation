@@ -185,6 +185,7 @@ fn request_list_shows_line_separators_and_bidi_marks_as_escapes() {
     group.apply_roster();
     let ask = "Which\u{2028}design\u{2029}fits\u{202e}?";
     let option = "a: Keep\u{2028}it\u{2029}local\u{202e}";
+    let reference = "task\u{202e}-ref";
     let opened = group.json(
         Some(LIEUTENANT),
         &[
@@ -192,7 +193,7 @@ fn request_list_shows_line_separators_and_bidi_marks_as_escapes() {
             "--class",
             "design",
             "--record",
-            "task-ref",
+            reference,
             "--ask",
             ask,
             "--option",
@@ -226,7 +227,12 @@ fn request_list_shows_line_separators_and_bidi_marks_as_escapes() {
         table.stdout
     );
 
-    let record = group.json(None, &["show", opened["id"].as_str().unwrap()]);
+    let show = ["show", opened["id"].as_str().unwrap()];
+    let shown = group.text(None, &show);
+    assert!(shown.contains("record    task\\u{202e}-ref\n"), "{shown:?}");
+    assert!(!shown.contains('\u{202e}'), "{shown:?}");
+    let record = group.json(None, &show);
+    assert_eq!(record["record"], reference);
     assert_eq!(record["ask"], ask);
     assert_eq!(
         record["options"][0]["text"],
@@ -1813,14 +1819,35 @@ fn general_settle(group: &Group, id: &str, option: &str) {
 fn open_on_a_record_with_a_standing_ruling_is_refused_and_prints_it() {
     let group = Group::new(&[COLONEL, LIEUTENANT]);
     group.apply_roster();
-    let ruled = group.json(Some(LIEUTENANT), OPEN);
+    let reference = "task\u{202e}-ref";
+    let mut open = open_on(reference, &[]);
+    let option = open
+        .iter_mut()
+        .find(|arg| **arg == "a: Keep it local")
+        .unwrap();
+    *option = "a: Keep it local for task\u{202e}-ref";
+    let ruled = group.json(Some(LIEUTENANT), &open);
     let ruled_id = ruled["id"].as_str().unwrap();
     general_settle(&group, ruled_id, "a");
     let inbox = group.inbox(COLONEL).len();
     let before = group.json(None, &["list"]);
 
-    let error = group.refuse(Some(LIEUTENANT), OPEN, "ruling_exists");
+    let error = group.refuse(Some(LIEUTENANT), &open, "ruling_exists");
     let message = error["error"].as_str().unwrap();
+    assert!(
+        message.contains("Keep it local for task\u{202e}-ref"),
+        "{message:?}"
+    );
+    let out = piped_request(&group, Some(LIEUTENANT), None, &open);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.starts_with("error: "), "{stderr:?}");
+    assert!(
+        stderr.contains(r"Keep it local for task\u{202e}-ref"),
+        "{stderr:?}"
+    );
+    assert!(!stderr.contains('\u{202e}'), "{stderr:?}");
     for shown in [
         ruled_id,
         "Keep it local",
@@ -1833,7 +1860,7 @@ fn open_on_a_record_with_a_standing_ruling_is_refused_and_prints_it() {
     group.grant("add", LIEUTENANT, "app");
     group.refuse(
         Some(LIEUTENANT),
-        &open_on("task-ref", &["--settle", "a"]),
+        &open_on(reference, &["--settle", "a"]),
         "ruling_exists",
     );
     assert_eq!(group.json(None, &["list"]), before);

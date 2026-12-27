@@ -18,9 +18,9 @@ pub(super) fn groups_output(listing: &GroupListing, mode: Mode) -> ExitCode {
     {
         let mut stderr = io::stderr().lock();
         for failure in &listing.unreadable {
-            let room = failure.room.escape_debug();
+            let room = display_line(&failure.room);
             let message = failure.error.to_string();
-            let message = message.lines().collect::<Vec<_>>().join(" ");
+            let message = display_line(&message);
             let _ = writeln!(
                 stderr,
                 "formation: could not read legacy group {room}: {message}"
@@ -64,7 +64,7 @@ pub(super) fn deployed_units_output(listing: &DeployedUnitListing, mode: Mode) -
         let _ = writeln!(
             stderr,
             "No deployed units found in group {}.",
-            listing.group.escape_debug()
+            display_line(&listing.group)
         );
         return ExitCode::SUCCESS;
     }
@@ -99,15 +99,20 @@ fn groups_table(groups: &[GroupSummary]) -> Table {
             None => format!("{} joined (no roster)", group.seats.joined),
         };
         let workspaces = (!group.workspaces.is_empty())
-            .then(|| group.workspaces.join(", ").escape_debug().to_string());
+            .then(|| display_line(&group.workspaces.join(", ")).into_owned());
         let stamp = |value: Option<&str>| Cell::from(short_time(value, date));
         table.push([
-            Cell::new(group.id.escape_debug().to_string()),
+            Cell::new(display_line(&group.id)),
             Cell::new(group.source.label()),
             Cell::new(group.status.as_str()),
             stamp(group.opened_at.as_deref()),
             stamp(group.closed_at.as_deref()),
-            Cell::from(group.close_kind.clone()),
+            Cell::from(
+                group
+                    .close_kind
+                    .as_deref()
+                    .map(|value| display_line(value).into_owned()),
+            ),
             Cell::new(seats),
             Cell::from(workspaces),
             stamp(group.last_seen.as_deref()),
@@ -126,7 +131,7 @@ fn emit_group_view<O: Write, E: Write>(
 }
 
 fn group_title(view: &GroupView, date: Date) -> String {
-    let mut header = format!("group {} ({}", view.id.escape_debug(), view.source.label());
+    let mut header = format!("group {} ({}", display_line(&view.id), view.source.label());
     if let Some(revision) = view.revision {
         header.push_str(&format!(", rev {revision}"));
     }
@@ -135,25 +140,25 @@ fn group_title(view: &GroupView, date: Date) -> String {
         header.push_str(&format!(
             " {} by {}",
             short_time(view.suspended_at.as_deref(), date).unwrap_or_else(|| "unknown".into()),
-            view.suspended_by.as_deref().unwrap_or("unknown")
+            display_line(view.suspended_by.as_deref().unwrap_or("unknown"))
         ));
         if let Some(reason) = view.suspended_reason.as_deref() {
-            header.push_str(&format!(" ({})", reason.escape_debug()));
+            header.push_str(&format!(" ({})", display_line(reason)));
         }
     }
     if view.status == GroupStatus::Closed {
         header.push_str(&format!(
             " {} by {}",
             short_time(view.closed_at.as_deref(), date).unwrap_or_else(|| "unknown".into()),
-            view.closed_by.as_deref().unwrap_or("unknown")
+            display_line(view.closed_by.as_deref().unwrap_or("unknown"))
         ));
         if let Some(kind) = view.close_kind.as_deref() {
-            header.push_str(&format!(" ({kind})"));
+            header.push_str(&format!(" ({})", display_line(kind)));
         }
         if !view.close_successors.is_empty() {
             header.push_str(&format!(
                 " successors: {}",
-                view.close_successors.join(", ")
+                display_line(&view.close_successors.join(", "))
             ));
         }
         if let Some(reason) = view.close_reason.as_deref() {
@@ -164,7 +169,7 @@ fn group_title(view: &GroupView, date: Date) -> String {
         header.push_str(&format!(
             ", roster applied {} by {}",
             short_time(view.applied_at.as_deref(), date).unwrap_or_else(|| "unknown".into()),
-            view.applied_by.as_deref().unwrap_or("unknown")
+            display_line(view.applied_by.as_deref().unwrap_or("unknown"))
         ));
     } else {
         header.push_str(", no roster applied");
@@ -181,7 +186,7 @@ fn group_table(view: &GroupView, date: Date) -> Table {
         ]);
         for seat in &view.not_on_roster {
             table.push([
-                Cell::new(seat.name.escape_debug().to_string()),
+                Cell::new(display_line(&seat.name)),
                 Cell::new(format_presence(
                     seat.held,
                     seat.seen.as_deref(),
@@ -253,7 +258,7 @@ fn group_table(view: &GroupView, date: Date) -> Table {
     }
     for seat in &view.not_on_roster {
         table.push([
-            Cell::new(seat.name.escape_debug().to_string()),
+            Cell::new(display_line(&seat.name)),
             Cell::absent(),
             Cell::absent(),
             Cell::absent(),
@@ -302,13 +307,28 @@ fn push_group_seat(
             "{}{} {}",
             indent,
             if last { "└─" } else { "├─" },
-            seat.name.escape_debug()
+            display_line(&seat.name)
         )),
-        Cell::new(seat.role.escape_debug().to_string()),
-        Cell::from((!seat.workspaces.is_empty()).then(|| seat.workspaces.join(", "))),
-        Cell::from(seat.model.clone()),
-        Cell::from(seat.effort.clone()),
-        Cell::from(seat.record.clone()),
+        Cell::new(display_line(&seat.role)),
+        Cell::from(
+            (!seat.workspaces.is_empty())
+                .then(|| display_line(&seat.workspaces.join(", ")).into_owned()),
+        ),
+        Cell::from(
+            seat.model
+                .as_deref()
+                .map(|value| display_line(value).into_owned()),
+        ),
+        Cell::from(
+            seat.effort
+                .as_deref()
+                .map(|value| display_line(value).into_owned()),
+        ),
+        Cell::from(
+            seat.record
+                .as_deref()
+                .map(|value| display_line(value).into_owned()),
+        ),
         Cell::new(presence),
         Cell::from(seat.live.as_ref().map(|live| live.undelivered.to_string())),
     ]);
@@ -374,11 +394,11 @@ fn deployed_units_table(units: &[DeployedUnit]) -> Table {
     ]);
     for unit in units {
         table.push([
-            Cell::new(unit.id.escape_debug().to_string()),
-            Cell::new(unit.commander.as_deref().unwrap_or("-")),
-            Cell::new(unit.commander_role.as_deref().unwrap_or("-")),
-            Cell::new(unit.parent.as_deref().unwrap_or("-")),
-            Cell::new(unit.repo.as_deref().unwrap_or("-")),
+            Cell::new(display_line(&unit.id)),
+            Cell::new(display_line(unit.commander.as_deref().unwrap_or("-"))),
+            Cell::new(display_line(unit.commander_role.as_deref().unwrap_or("-"))),
+            Cell::new(display_line(unit.parent.as_deref().unwrap_or("-"))),
+            Cell::new(display_line(unit.repo.as_deref().unwrap_or("-"))),
             Cell::new(unit.member_count.to_string()),
             Cell::new(deployed_unit_status(unit)),
         ]);
@@ -387,61 +407,65 @@ fn deployed_units_table(units: &[DeployedUnit]) -> Table {
 }
 
 fn write_deployed_unit_detail(out: &mut impl Write, unit: &DeployedUnit) -> io::Result<()> {
-    writeln!(out, "unit          {}", unit.id.escape_debug())?;
-    writeln!(out, "group         {}", unit.group.escape_debug())?;
+    writeln!(out, "unit          {}", display_line(&unit.id))?;
+    writeln!(out, "group         {}", display_line(&unit.group))?;
     writeln!(out, "source        {}", unit.source.as_str())?;
     writeln!(out, "status        {}", deployed_unit_status(unit))?;
     writeln!(out, "derived from  {}", unit.derived_from)?;
     writeln!(
         out,
         "commander     {}",
-        unit.commander.as_deref().unwrap_or("none")
+        display_line(unit.commander.as_deref().unwrap_or("none"))
     )?;
     writeln!(
         out,
         "rank          {}",
-        unit.commander_role.as_deref().unwrap_or("none")
+        display_line(unit.commander_role.as_deref().unwrap_or("none"))
     )?;
     writeln!(
         out,
         "parent        {}",
-        unit.parent.as_deref().unwrap_or("none")
+        display_line(unit.parent.as_deref().unwrap_or("none"))
     )?;
     if let Some(repo) = unit.repo.as_deref() {
-        writeln!(out, "repo          {}", repo.escape_debug())?;
+        writeln!(out, "repo          {}", display_line(repo))?;
     }
     if let Some(selector) = unit.selector.as_deref() {
-        writeln!(out, "selector      {}", selector.escape_debug())?;
+        writeln!(out, "selector      {}", display_line(selector))?;
     }
     if let Some(base) = unit.base.as_deref() {
-        writeln!(out, "base          {}", base.escape_debug())?;
+        writeln!(out, "base          {}", display_line(base))?;
     }
     if let Some(kind) = unit.kind.as_deref() {
-        writeln!(out, "kind          {kind}")?;
+        writeln!(out, "kind          {}", display_line(kind))?;
     }
     if let Some(provider) = unit.provider.as_deref() {
-        writeln!(out, "provider      {}", provider.escape_debug())?;
+        writeln!(out, "provider      {}", display_line(provider))?;
     }
     if let Some(mode) = unit.mode.as_deref() {
-        writeln!(out, "mode          {mode}")?;
+        writeln!(out, "mode          {}", display_line(mode))?;
     }
     if let Some(retired_at) = unit.retired_at.as_deref() {
-        writeln!(out, "retired at    {retired_at}")?;
+        writeln!(out, "retired at    {}", display_line(retired_at))?;
     }
     if !unit.scopes.is_empty() {
-        writeln!(out, "scope         {}", unit.scopes.join(", "))?;
+        writeln!(
+            out,
+            "scope         {}",
+            display_line(&unit.scopes.join(", "))
+        )?;
     }
     if let Some(worktree) = unit.worktree.as_deref() {
-        writeln!(out, "worktree      {}", worktree.escape_debug())?;
+        writeln!(out, "worktree      {}", display_line(worktree))?;
     }
     if let Some(reason) = unit.reason.as_deref() {
-        writeln!(out, "reason        {}", reason.escape_debug())?;
+        writeln!(out, "reason        {}", display_line(reason))?;
     }
     if let Some(exit) = unit.exit_condition.as_deref() {
-        writeln!(out, "exit          {}", exit.escape_debug())?;
+        writeln!(out, "exit          {}", display_line(exit))?;
     }
     if let Some(via) = unit.via.as_deref() {
-        writeln!(out, "via           {}", via.escape_debug())?;
+        writeln!(out, "via           {}", display_line(via))?;
     }
     if unit.temporary {
         writeln!(out, "temporary     yes")?;
@@ -465,8 +489,8 @@ fn write_deployed_unit_detail(out: &mut impl Write, unit: &DeployedUnit) -> io::
         writeln!(
             out,
             "  - {} ({}, {state})",
-            member.name.escape_debug(),
-            member.role.escape_debug()
+            display_line(&member.name),
+            display_line(&member.role)
         )?;
     }
     if !unit.privates.is_empty() {
@@ -475,22 +499,26 @@ fn write_deployed_unit_detail(out: &mut impl Write, unit: &DeployedUnit) -> io::
             writeln!(
                 out,
                 "  - {} ({}, reports to {}, {})",
-                helper.id.escape_debug(),
-                helper.provider.escape_debug(),
-                helper.reports_to.escape_debug(),
-                helper.status
+                display_line(&helper.id),
+                display_line(&helper.provider),
+                display_line(&helper.reports_to),
+                display_line(&helper.status)
             )?;
         }
     }
     if let Some(pickup) = &unit.pickup {
-        writeln!(out, "pickup owner  {}", pickup.owner.escape_debug())?;
-        writeln!(out, "claims        {}", pickup.claims.escape_debug())?;
-        writeln!(out, "evidence      {}", pickup.evidence.join(", "))?;
-        writeln!(out, "worktree      {}", pickup.worktree.escape_debug())?;
+        writeln!(out, "pickup owner  {}", display_line(&pickup.owner))?;
+        writeln!(out, "claims        {}", display_line(&pickup.claims))?;
+        writeln!(
+            out,
+            "evidence      {}",
+            display_line(&pickup.evidence.join(", "))
+        )?;
+        writeln!(out, "worktree      {}", display_line(&pickup.worktree))?;
         writeln!(
             out,
             "helpers       {}",
-            pickup.helper_results.escape_debug()
+            display_line(&pickup.helper_results)
         )?;
     }
     Ok(())

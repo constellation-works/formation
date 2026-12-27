@@ -9,6 +9,7 @@ use std::io::Write;
 use std::process::ExitCode;
 
 use crate::output::Mode;
+use crate::output::common::text::display_line;
 use crate::output::common::{json, terminal};
 
 pub(super) fn opening_output(opening: &GroupOpening, mode: Mode) -> ExitCode {
@@ -18,9 +19,9 @@ pub(super) fn opening_output(opening: &GroupOpening, mode: Mode) -> ExitCode {
     let staffing = &opening.staffing;
     let mut header = format!(
         "group {} {} from attempt {} (rev {}, {})",
-        staffing.group.escape_debug(),
+        display_line(&staffing.group),
         opening.outcome.as_str(),
-        staffing.opening_attempt.escape_debug(),
+        display_line(&staffing.opening_attempt),
         staffing.revision,
         staffing.status.as_str()
     );
@@ -57,19 +58,19 @@ pub(super) fn application_output(application: &PlanApplication, mode: Mode) -> E
     let header = if application.applied {
         format!(
             "group {} applied at rev {}: {counts}",
-            staffing.group.escape_debug(),
+            display_line(&staffing.group),
             staffing.revision
         )
     } else if application.confirm_required {
         format!(
             "group {} preview at rev {}: {counts}; pass --confirm to apply",
-            staffing.group.escape_debug(),
+            display_line(&staffing.group),
             application.expected_revision
         )
     } else {
         format!(
             "group {} unchanged at rev {}: {counts}",
-            staffing.group.escape_debug(),
+            display_line(&staffing.group),
             staffing.revision
         )
     };
@@ -82,15 +83,15 @@ pub(super) fn change_output(report: &GroupChangeReport, mode: Mode) -> ExitCode 
     }
     let mut line = format!(
         "group {} {} at rev {}",
-        report.group.escape_debug(),
+        display_line(&report.group),
         report.status.as_str(),
         report.revision
     );
     if let Some(title) = report.title.as_deref() {
-        line.push_str(&format!(", title {:?}", title));
+        line.push_str(&format!(", title \"{}\"", display_line(title)));
     }
     if let Some(reason) = report.suspended_reason.as_deref() {
-        line.push_str(&format!(" ({})", reason.escape_debug()));
+        line.push_str(&format!(" ({})", display_line(reason)));
     }
     line.push_str(&format!(
         "; {} planned seats and {} joined seats kept",
@@ -106,7 +107,7 @@ pub(super) fn start_output(report: &StartReport, mode: Mode) -> ExitCode {
     }
     let header = format!(
         "group {}: {} online, {} pending manual, {} failed, {} uncertain of {} agent seats",
-        report.group.escape_debug(),
+        display_line(&report.group),
         report.online,
         report.pending_manual,
         report.failed,
@@ -119,14 +120,14 @@ pub(super) fn start_output(report: &StartReport, mode: Mode) -> ExitCode {
         .filter_map(|seat| {
             seat.action
                 .as_deref()
-                .map(|action| format!("{}: {}", seat.seat.escape_debug(), action.escape_debug()))
+                .map(|action| format!("{}: {}", display_line(&seat.seat), display_line(action)))
         })
         .collect();
     notes.extend(
         report
             .notices
             .iter()
-            .map(|notice| format!("notice: {}", notice.escape_debug())),
+            .map(|notice| format!("notice: {}", display_line(notice))),
     );
     notes.push(format!("routes granted: {}", report.grants_routes));
     let mut sink = Sink::stdio(terminal::decide(mode));
@@ -140,8 +141,8 @@ pub(super) fn start_output(report: &StartReport, mode: Mode) -> ExitCode {
 fn emit(mode: Mode, header: &str, staffing: &Staffing) -> ExitCode {
     let mut summary = format!(
         "battalion {} under {}; plan {}",
-        staffing.battalion.escape_debug(),
-        staffing.colonel.escape_debug(),
+        display_line(&staffing.battalion),
+        display_line(&staffing.colonel),
         staffing.plan_digest
     );
     if let Some(duty) = &staffing.duty {
@@ -170,17 +171,21 @@ fn seats_table(seats: &[StaffedSeat]) -> Table {
     ]);
     for seat in seats {
         table.push([
-            Cell::new(seat.name.escape_debug().to_string()),
+            Cell::new(display_line(&seat.name)),
             Cell::new(seat.rank),
             Cell::from(
                 seat.unit
                     .as_deref()
                     .or(seat.subject.as_deref())
-                    .map(|unit| unit.escape_debug().to_string()),
+                    .map(|unit| display_line(unit).into_owned()),
             ),
-            Cell::new(seat.reports_to.escape_debug().to_string()),
-            Cell::from(seat.provider.clone()),
-            Cell::new(seat.start.clone()),
+            Cell::new(display_line(&seat.reports_to)),
+            Cell::from(
+                seat.provider
+                    .as_deref()
+                    .map(|value| display_line(value).into_owned()),
+            ),
+            Cell::new(display_line(&seat.start)),
         ]);
     }
     table
@@ -197,18 +202,18 @@ fn pickup_table(seats: &[SeatPickup]) -> Table {
     ]);
     for seat in seats {
         table.push([
-            Cell::new(seat.seat.escape_debug().to_string()),
+            Cell::new(display_line(&seat.seat)),
             Cell::new(seat.outcome.as_str()),
             Cell::new(seat.start),
             Cell::from(
                 seat.session_id
                     .as_deref()
-                    .map(|id| id.escape_debug().to_string()),
+                    .map(|id| display_line(id).into_owned()),
             ),
             Cell::from(
                 seat.host_model
                     .as_deref()
-                    .map(|model| model.escape_debug().to_string()),
+                    .map(|model| display_line(model).into_owned()),
             ),
             Cell::from(seat.generation.map(|generation| generation.to_string())),
         ]);

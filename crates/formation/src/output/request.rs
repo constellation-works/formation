@@ -5,12 +5,13 @@ use formation_core::Error;
 use formation_core::app::request::{Listed, Outcome, Request, RequestAdvice, RequestOption};
 use formation_core::app::request::{RequestSettlement, RequestState};
 use serde::Serialize;
+use std::borrow::Cow;
 use std::io::{self, Write};
 use std::process::ExitCode;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
-use super::common::text::{display, display_line};
+use super::common::text::display_line;
 use super::common::time::{short_time, today};
 use super::common::{Mode, terminal};
 
@@ -96,7 +97,7 @@ impl<'a> Payload<'a> {
         let options = self
             .options
             .iter()
-            .map(|option| format!("{}: {}", display(&option.label), display(&option.text)))
+            .map(|option| format!("{}: {}", option.label, option.text))
             .collect::<Vec<_>>()
             .join(" | ");
         let recommendation = self
@@ -106,7 +107,7 @@ impl<'a> Payload<'a> {
         let settlement = self.settlement.or_else(|| self.overturned.last());
         let limit = settlement
             .and_then(|settlement| settlement.limit.as_deref())
-            .map(|limit| display(limit).into_owned());
+            .map(str::to_owned);
         let state = if self.overturned.is_empty() {
             self.state
         } else if self.settlement.is_some() {
@@ -119,7 +120,7 @@ impl<'a> Payload<'a> {
             Some(state.to_owned()),
             self.holder.map(str::to_owned),
             Some(self.class.to_owned()),
-            Some(display(self.ask).into_owned()),
+            Some(self.ask.to_owned()),
             Some(options),
             Some(recommendation.to_owned()),
             settlement.map(|settled| settled.seat.clone()),
@@ -129,6 +130,11 @@ impl<'a> Payload<'a> {
         ];
         if by_chief {
             row.insert(CHIEF_AT, self.chief.map(str::to_owned));
+        }
+        for text in row.iter_mut().flatten() {
+            if let Cow::Owned(shown) = display_line(text) {
+                *text = shown;
+            }
         }
         row
     }
@@ -158,7 +164,11 @@ pub(crate) fn write(result: Result<Outcome, Error>, mode: Mode) -> ExitCode {
         }
         Err(error) if json => super::error(&error),
         Err(error) => {
-            let _ = writeln!(io::stderr().lock(), "error: {error}");
+            let _ = writeln!(
+                io::stderr().lock(),
+                "error: {}",
+                display_line(&error.to_string())
+            );
             ExitCode::FAILURE
         }
     }
@@ -195,49 +205,54 @@ fn write_detail(out: &mut impl Write, record: &Payload<'_>) -> io::Result<()> {
     writeln!(
         out,
         "request   {}, {}{}",
-        record.id,
+        display_line(record.id),
         record.state,
         if record.blocking { ", blocking" } else { "" }
     )?;
     if let Some(holder) = record.holder {
-        writeln!(out, "holder    {holder}")?;
+        writeln!(out, "holder    {}", display_line(holder))?;
     }
-    writeln!(out, "asker     {}", record.asker)?;
-    writeln!(out, "class     {} ({})", record.class, record.workspace)?;
+    writeln!(out, "asker     {}", display_line(record.asker))?;
+    writeln!(
+        out,
+        "class     {} ({})",
+        display_line(record.class),
+        display_line(record.workspace)
+    )?;
     if record.binds.len() > 1 || matches!(record.binds, [only] if only != record.workspace) {
-        writeln!(out, "binds     {}", record.binds.join(", "))?;
+        writeln!(out, "binds     {}", display_line(&record.binds.join(", ")))?;
     }
-    writeln!(out, "record    {}", record.record)?;
+    writeln!(out, "record    {}", display_line(record.record))?;
     writeln!(
         out,
         "opened    {}, updated {}",
         short_stamp(record.opened_at)?,
         short_stamp(record.updated_at)?
     )?;
-    writeln!(out, "ask       {}", display(record.ask))?;
+    writeln!(out, "ask       {}", display_line(record.ask))?;
     for option in record.options {
         writeln!(
             out,
             "            {}  {}",
-            display(&option.label),
-            display(&option.text)
+            display_line(&option.label),
+            display_line(&option.text)
         )?;
     }
     writeln!(
         out,
         "advice    asker recommends {}",
-        display(record.recommendation)
+        display_line(record.recommendation)
     )?;
     for advice in record.advice {
         writeln!(
             out,
             "advice    {} recommends {} at {}",
-            advice.seat,
-            advice.option,
+            display_line(&advice.seat),
+            display_line(&advice.option),
             short_stamp(advice.at)?
         )?;
         if let Some(note) = &advice.note {
-            writeln!(out, "            {}", display(note))?;
+            writeln!(out, "            {}", display_line(note))?;
         }
     }
     for settlement in record.overturned {
@@ -261,20 +276,20 @@ fn write_settlement(
     writeln!(
         out,
         "{label:<10}{separator}{}, by {}{} at {} (grant {})",
-        settlement.option,
-        settlement.seat,
+        display_line(&settlement.option),
+        display_line(&settlement.seat),
         if settlement.terminal {
             " (from a terminal)"
         } else {
             ""
         },
         short_stamp(settlement.at)?,
-        grant(settlement)
+        display_line(&grant(settlement))
     )?;
     if let Some(source) = &settlement.source {
         writeln!(out, "source    {}", display_line(source))?;
         if let Some(entered_by) = &settlement.entered_by {
-            writeln!(out, "entered   {entered_by}")?;
+            writeln!(out, "entered   {}", display_line(entered_by))?;
         } else if !settlement.terminal {
             writeln!(out, "entered   none")?;
         }
@@ -288,7 +303,7 @@ fn write_settlement(
         writeln!(
             out,
             "authority {}: {}{}",
-            entry.workspace,
+            display_line(&entry.workspace),
             entry
                 .grant_id
                 .map_or_else(|| "catalog".to_owned(), |id| format!("grant {id}")),
@@ -300,7 +315,7 @@ fn write_settlement(
         )?;
     }
     if let Some(note) = &settlement.note {
-        writeln!(out, "note      {}", display(note))?;
+        writeln!(out, "note      {}", display_line(note))?;
     }
     Ok(())
 }
@@ -315,11 +330,7 @@ fn write_rows(out: &mut impl Write, records: &[Payload<'_>], by_chief: bool) -> 
         let row: Vec<String> = record
             .row(by_chief)
             .into_iter()
-            .map(|cell| match cell {
-                // A cell of a tab-separated row stays on one line and in one column.
-                Some(cell) => display(&cell).replace('\t', "\\t").replace('\n', "\\n"),
-                None => "-".to_owned(),
-            })
+            .map(|cell| cell.unwrap_or_else(|| "-".to_owned()))
             .collect();
         writeln!(out, "{}", row.join("\t"))?;
     }

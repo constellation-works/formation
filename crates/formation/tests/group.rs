@@ -719,6 +719,7 @@ fn bulk_apply_previews_and_suspension_keeps_claims_while_blocking_assignments() 
     assert_eq!(home.show("g-23")["revision"], 1);
     assert_eq!(home.show("g-23")["seats"].as_array().unwrap().len(), 8);
 
+    let reason = r#"host isn't up at "work\stage""#;
     let suspended = home.ok(
         &[
             "group",
@@ -728,7 +729,7 @@ fn bulk_apply_previews_and_suspension_keeps_claims_while_blocking_assignments() 
             "1",
             "--suspend",
             "--reason",
-            "host upgrade",
+            reason,
             "--json",
         ],
         b"",
@@ -736,6 +737,7 @@ fn bulk_apply_previews_and_suspension_keeps_claims_while_blocking_assignments() 
     assert_eq!(suspended["status"], "suspended");
     assert_eq!(suspended["revision"], 2);
     assert_eq!(suspended["joined_seats"], 1);
+    assert_eq!(suspended["suspended_reason"], reason);
     home.refused(
         &[
             "group",
@@ -1076,7 +1078,8 @@ fn a_failed_first_read_creates_no_group_and_later_staffing_keeps_the_pinned_duti
 fn open_suspend_and_resume_create_no_group_folder_until_the_first_save() {
     let home = Home::new();
     home.open("opening-1", PLAN);
-    home.ok(
+    let reason = r#"host isn't up at "work\stage""#;
+    let suspended = home.run(
         &[
             "group",
             "update",
@@ -1084,10 +1087,19 @@ fn open_suspend_and_resume_create_no_group_folder_until_the_first_save() {
             "--revision",
             "1",
             "--suspend",
-            "--json",
+            "--reason",
+            reason,
         ],
         b"",
     );
+    assert!(suspended.status.success(), "{suspended:?}");
+    let suspended = String::from_utf8(suspended.stdout).unwrap();
+    assert!(suspended.contains(&format!(" ({reason});")), "{suspended}");
+    let shown = home.run(&["group", "show", "g-23"], b"");
+    assert!(shown.status.success(), "{shown:?}");
+    let shown = String::from_utf8(shown.stdout).unwrap();
+    assert!(shown.contains(&format!(" ({reason})")), "{shown}");
+    assert_eq!(home.show("g-23")["suspended_reason"], reason);
     home.ok(
         &[
             "group",
