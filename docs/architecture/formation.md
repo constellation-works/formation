@@ -53,7 +53,7 @@ output/
 | `roster` | Add, show, list, update and retire a group's seats |
 | `rule` | List and inspect standing rules in a group |
 | `status` | Show a read-only overview of a group |
-| `unit` | List and inspect platoon-command **unit** kind definitions from the shared catalog |
+| `unit` | Add, move, update and retire deployed units; list and show platoon-command **unit** kind definitions from the shared catalog, or deployed units with `list --deployed` |
 | `update` | Install a published release and refresh the skill and hooks |
 | `watch` | Manage timed probes and wait for new probe results |
 
