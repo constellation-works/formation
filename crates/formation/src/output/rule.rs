@@ -87,12 +87,9 @@ pub(crate) fn group_list(
         return Page::of_group(group, rules, retired, filter).print();
     }
     let mut out = io::stdout().lock();
-    let result = rules.iter().try_for_each(|rule| match relay_text(rule) {
-        Some(relay) if filter.relayed => {
-            writeln!(out, "{}  {relay}", format_room_line(rule))
-        }
-        _ => writeln!(out, "{}", format_room_line(rule)),
-    });
+    let result = rules
+        .iter()
+        .try_for_each(|rule| writeln!(out, "{}", format_room_line(rule)));
     super::common::stdout_result(result)
 }
 
@@ -226,20 +223,9 @@ pub(super) fn rule_payload(rule: &RuleView) -> Value {
         "relayed_by": rule.relayed_by(),
         "entered_at": rule.entered_at,
         "retired_by": rule.retired_by,
+        "retirement_relayed_by": rule.retirement_relayed_by(),
         "retired_at": rule.retired_at,
     })
-}
-
-/// Which seats recorded and retired `rule` in the general's name, or none when neither did.
-fn relay_text(rule: &RuleView) -> Option<String> {
-    let parts: Vec<String> = [
-        ("relayed by", rule.relayed_by()),
-        ("retirement relayed by", rule.retirement_relayed_by()),
-    ]
-    .into_iter()
-    .filter_map(|(label, seat)| seat.map(|seat| format!("{label} {}", display_line(seat))))
-    .collect();
-    (!parts.is_empty()).then(|| parts.join(", "))
 }
 
 /// Name a recorder, saying so when a seat recorded for the general.

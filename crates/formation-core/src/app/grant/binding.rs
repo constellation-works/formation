@@ -163,6 +163,8 @@ struct RuleParts<'a> {
     about: &'a [String],
     workspaces: &'a [String],
     origin: &'a str,
+    relayed_by: Option<&'a str>,
+    retirement_relayed_by: Option<&'a str>,
 }
 
 /// One workspace section of the human list, over borrowed rules and suppressed ids.
@@ -240,6 +242,8 @@ fn view_parts(rule: &RuleView) -> RuleParts<'_> {
         about: &rule.about,
         workspaces: &rule.workspaces,
         origin: rule.origin.as_str(),
+        relayed_by: rule.relayed_by(),
+        retirement_relayed_by: rule.retirement_relayed_by(),
     }
 }
 
@@ -250,6 +254,8 @@ fn record_parts<'a>(rule: &'a &RuleRecord) -> RuleParts<'a> {
         about: &rule.about,
         workspaces: &rule.workspaces,
         origin: rule.origin.as_str(),
+        relayed_by: super::rule::relayed_by(rule.entered_by.as_deref()),
+        retirement_relayed_by: super::rule::relayed_by(rule.retired_by.as_deref()),
     }
 }
 
@@ -273,7 +279,14 @@ fn write_rule_line<W: std::fmt::Write>(out: &mut W, parts: RuleParts<'_>) -> std
         write_joined(out, parts.workspaces)?;
         out.write_str(")  ")?;
     }
-    out.write_str(parts.origin)
+    out.write_str(parts.origin)?;
+    if let Some(seat) = parts.relayed_by {
+        write!(out, ", relayed by {}", escape_control(seat))?;
+    }
+    if let Some(seat) = parts.retirement_relayed_by {
+        write!(out, ", retirement relayed by {}", escape_control(seat))?;
+    }
+    Ok(())
 }
 
 /// The one grammar of a seat's rule list: seat-wide lines, then one section per workspace.

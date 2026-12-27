@@ -21,18 +21,20 @@ enum Field {
     Workspace,
     From,
     Origin,
+    RelayedBy,
     Flags,
     Limit,
 }
 
 impl Field {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::Class,
         Self::Seat,
         Self::Rank,
         Self::Workspace,
         Self::From,
         Self::Origin,
+        Self::RelayedBy,
         Self::Flags,
         Self::Limit,
     ];
@@ -56,6 +58,7 @@ impl Field {
             Self::Workspace => ("WORKSPACE", 0),
             Self::From => ("FROM", 0),
             Self::Origin => ("ORIGIN", 2),
+            Self::RelayedBy => ("RELAYED BY", 0),
             Self::Flags => ("FLAGS", 1),
             Self::Limit => return Column::new("LIMIT").truncatable(),
         };
@@ -79,7 +82,8 @@ impl Field {
                 (_, None) => entry.from_kind().to_owned(),
             }),
             Self::Origin => Cell::new(origin_cell(entry.origin)),
-            Self::Flags => Cell::from(flags_cell(entry.self_entered, entry.relayed_by.as_deref())),
+            Self::RelayedBy => Cell::from(entry.relayed_by.as_deref()),
+            Self::Flags => Cell::from(flags_cell(entry.self_entered)),
             Self::Limit => Cell::from(
                 entry
                     .limit
@@ -102,6 +106,7 @@ impl Field {
             | Self::Rank
             | Self::Workspace
             | Self::Origin
+            | Self::RelayedBy
             | Self::Flags
             | Self::Limit => Cell::from(None::<String>),
         }
@@ -390,7 +395,7 @@ fn room_table(grants: &[GrantView]) -> Table {
             Cell::new(grant.lifetime.as_str()),
             Cell::new(origin_cell(grant.origin)),
             Cell::from(grant.entered_by.clone()),
-            Cell::from(flags_cell(grant.self_entered, None)),
+            Cell::from(flags_cell(grant.self_entered)),
             Cell::from(
                 grant
                     .limit
@@ -425,6 +430,7 @@ fn effective_table(entries: &[EffectiveEntry]) -> Table {
         Column::new("CLASS"),
         Column::new("WORKSPACE"),
         Column::new("FROM").optional(3),
+        Column::new("RELAYED BY"),
         Column::new("FLAGS").optional(1),
         Column::new("LIMIT").truncatable(),
     ]);
@@ -441,7 +447,8 @@ fn effective_table(entries: &[EffectiveEntry]) -> Table {
             Cell::new(entry.class.as_str()),
             Cell::new(entry.workspace.as_str()),
             Cell::new(from),
-            Cell::from(flags_cell(entry.self_entered, entry.relayed_by.as_deref())),
+            Cell::from(entry.relayed_by.as_deref()),
+            Cell::from(flags_cell(entry.self_entered)),
             Cell::from(
                 entry
                     .limit
@@ -461,12 +468,6 @@ fn origin_cell(origin: GrantOrigin) -> &'static str {
     }
 }
 
-/// Pass no `relayed_by` where the table has a column for who entered the line.
-fn flags_cell(self_entered: bool, relayed_by: Option<&str>) -> Option<String> {
-    let relayed = relayed_by.map(|seat| format!("relayed by {seat}"));
-    let own = self_entered.then(|| "self-entered".to_owned());
-    match (relayed, own) {
-        (Some(relayed), Some(own)) => Some(format!("{relayed}, {own}")),
-        (relayed, own) => relayed.or(own),
-    }
+fn flags_cell(self_entered: bool) -> Option<&'static str> {
+    self_entered.then_some("self-entered")
 }

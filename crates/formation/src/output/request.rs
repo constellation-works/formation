@@ -43,6 +43,12 @@ impl<'a> Ruling<'a> {
             decider: decider(asker, settlement),
         }
     }
+
+    /// Whether this is the operator's answer as someone else entered it, named or not.
+    fn is_reported(&self) -> bool {
+        let settlement = self.settlement;
+        matches!(settlement.seat.as_str(), "admiral" | "general") && !settlement.terminal
+    }
 }
 
 #[derive(Serialize)]
@@ -311,7 +317,7 @@ fn write_settlement(out: &mut impl Write, label: &str, ruling: &Ruling<'_>) -> i
             ""
         },
         short_stamp(settlement.at)?,
-        if ruling.relayed_by.is_some() {
+        if ruling.is_reported() {
             "no grant checked".to_owned()
         } else {
             format!("grant {}", display_line(&grant(ruling)))
@@ -396,7 +402,7 @@ fn request_table(records: &[Payload<'_>], by_chief: bool) -> Table {
 }
 
 fn grant(ruling: &Ruling<'_>) -> String {
-    if ruling.relayed_by.is_some() {
+    if ruling.is_reported() {
         return "none".to_owned();
     }
     let settlement = ruling.settlement;

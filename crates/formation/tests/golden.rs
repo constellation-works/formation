@@ -1476,26 +1476,25 @@ fn grant_list_output() {
                 "LIMIT",
             ],
         );
-        // One seat's view: `FLAGS` goes before `FROM`, which stays while it fits.
+        // One seat's view: `FLAGS` is empty in every row, and `FROM` stays while it fits.
         let seat = ["grant", "list", "--group", room, "--seat", "site-lt"];
         let output = on_columns(&root, &cwd, 80, &seat);
         assert!(left_out(&output.stderr).is_empty(), "{}", output.stderr);
         assert_eq!(
             headers(&output.stdout, "CLASS"),
-            ["CLASS", "WORKSPACE", "FROM", "FLAGS", "LIMIT"]
+            ["CLASS", "WORKSPACE", "FROM", "RELAYED BY", "LIMIT"]
         );
-        let output = on_columns(&root, &cwd, 36, &seat);
-        // The table of what is withheld drops `FLAGS` alone.
-        assert_eq!(left_out(&output.stderr), ["FROM", "FLAGS", "FLAGS"]);
+        let output = on_columns(&root, &cwd, 46, &seat);
+        assert_eq!(left_out(&output.stderr), ["FROM"]);
         assert_eq!(
             headers(&output.stdout, "CLASS"),
-            ["CLASS", "WORKSPACE", "LIMIT"]
+            ["CLASS", "WORKSPACE", "RELAYED BY", "LIMIT"]
         );
         assert_every_column(
             &root,
             &cwd,
             &seat,
-            &["CLASS", "WORKSPACE", "FROM", "FLAGS", "LIMIT"],
+            &["CLASS", "WORKSPACE", "FROM", "RELAYED BY", "FLAGS", "LIMIT"],
         );
     }
     goldens

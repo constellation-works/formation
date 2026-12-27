@@ -509,7 +509,7 @@ Every `grant list` form uses the flags below to ask either what is entered or wh
 | `formation grant list --by rank --origin room` | Winners from the group's own day grants, grouped by rank |
 | `formation grant list --by seat --seat <seat> --json` | One seat's winners grouped by seat, as JSON |
 
-Each row gives the seat, its rank, the workspace the grant was entered for, where it came from (`catalog`, `grant <id>` or `withhold <id>`), its origin and any limit. Grouped by class, classes nobody settles still show with their default holder unless `--seat`, `--rank`, `--workspace` or `--origin` narrows the view (`--class` keeps its group).
+Each row gives the seat, its rank, the workspace the grant was entered for, where it came from (`catalog`, `grant <id>` or `withhold <id>`), its origin, the seat that relayed it and any limit. Grouped by class, classes nobody settles still show with their default holder unless `--seat`, `--rank`, `--workspace` or `--origin` narrows the view (`--class` keeps its group).
 
 With `--workspace`, each seat shows one line per class: the winner `grant check` selects for that workspace. `--origin` filters those winners, so an overridden entry never appears as effective.
 

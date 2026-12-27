@@ -479,6 +479,16 @@ fn the_general_lists_every_answer_a_seat_recorded_and_can_reopen_one() {
     let reopened = json_of(&terminal(&["--json", "reopen", &by_colonel]));
     assert_eq!(reopened["state"], "open");
     assert_eq!(reopened["overturned"][0]["relayed_by"], "colonel");
+    // The seat whose relay is overturned hears of it, though it did not ask.
+    let told = home.ok(COLONEL, &["inbox"]);
+    assert!(
+        told["messages"].as_array().unwrap().iter().any(|message| {
+            message["sender"] == "general"
+                && message["request_id"] == by_colonel.as_str()
+                && message["body"].as_str().unwrap().contains("reopened")
+        }),
+        "{told}"
+    );
     assert_eq!(ids(&["--relayed"]), relayed);
     let shown = terminal(&["show", &by_colonel]);
     assert!(

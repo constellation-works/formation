@@ -942,12 +942,23 @@ fn rules_a_seat_loaded_are_listed_as_relayed_and_the_generals_own_are_not() {
         shown.contains("general, relayed by 0-colonel at "),
         "{shown}"
     );
-    let text = ok_text(&root, &list);
-    assert!(
-        text.lines()
-            .all(|line| line.ends_with("relayed by 0-colonel")),
-        "{text}"
-    );
+    // Every list names the seat, whether or not it is narrowed to relayed rules.
+    for args in [
+        &list[..],
+        &list[..4],
+        &["rule", "list", "--group", &group, "--seat", "orbit-lt"],
+    ] {
+        let text = ok_text(&root, args);
+        assert!(
+            text.lines()
+                .all(|line| line.ends_with("house, relayed by 0-colonel")),
+            "{args:?}: {text}"
+        );
+    }
+    let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
+    cmd.env("FORMATION_HOME", home(&root)).args(&list[..4]);
+    let heading = support::on_terminal(cmd).stderr;
+    assert!(heading.contains(", relayed by 0-colonel"), "{heading}");
 
     // The general loads another catalog from a terminal: those rules are his own.
     let mut own = catalog_v2();
@@ -971,6 +982,7 @@ fn rules_a_seat_loaded_are_listed_as_relayed_and_the_generals_own_are_not() {
     assert_eq!(retired["rules"][0]["id"], dropped["id"]);
     assert_eq!(retired["rules"][0]["relayed_by"], "0-colonel");
     assert_eq!(retired["rules"][0]["retired_by"], "general");
+    assert_eq!(retired["rules"][0]["retirement_relayed_by"], Value::Null);
 }
 
 #[test]

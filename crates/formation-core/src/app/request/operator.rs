@@ -107,11 +107,13 @@ pub(super) fn group_operator_change(
                 if request.asker != operator && tx.seats().active_seen(&request.asker)?.is_some() {
                     recipients.push(request.asker.clone());
                 }
-                if settlement.seat != operator
-                    && settlement.seat != request.asker
-                    && tx.seats().active_seen(&settlement.seat)?.is_some()
+                // The seat that settled it, or that relayed the operator's answer.
+                let settler = settlement.entered_by.as_ref().unwrap_or(&settlement.seat);
+                if settler != operator
+                    && *settler != request.asker
+                    && tx.seats().active_seen(settler)?.is_some()
                 {
-                    recipients.push(settlement.seat.clone());
+                    recipients.push(settler.clone());
                 }
                 request.overturned.push(settlement);
                 request.state = RequestState::Open {

@@ -49,7 +49,6 @@ pub(super) fn run(env: &Env, args: List, mode: output::Mode) -> ExitCode {
     let filter = output::RuleFilter {
         workspace: workspace.as_deref(),
         about: about.as_deref(),
-        relayed: args.relayed,
     };
     grant::exec(
         env,
