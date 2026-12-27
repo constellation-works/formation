@@ -2,7 +2,7 @@
 title: Formation — Shift messaging design
 owner: codex
 created_date: 2026-11-29
-updated_date: 2026-12-25
+updated_date: 2026-12-27
 last_validated: 2026-11-27
 status: Draft
 feature: shift-messaging
@@ -63,6 +63,12 @@ The hook marks what it hands over as delivered, which is the receipt the sender 
 
 Claude's Stop hook uses `asyncRewake` and exits with code 2 when mail arrives, waking the session with a system reminder. When the hold expires, later mail waits for the next hook, which [a longer hold](#a-claude-seat-after-its-hold) addresses. Both providers ignore hook input naming a subagent.
 
+**A Formation update during a Claude wait.** The waiting process is the old build, and it cannot read a database that a newer build has upgraded. It ends the wait with exit code 2 and one line, which says that Formation was updated and mail may be waiting. The session takes one turn, and the hook at the end of that turn runs the installed build and delivers.
+
+- The old build can no longer release its waiter lease, and a later Stop exits silently while that lease is live. So the turn starts when the lease has run out, at most 45 seconds after its last renewal. A chat that closes in that time takes no turn.
+- A hook whose first read meets the newer database exits 1 with `mail_database` and wakes nobody. An installed build that is still too old therefore cannot wake the session again and again.
+- The hook starts no other build and does not retry. Codex and Antigravity Stop hooks do not wait, so none of this applies to them.
+
 ### When a seat will read its mail
 
 `mail send` and `mail who` name one state for a seat, and the time it was last active.
@@ -93,7 +99,7 @@ The queued line explicitly attributes itself to Formation and carries no envelop
 
 ### A Claude seat after its hold
 
-The operator approved the longer hold and Trials 6 to 9 on 2026-11-26 ([Decided](#decided), 6). The 3,300-second single-waiter hold is built and shipped in `plugin/hooks/claude.json` and `crates/formation-core/src/app/hook.rs`. Item 5 below remains a proposal for the operator's review; Claude hook runtime changes beyond the 3,300-second hold, host-token storage, rollout, and live-shift trials wait on separate authorization, and the approved Codex `codex queue` cutover stays unchanged.
+The operator approved the longer hold and Trials 6 to 9 on 2026-11-26 ([Decided](#decided), 6). The 3,300-second single-waiter hold is built and shipped in `plugin/hooks/claude.json` and `crates/formation-core/src/app/hook.rs`. Item 5 below remains a proposal for the operator's review; Claude hook runtime changes beyond the 3,300-second hold, host-token storage, rollout, and live-shift trials wait on separate authorization (the operator allowed one change on 2026-12-27, the [turn after an update](#decided), 7), and the approved Codex `codex queue` cutover stays unchanged.
 
 **Observed on 2026-11-26 (UTC), by the chief.** A Claude sergeant ended its turn at 03:53. Its seat was last seen at 04:02, when the 540-second hold ended. Three sentry-report envelopes then sat unread in the room (delayed roughly an hour) until the chief sent that chat a native Claude session message at about 05:02. Seats that take turns on a timer, such as the sentry and the chief, were not affected.
 
@@ -225,6 +231,7 @@ On 2026-11-25 the operator approved the four recommendations in the initial desi
 4. The relay and grants are outside this scope.
 5. **A Codex seat holds nothing and is woken by `codex queue`,** as [Typed input during a Codex hold](#typed-input-during-a-codex-hold) describes. The Claude hold stays.
 6. **The Claude hold spans the shift, with one waiter per seat,** and trials 6 to 9 run, as [A Claude seat after its hold](#a-claude-seat-after-its-hold) describes. The socket wake is not decided. The colonel of g-27 approved the notice to a sender on 2026-12-24, under the operator authority the operator gave for that week.
+7. **A waiting Claude session takes one turn after a Formation update.** The operator allowed this change to the Claude hook on 2026-12-27. [How it works](#delivery).
 
 The operator assigned the Codex trials to the Astra crew. On 2026-11-26 (UTC) the operator confirmed the queue cutover after trial 5 and approved building the longer Claude hold and running its four trials.
 
