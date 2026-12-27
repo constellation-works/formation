@@ -17,6 +17,9 @@
 - `request list`, `grant list` and `rule list` take `--relayed`: what a seat recorded in the
   general's name. JSON names that seat in `relayed_by`, and a relayed settlement also has
   `self_entered`.
+- An idle Claude session that waits for mail takes one turn when a newer Formation upgrades the
+  database, so mail reaches it again without a typed message. Before, its hook ended unseen. It
+  works from the first update after the one that brings it.
 
 ### Changed
 

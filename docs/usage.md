@@ -643,7 +643,7 @@ If handoff or retirement commits after a wake claim but before queuing, Formatio
 
 When the queue attempt succeeds, the former occupant gets only the fixed generic wake notification, which carries no mail. Route verification on that session's next hook still prevents mail delivery for the seat. Either way, the mail stays stored; queue success or failure does not consume it, and eligibility for later hook delivery is independent of the attempt.
 
-When a hook or send must resolve a session route and `formation.sqlite3` exists but cannot be read, it fails closed with `mail_database`. Nothing is delivered or woken. Repair or restore the database.
+When a hook or send must resolve a session route and `formation.sqlite3` exists but cannot be read, it fails closed with `mail_database`. Nothing is delivered or woken. Repair or restore the database. The exception is a Claude hook that was already waiting when a newer build upgraded the database: within 45 seconds it wakes its session once, with a line that says Formation was updated, and the next hook delivers the mail.
 
 These cases fail before route lookup:
 
