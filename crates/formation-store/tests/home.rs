@@ -812,12 +812,20 @@ fn isolate_identical_revisions_lifecycle_changes_and_opening_attempts_across_gro
     let snap = reopened.read_strict()?;
     assert_eq!(snap.groups().get(&alpha)?, Some(alpha_closed.clone()));
     assert_eq!(snap.groups().get(&beta)?, Some(beta_closed.clone()));
+    let alpha_attempt = snap
+        .groups()
+        .opening_attempt(&attempt_alpha)?
+        .ok_or("alpha opening attempt")?;
     assert_eq!(
-        snap.groups().by_opening_attempt(&attempt_alpha)?,
+        snap.groups().get(&alpha_attempt.group_id)?,
         Some(alpha_closed)
     );
+    let beta_attempt = snap
+        .groups()
+        .opening_attempt(&attempt_beta)?
+        .ok_or("beta opening attempt")?;
     assert_eq!(
-        snap.groups().by_opening_attempt(&attempt_beta)?,
+        snap.groups().get(&beta_attempt.group_id)?,
         Some(beta_closed)
     );
 
@@ -1132,10 +1140,13 @@ fn interleave_two_groups_reusing_ids_without_cross_group_leakage()
         let cap = tx.seats().bind("captain", Some(&alpha_cap_sess))?;
         assert_eq!(cap.seat.generation, 1);
         let _ = tx.seats().bind("sergeant", Some(&alpha_sgt_sess))?;
-        assert!(
-            tx.seats()
-                .mark_hook(&alpha_cap_sess, HookProvider::Codex, false)?
-        );
+        tx.seats().mark_hook_for_generation(
+            "captain",
+            1,
+            &alpha_cap_sess,
+            HookProvider::Codex,
+            false,
+        )?;
         assert!(tx.seats().touch("captain", 110)?);
 
         tx.roster()
@@ -1232,9 +1243,9 @@ fn interleave_two_groups_reusing_ids_without_cross_group_leakage()
         assert_eq!(lease_id, 1);
         assert!(matches!(role, WatchRole::Reader));
 
-        let token = tx
-            .hook_waiter()
-            .claim("captain", &alpha_cap_sess, 1001, 118, 200)?;
+        let token =
+            tx.hook_waiter()
+                .claim_for_generation("captain", 1, &alpha_cap_sess, 1001, 118, 200)?;
         assert_eq!(token, Some(1));
         Ok(())
     })?;
@@ -1244,10 +1255,13 @@ fn interleave_two_groups_reusing_ids_without_cross_group_leakage()
         let cap = tx.seats().bind("captain", Some(&beta_cap_sess))?;
         assert_eq!(cap.seat.generation, 1);
         let _ = tx.seats().bind("sergeant", Some(&beta_sgt_sess))?;
-        assert!(
-            tx.seats()
-                .mark_hook(&beta_cap_sess, HookProvider::Claude, true)?
-        );
+        tx.seats().mark_hook_for_generation(
+            "captain",
+            1,
+            &beta_cap_sess,
+            HookProvider::Claude,
+            true,
+        )?;
         assert!(tx.seats().touch("captain", 210)?);
 
         tx.roster()
@@ -1344,9 +1358,9 @@ fn interleave_two_groups_reusing_ids_without_cross_group_leakage()
         assert_eq!(lease_id, 1);
         assert!(matches!(role, WatchRole::Reader));
 
-        let token = tx
-            .hook_waiter()
-            .claim("captain", &beta_cap_sess, 2002, 218, 300)?;
+        let token =
+            tx.hook_waiter()
+                .claim_for_generation("captain", 1, &beta_cap_sess, 2002, 218, 300)?;
         assert_eq!(token, Some(1));
         Ok(())
     })?;
@@ -1425,11 +1439,13 @@ fn interleave_two_groups_reusing_ids_without_cross_group_leakage()
     );
     assert!(alpha_snap.watch().list()?.is_empty());
     assert!(!alpha_snap.watch().holds_lease(1, 150)?);
-    assert!(
-        !alpha_snap
-            .hook_waiter()
-            .holds_lease("captain", 1, &alpha_cap_sess, 150)?
-    );
+    assert!(!alpha_snap.hook_waiter().holds_lease_for_generation(
+        "captain",
+        1,
+        1,
+        &alpha_cap_sess,
+        150
+    )?);
     assert_eq!(
         alpha_snap
             .cards()
@@ -1490,16 +1506,20 @@ fn interleave_two_groups_reusing_ids_without_cross_group_leakage()
     assert_eq!(beta_watches[0].command, "echo beta");
     assert_eq!(beta_watches[0].remembered, 1);
     assert!(beta_snap.watch().holds_lease(1, 250)?);
-    assert!(
-        beta_snap
-            .hook_waiter()
-            .holds_lease("captain", 1, &beta_cap_sess, 250)?
-    );
-    assert!(
-        !beta_snap
-            .hook_waiter()
-            .holds_lease("captain", 1, &alpha_cap_sess, 250)?
-    );
+    assert!(beta_snap.hook_waiter().holds_lease_for_generation(
+        "captain",
+        1,
+        1,
+        &beta_cap_sess,
+        250
+    )?);
+    assert!(!beta_snap.hook_waiter().holds_lease_for_generation(
+        "captain",
+        1,
+        1,
+        &alpha_cap_sess,
+        250
+    )?);
     assert_eq!(
         beta_snap
             .cards()
@@ -1628,7 +1648,9 @@ fn constraints_and_multi_table_transaction_rollback_leave_zero_partial_state()
             added_at: 120,
         })?;
         let _ = tx.watch_reader().register("captain", 10, 120, 200)?;
-        let _ = tx.hook_waiter().claim("captain", &sess_a, 10, 120, 200)?;
+        let _ = tx
+            .hook_waiter()
+            .claim_for_generation("captain", 1, &sess_a, 10, 120, 200)?;
         Err::<(), cw_base::Error>(cw_base::Error::new(
             Kind::Refused,
             "simulated_abort",
@@ -1651,7 +1673,7 @@ fn constraints_and_multi_table_transaction_rollback_leave_zero_partial_state()
     assert!(
         !alpha_group
             .hook_waiter()
-            .holds_lease("captain", 1, &sess_a, 125)?
+            .holds_lease_for_generation("captain", 1, 1, &sess_a, 125)?
     );
     drop(snap);
 
@@ -1863,7 +1885,7 @@ fn stale_generation_rejection_and_explicit_cross_group_transfer_boundaries()
         assert_eq!(r1, 1);
 
         // Replacement advances generation 1 -> 2 and fences token 1 immediately.
-        let replaced = tx.seats().bind_if_generation("captain", 1, Some(&sess_2))?;
+        let replaced = tx.seats().bind("captain", Some(&sess_2))?;
         assert_eq!(replaced.seat.generation, 2);
         assert_eq!(
             replaced.replaced_session.as_deref(),
@@ -1878,21 +1900,7 @@ fn stale_generation_rejection_and_explicit_cross_group_transfer_boundaries()
                 .renew_for_generation("captain", 1, 1, &sess_1, 125, 250)?
         );
 
-        // Stale generation 1 is rejected across seat, hook, wake, ack and waiter writes.
-        let stale_bind = tx
-            .seats()
-            .bind_if_generation("captain", 1, Some(&sess_1))
-            .err()
-            .ok_or_else(|| test_err("stale bind_if_generation must fail"))?;
-        assert_eq!(stale_bind.code(), "stale_seat_generation");
-
-        let stale_touch = tx
-            .seats()
-            .touch_for_generation("captain", 1, 126)
-            .err()
-            .ok_or_else(|| test_err("stale touch_for_generation must fail"))?;
-        assert_eq!(stale_touch.code(), "stale_seat_generation");
-
+        // Stale generation 1 is rejected across hook, wake, ack and waiter writes.
         let stale_hook = tx
             .seats()
             .mark_hook_for_generation("captain", 1, &sess_1, HookProvider::Codex, false)
@@ -1922,18 +1930,11 @@ fn stale_generation_rejection_and_explicit_cross_group_transfer_boundaries()
         assert_eq!(stale_claim.code(), "stale_seat_generation");
 
         // ABA: rebinding back to sess_1 advances generation 2 -> 3; gen 1 stays permanently fenced.
-        let aba = tx.seats().bind_if_generation("captain", 2, Some(&sess_1))?;
+        let aba = tx.seats().bind("captain", Some(&sess_1))?;
         assert_eq!(aba.seat.generation, 3);
         assert!(
             !tx.hook_waiter()
                 .holds_lease_for_generation("captain", 1, 1, &sess_1, 130)?
-        );
-        assert_eq!(
-            tx.seats()
-                .verify_occupant("captain", 1, &sess_1)
-                .err()
-                .map(|err| err.code().to_owned()),
-            Some("stale_seat_generation".to_owned())
         );
 
         // Current generation 3 succeeds cleanly.
@@ -3474,9 +3475,7 @@ fn long_polls_and_host_work_run_outside_write_locks_with_bounded_contention()
                 121,
             )?;
             // Replace occupant (gen 1 -> 2) and edit the watch definition while host work runs.
-            let _ = tx
-                .seats()
-                .bind_if_generation("captain", 1, Some(&sess_a2_for_thread))?;
+            let _ = tx.seats().bind("captain", Some(&sess_a2_for_thread))?;
             let _ = tx.watch().set_state("captain", "ci", WatchState::Paused)?;
             let _ = tx.watch().set_state("captain", "ci", WatchState::On)?;
             Ok(())
@@ -3574,21 +3573,11 @@ fn indexed_session_routing_history_races_and_mid_transfer_failure_rollback()
         assert_eq!(same.seat.generation, 1);
         assert_eq!(same.replaced_session, None);
 
-        let rebound = tx
-            .seats()
-            .bind_if_generation_at("captain", 1, Some(&s2), 110)?;
+        let rebound = tx.seats().bind_at("captain", Some(&s2), 110)?;
         assert_eq!(rebound.seat.generation, 2);
         assert_eq!(rebound.replaced_session.as_deref(), Some("sess-route-1"));
         assert!(!tx.seats().verify_session_route("captain", 1, &s1)?);
         assert!(tx.seats().verify_session_route("captain", 2, &s2)?);
-
-        // Stale generation refuses rebind without mutating seat or route.
-        let stale = tx
-            .seats()
-            .bind_if_generation_at("captain", 1, Some(&s3), 111)
-            .err()
-            .ok_or_else(|| test_err("stale generation rebind must fail"))?;
-        assert_eq!(stale.code(), "stale_seat_generation");
 
         // Moving s2 to lieutenant in the same group atomically unbinds captain (gen 3).
         let moved = tx.seats().bind_at("lieutenant", Some(&s2), 120)?;

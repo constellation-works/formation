@@ -1388,7 +1388,7 @@ fn rebinding_or_unbinding_a_recently_active_seat_resets_seen_and_preserves_same_
     assert!(
         group
             .hook_waiter()
-            .holds_lease(same_seat, 1, &same_sid, now)
+            .holds_lease_for_generation(same_seat, 1, 1, &same_sid, now)
             .unwrap()
     );
     let history = group.seats().history(same_seat).unwrap();

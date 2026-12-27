@@ -23,8 +23,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::contract::handoff::{
-    ArchivedHandoffGap, HandoffArchive, HandoffDraft, HandoffTarget, OpeningPredecessor,
-    WriteHandoff,
+    ArchivedHandoffGap, HandoffArchive, HandoffDraft, OpeningPredecessor, WriteHandoff,
 };
 use crate::contract::{
     BeginSeatStart, CloseGroup, ConfirmSeatStart, GROUP_FORMAT_VERSION, GroupChange,
@@ -302,14 +301,6 @@ impl<'a> GroupSnapshot<'a> {
             return Ok(Vec::new());
         }
         handoff::drafts(self.conn, self.group_id())
-    }
-
-    /// Historical revisions of one report in this group, oldest first.
-    pub fn handoff_history(&self, target: &HandoffTarget) -> Result<Vec<HandoffDraft>, Error> {
-        if !self.has_handoff {
-            return Ok(Vec::new());
-        }
-        handoff::history(self.conn, self.group_id(), target)
     }
 
     /// Frozen handoff if the group closed after filing at least one report.
@@ -908,23 +899,6 @@ impl HomeGroupRead<'_> {
     /// List all versioned groups stored in this home in ascending open-time and ID order.
     pub fn list(&self) -> Result<Vec<GroupRecord>, Error> {
         load_all_records(self.conn)
-    }
-
-    /// Look up the group bound to `attempt`, if any.
-    pub fn by_opening_attempt(
-        &self,
-        attempt: &OpeningAttempt,
-    ) -> Result<Option<GroupRecord>, Error> {
-        let Some(entry) = load_opening_attempt(self.conn, attempt)? else {
-            return Ok(None);
-        };
-        let record = load_record_by_id(self.conn, &entry.group_id)?.ok_or_else(|| {
-            Failure::HomeCorrupt(format!(
-                "opening attempt {} references missing group {}",
-                entry.attempt, entry.group_id
-            ))
-        })?;
-        Ok(Some(record))
     }
 
     /// Read the immutable opening-attempt record bound to `attempt`, if any.
