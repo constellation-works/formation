@@ -481,6 +481,17 @@ pub(crate) fn view_snapshot(
     })
 }
 
+fn check_not_closed(record: &GroupRecord) -> Result<(), cw_base::Error> {
+    if matches!(record.lifecycle, GroupLifecycle::Closed(_)) {
+        return Err(GuardFailure::Refused(
+            "group_state",
+            format!("group `{}` is closed", record.id),
+        )
+        .into());
+    }
+    Ok(())
+}
+
 fn check_assignable(record: &GroupRecord, kind: AssignableKind) -> Result<(), cw_base::Error> {
     let id = &record.id;
     let message = match (&record.lifecycle, kind) {
@@ -497,7 +508,7 @@ fn check_assignable(record: &GroupRecord, kind: AssignableKind) -> Result<(), cw
             record.revision
         ),
         (GroupLifecycle::Closed(_), AssignableKind::Seat | AssignableKind::Unit) => {
-            format!("group `{id}` is closed")
+            return check_not_closed(record);
         }
         (GroupLifecycle::Closed(_), AssignableKind::Staffing) => format!("group {id} is closed"),
     };

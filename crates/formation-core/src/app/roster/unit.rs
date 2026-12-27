@@ -14,7 +14,7 @@ use formation_store::contract::roster::{
     GENERAL, PlanPrivate, PlanUnit, PlatoonMode, PlatoonPlan, Rank, UnitKind,
 };
 use formation_store::contract::{
-    ArtifactId, ArtifactStatus, AuditInput, GroupChangeKind, GroupLifecycle, GroupSeatState,
+    ArtifactId, ArtifactStatus, AuditInput, GroupChangeKind, GroupSeatState,
     GroupUnitPrivateRecord, GroupUnitRecord, GroupUpdate, NewGroupUnit, NewGroupUnitPrivate,
     NewSeatStart, PinnedDuty, PrivateStatus, RequestState, RetireGroupUnit, SeatStart,
     UpdateGroupUnit, UpdateGroupUnitPrivate, rfc3339,
@@ -29,8 +29,8 @@ use super::plan::{self, ExpandedPlan, ExpandedPrivate, ExpandedUnit};
 use super::seat::guard_start_in_flight;
 use super::staffing::{DutyPin, start_action, start_view};
 use super::{
-    AssignableKind, authorize_structural, check_assignable, occupied_obligations, retired_set_tx,
-    validate_optional_text, validate_seat_id, validate_unit_id,
+    AssignableKind, authorize_structural, check_assignable, check_not_closed, occupied_obligations,
+    retired_set_tx, validate_optional_text, validate_seat_id, validate_unit_id,
 };
 use crate::app::duty;
 use crate::composition;
@@ -427,11 +427,7 @@ pub(super) fn retire(ctx: &Ctx<'_>, request: RetireUnitRequest) -> Result<UnitRe
         let snapshot = store.read_compat()?;
         let group = snapshot.group(&group_id)?;
         let record = group.record();
-        if matches!(record.lifecycle, GroupLifecycle::Closed(_)) {
-            return Err(
-                Failure::Refused("group_state", format!("group `{group_id}` is closed")).into(),
-            );
-        }
+        check_not_closed(record)?;
         let roster = group.roster().seats()?;
         let _ = authorize_structural(
             session.as_ref(),
@@ -476,11 +472,7 @@ pub(super) fn retire(ctx: &Ctx<'_>, request: RetireUnitRequest) -> Result<UnitRe
             .groups()
             .get(&group_id)?
             .ok_or_else(|| Failure::GroupNotFound(group_id.to_string()))?;
-        if matches!(record.lifecycle, GroupLifecycle::Closed(_)) {
-            return Err(
-                Failure::Refused("group_state", format!("group `{group_id}` is closed")).into(),
-            );
-        }
+        check_not_closed(&record)?;
         let group = tx.group(&group_id)?;
         let roster = group.roster().seats()?;
         let actor = authorize_structural(
