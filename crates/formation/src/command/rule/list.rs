@@ -40,8 +40,7 @@ pub(super) struct List {
     pub(super) json: bool,
 }
 
-pub(super) fn run(env: &Env, args: List) -> ExitCode {
-    let mode = output::resolve_mode(args.json);
+pub(super) fn run(env: &Env, args: List, mode: output::Mode) -> ExitCode {
     let (workspace, about) = (args.workspace.clone(), args.about.clone());
     let filter = output::RuleFilter {
         workspace: workspace.as_deref(),

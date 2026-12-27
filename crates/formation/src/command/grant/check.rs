@@ -30,15 +30,11 @@ pub(super) struct Check {
     pub(super) json: bool,
 }
 
-pub(super) fn run(env: &Env, args: Check) -> ExitCode {
+pub(super) fn run(env: &Env, args: Check, mode: output::Mode) -> ExitCode {
     let cmd = grant::Command::Check {
         seat: args.seat,
         class: args.class,
         workspace: args.workspace,
     };
-    let mode = output::resolve_mode(args.json);
-    grant::exec(env, cmd, |result| match result {
-        Ok(out) => output::grant_write(&out, mode),
-        Err(error) => output::grant_refusal(&error, mode),
-    })
+    super::exec_write(env, cmd, mode)
 }

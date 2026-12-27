@@ -134,15 +134,8 @@ impl<'a> Payload<'a> {
     }
 }
 
-/// Select the rendering of a request result.
-#[derive(Clone, Copy)]
-pub(crate) enum Format {
-    Human,
-    Json,
-}
-
-pub(crate) fn write(result: Result<Outcome, Error>, format: Format) -> ExitCode {
-    let json = matches!(format, Format::Json);
+pub(crate) fn write(result: Result<Outcome, Error>, mode: Mode) -> ExitCode {
+    let json = mode == Mode::Json;
     match result {
         Ok(Outcome::Record(record)) => {
             let payload = Payload::new(&record);
