@@ -14,6 +14,15 @@ pub(crate) enum Failure {
     Query(#[from] cw_sqlite::rusqlite::Error),
     #[error("group not found: {}; run `formation group list` to see groups", .0.display())]
     RoomNotFound(PathBuf),
+    #[error(
+        "cannot read legacy groups: {source}; put a plain private directory (mode 700) back at {}",
+        path.display()
+    )]
+    RoomsDir {
+        path: PathBuf,
+        #[source]
+        source: cw_fs::Error,
+    },
     #[error("the database path must be valid UTF-8")]
     DatabasePath,
     #[error("formation home store not found: {}", .0.display())]
@@ -129,7 +138,9 @@ pub(crate) enum Failure {
 impl From<Failure> for Error {
     fn from(error: Failure) -> Self {
         let (kind, code) = match &error {
-            Failure::File(source) => (source.kind(), "mail_file"),
+            Failure::File(source) | Failure::RoomsDir { source, .. } => {
+                (source.kind(), "mail_file")
+            }
             Failure::Database(source) => (source.kind(), "mail_database"),
             Failure::Query(_) => (Kind::Io, "mail_query"),
             Failure::RoomNotFound(_) => (Kind::NotFound, "room_not_found"),

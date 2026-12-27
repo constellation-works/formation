@@ -501,6 +501,14 @@ pub(crate) fn create_home_store(env: &Env) -> Result<HomeStore, Error> {
     HomeStore::create(&formation_home(env)?)
 }
 
+/// `<home>/rooms`, which holds the legacy rooms. Every reader that finds a room by name comes
+/// through here, so all refuse a linked, foreign or shared directory alike. It may be absent.
+fn rooms_dir(env: &Env) -> Result<PathBuf, Error> {
+    let rooms = formation_home(env)?.join("rooms");
+    Store::check_rooms(&rooms)?;
+    Ok(rooms)
+}
+
 /// Whether `<home>/rooms/<name>` holds a legacy room.
 pub(crate) fn legacy_room_exists(env: &Env, name: &str) -> Result<bool, Error> {
     Ok(legacy_room(env, name)?.is_some())
@@ -508,7 +516,7 @@ pub(crate) fn legacy_room_exists(env: &Env, name: &str) -> Result<bool, Error> {
 
 /// The store at `<home>/rooms/<name>`, if there is one.
 pub(crate) fn legacy_room(env: &Env, name: &str) -> Result<Option<Store>, Error> {
-    match Store::open(&formation_home(env)?.join("rooms").join(name)) {
+    match Store::open(&rooms_dir(env)?.join(name)) {
         Ok(store) => Ok(Some(store)),
         Err(error) if error.kind() == Kind::NotFound => Ok(None),
         Err(error) => Err(error),
@@ -517,7 +525,7 @@ pub(crate) fn legacy_room(env: &Env, name: &str) -> Result<Option<Store>, Error>
 
 /// Check the closure of a named compatibility room without opening it for writes.
 pub(crate) fn legacy_room_closed(env: &Env, id: &GroupId) -> Result<Option<bool>, Error> {
-    let path = formation_home(env)?.join("rooms").join(id.as_str());
+    let path = rooms_dir(env)?.join(id.as_str());
     let store = match Store::open(&path) {
         Ok(store) => store,
         Err(error) if error.kind() == Kind::NotFound => return Ok(None),
@@ -635,7 +643,7 @@ pub(crate) fn compose_named_home_group(
 }
 
 pub(crate) fn discover_rooms(env: &Env) -> Result<Vec<DiscoveredRoom>, Error> {
-    let home = formation_home(env)?.join("rooms");
+    let home = rooms_dir(env)?;
     Store::room_names(&home)?
         .into_iter()
         .map(|name| {
@@ -905,7 +913,7 @@ fn parse_room_spec(env: &Env, raw: &str) -> Result<ResolvedRoom, Error> {
     }
 
     validate_identifier(raw, ComposeError::InvalidRoom)?;
-    let path = formation_home(env)?.join("rooms").join(raw);
+    let path = rooms_dir(env)?.join(raw);
     Ok(ResolvedRoom {
         path,
         record: raw.to_owned(),

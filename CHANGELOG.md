@@ -29,6 +29,9 @@
 
 ### Fixed
 
+- Every command that looks up an old closed group by name refuses a `rooms` folder that is a link,
+  belongs to another account or is open to other accounts, with one message that names the folder.
+  Before, `group list` and `group show` refused and the other lists read through it.
 - `request list` keeps `SETTLED BY` and `CHOICE` for a relayed answer at 100 and 120 columns.
   `SETTLED BY` is cut to fit, as `ASK` is, so the long `general, relayed by <seat>` value no
   longer pushes both columns out of the table. `request show` and JSON print it in full.

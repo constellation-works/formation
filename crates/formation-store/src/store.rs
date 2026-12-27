@@ -38,6 +38,18 @@ impl Store {
         })
     }
 
+    /// Refuse a `rooms` directory that is not a plain private one. An absent one passes.
+    pub fn check_rooms(rooms: &Path) -> Result<(), Error> {
+        match cw_fs::inspect_dir(rooms) {
+            Ok(_) => Ok(()),
+            Err(source) => Err(Failure::RoomsDir {
+                path: rooms.to_owned(),
+                source,
+            }
+            .into()),
+        }
+    }
+
     /// List room directory entries under the supplied rooms root without creating it.
     pub fn room_names(rooms: &Path) -> Result<Vec<String>, Error> {
         cw_fs::list(rooms).map_err(|error| Failure::from(error).into())

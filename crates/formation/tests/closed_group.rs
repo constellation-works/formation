@@ -68,6 +68,18 @@ const WRITERS: &[&[&str]] = &[
     &["watch", "stop"],
 ];
 
+const READERS: &[&[&str]] = &[
+    &["mail", "log", "--as", "demo-capt"],
+    &["mail", "sent", "--as", "demo-capt"],
+    &["watch", "list", "--as", "demo-capt"],
+    &["status", "--as", "demo-capt"],
+    &["group", "handoff"],
+    &["group", "show"],
+    &["request", "list"],
+    &["grant", "list"],
+    &["rule", "list"],
+];
+
 type Files = BTreeMap<PathBuf, (u32, Vec<u8>)>;
 
 struct Home(TempRoot);
@@ -234,6 +246,57 @@ fn an_open_request_carries_out_of_a_closed_legacy_group_and_leaves_it_unchanged(
     }
 }
 
+/// Every reader refuses a `rooms` directory that is a link or open to others, with one message
+/// that names it, and reads again once a plain private directory is back.
+#[test]
+fn every_reader_refuses_a_rooms_directory_that_is_not_plain_and_private() {
+    let home = Home::closed(true);
+    let rooms = home.room("old").parent().unwrap().to_owned();
+    let moved = rooms.with_file_name("moved");
+    let mode = |mode| fs::set_permissions(&rooms, fs::Permissions::from_mode(mode)).unwrap();
+    let readers: Vec<Vec<&str>> = READERS
+        .iter()
+        .chain(&[
+            &["roster", "list"][..],
+            &["roster", "show", "demo-capt"],
+            &["mail", "inbox", "--as", "demo-capt"],
+            &["mail", "who", "--as", "demo-capt"],
+        ])
+        .map(|args| [*args, &["--group", "old"]].concat())
+        .chain([vec!["group", "list"]])
+        .collect();
+    let refused = || {
+        let mut messages: Vec<String> = Vec::new();
+        for args in &readers {
+            let out = home.run("json", args, b"");
+            assert_eq!(out.status.code(), Some(1), "{args:?}: {out:?}");
+            let answer: Value = serde_json::from_slice(&out.stderr).unwrap();
+            assert_eq!(answer["code"], "mail_file", "{args:?}: {answer}");
+            messages.push(answer["error"].as_str().unwrap().to_owned());
+        }
+        messages.dedup();
+        assert_eq!(messages.len(), 1, "{messages:?}");
+        let back = format!(
+            "put a plain private directory (mode 700) back at {}",
+            rooms.display()
+        );
+        assert!(messages[0].ends_with(&back), "{messages:?}");
+    };
+
+    fs::rename(&rooms, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, &rooms).unwrap();
+    refused();
+    fs::remove_file(&rooms).unwrap();
+    fs::rename(&moved, &rooms).unwrap();
+    mode(0o755);
+    refused();
+    mode(0o700);
+    for args in &readers {
+        let out = home.run("json", args, b"");
+        assert!(out.status.success(), "{args:?}: {out:?}");
+    }
+}
+
 fn assert_reads_and_refusals(home: &Home) {
     let old = home.room("old");
     let before = files(&old);
@@ -328,18 +391,8 @@ fn assert_reads_and_refusals(home: &Home) {
     assert_eq!(who["seats"][2]["unacknowledged"], 1, "{who}");
     assert_eq!(who["seats"][2]["held"], false, "{who}");
     assert_eq!(who["seats"][2]["recipient_state"], "away", "{who}");
-    for args in [
-        &["mail", "log", "--as", "demo-capt"][..],
-        &["mail", "sent", "--as", "demo-capt"],
-        &["watch", "list", "--as", "demo-capt"],
-        &["status", "--as", "demo-capt"],
-        &["group", "handoff"],
-        &["group", "show"],
-        &["request", "list"],
-        &["grant", "list"],
-        &["rule", "list"],
-    ] {
-        let command = [args, &["--group", "old"]].concat();
+    for args in READERS {
+        let command = [*args, &["--group", "old"]].concat();
         let out = home.run("json", &command, b"");
         assert!(out.status.success(), "{args:?}: {out:?}");
         assert!(files(&old) == before, "{args:?} changed the closed group");
