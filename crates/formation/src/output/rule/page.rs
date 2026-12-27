@@ -235,6 +235,9 @@ impl<T: Copy + PartialEq> Trait<T> {
     }
 }
 
+/// The seat that recorded a rule for the general, and the seat that retired it for him.
+type Relay<'a> = (Option<&'a str>, Option<&'a str>);
+
 struct Traits<'a> {
     origin: Trait<&'a str>,
     /// Left out for one seat, whose rules all bind it.
@@ -244,9 +247,6 @@ struct Traits<'a> {
     /// Which seats recorded and retired each rule for the general.
     relay: Trait<Relay<'a>>,
 }
-
-/// The seat that recorded a rule for the general, and the seat that retired it for him.
-type Relay<'a> = (Option<&'a str>, Option<&'a str>);
 
 impl<'a> Traits<'a> {
     fn of(page: &'a Page<'a>) -> Self {
