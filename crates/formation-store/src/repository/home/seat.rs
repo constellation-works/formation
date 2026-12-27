@@ -201,25 +201,6 @@ impl GroupSeatsRead<'_> {
         rows.into_iter().map(validate_raw_history).collect()
     }
 
-    /// Current idle Codex binding in this group when no wake has been requested yet.
-    pub fn idle_codex(&self, name: &str) -> Result<Option<SessionId>, Error> {
-        if !self.available {
-            return Ok(None);
-        }
-        self.conn
-            .query_row(
-                "SELECT session_id FROM group_seat
-                  WHERE group_id = ?1 AND name = ?2 AND retired_at IS NULL
-                    AND session_id IS NOT NULL AND hook_provider = 'codex'
-                    AND hook_busy = 0 AND wake_requested = 0",
-                params![self.group_id.as_str(), name],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()
-            .map(|session| session.and_then(|id| SessionId::try_new(id).ok()))
-            .map_err(error::sql)
-    }
-
     /// All seat names recorded in this group, ordered alphabetically.
     pub fn names(&self) -> Result<Vec<String>, Error> {
         if !self.available {
@@ -314,25 +295,6 @@ impl GroupSeats<'_> {
         )
     }
 
-    /// Verify that `name` exists, is active (not retired) and matches `expected_generation`.
-    pub fn verify_generation(
-        &self,
-        name: &str,
-        expected_generation: u64,
-    ) -> Result<GroupSeatState, Error> {
-        verify_generation(self.conn, self.group_id, name, expected_generation)
-    }
-
-    /// Verify that `name` is active, matches `expected_generation` and is bound to `session`.
-    pub fn verify_occupant(
-        &self,
-        name: &str,
-        expected_generation: u64,
-        session: &SessionId,
-    ) -> Result<GroupSeatState, Error> {
-        verify_occupant(self.conn, self.group_id, name, expected_generation, session)
-    }
-
     /// Bind or rebind a seat in this group to an optional host session.
     ///
     /// Refuses retired seats and refuses to steal a session bound in another group. Idempotent
@@ -351,37 +313,6 @@ impl GroupSeats<'_> {
         at: i64,
     ) -> Result<SeatBindResult, Error> {
         bind_seat(self.conn, self.group_id, name, None, session, None, at)
-    }
-
-    /// Conditionally rebind or unbind an existing active seat only when its occupant generation
-    /// still equals `expected_generation`.
-    pub fn bind_if_generation(
-        &self,
-        name: &str,
-        expected_generation: u64,
-        session: Option<&SessionId>,
-    ) -> Result<SeatBindResult, Error> {
-        self.bind_if_generation_at(name, expected_generation, session, 0)
-    }
-
-    /// Conditionally rebind or unbind an existing active seat against `expected_generation` with
-    /// an explicit history timestamp.
-    pub fn bind_if_generation_at(
-        &self,
-        name: &str,
-        expected_generation: u64,
-        session: Option<&SessionId>,
-        at: i64,
-    ) -> Result<SeatBindResult, Error> {
-        bind_seat(
-            self.conn,
-            self.group_id,
-            name,
-            Some(expected_generation),
-            session,
-            None,
-            at,
-        )
     }
 
     /// Retire an active seat against `expected_generation`, clearing its indexed route, session,
@@ -501,35 +432,6 @@ impl GroupSeats<'_> {
         })
     }
 
-    /// Record a hook lifecycle event only for a session currently bound inside this group.
-    pub fn mark_hook(
-        &self,
-        session: &SessionId,
-        provider: HookProvider,
-        busy: bool,
-    ) -> Result<bool, Error> {
-        self.conn
-            .execute(
-                "UPDATE group_seat
-                    SET hook_provider = ?3,
-                        hook_busy = ?4,
-                        wake_requested = CASE
-                            WHEN hook_provider = ?3 AND hook_busy = 0 AND ?4 = 0
-                            THEN wake_requested
-                            ELSE 0
-                        END
-                  WHERE group_id = ?1 AND session_id = ?2 AND retired_at IS NULL",
-                params![
-                    self.group_id.as_str(),
-                    session.as_str(),
-                    provider_wire(provider),
-                    busy,
-                ],
-            )
-            .map(|affected| affected == 1)
-            .map_err(error::sql)
-    }
-
     /// Record a hook lifecycle event only when `(name, expected_generation, session)` still holds
     /// in both the seat record and the indexed session route.
     pub fn mark_hook_for_generation(
@@ -590,20 +492,6 @@ impl GroupSeats<'_> {
         Ok(())
     }
 
-    /// Reserve one Codex wake in this group if the observed binding is still current and idle.
-    pub fn claim_codex_wake(&self, name: &str, session: &SessionId) -> Result<bool, Error> {
-        self.conn
-            .execute(
-                "UPDATE group_seat SET wake_requested = 1
-                  WHERE group_id = ?1 AND name = ?2 AND session_id = ?3
-                    AND retired_at IS NULL AND hook_provider = 'codex'
-                    AND hook_busy = 0 AND wake_requested = 0",
-                params![self.group_id.as_str(), name, session.as_str()],
-            )
-            .map(|affected| affected == 1)
-            .map_err(error::sql)
-    }
-
     /// Reserve one Codex wake only when `(name, expected_generation, session)` is still current.
     pub fn claim_codex_wake_for_generation(
         &self,
@@ -640,30 +528,6 @@ impl GroupSeats<'_> {
             )
             .map(|affected| affected == 1)
             .map_err(error::sql)
-    }
-
-    /// Refresh presence only when `name` is still at `expected_generation`.
-    pub fn touch_for_generation(
-        &self,
-        name: &str,
-        expected_generation: u64,
-        now: i64,
-    ) -> Result<(), Error> {
-        let _ = verify_generation(self.conn, self.group_id, name, expected_generation)?;
-        self.conn
-            .execute(
-                "UPDATE group_seat SET seen = ?4
-                  WHERE group_id = ?1 AND name = ?2 AND generation = ?3
-                    AND retired_at IS NULL",
-                params![
-                    self.group_id.as_str(),
-                    name,
-                    generation_to_sql(expected_generation)?,
-                    now,
-                ],
-            )
-            .map_err(error::sql)?;
-        Ok(())
     }
 
     /// Refresh presence only when `(name, expected_generation, session)` still matches the active

@@ -31,25 +31,6 @@ pub(super) fn drafts(conn: &Connection, group: &GroupId) -> Result<Vec<HandoffDr
     rows.map(|row| decode(&row.map_err(error::sql)?)).collect()
 }
 
-pub(super) fn history(
-    conn: &Connection,
-    group: &GroupId,
-    target: &HandoffTarget,
-) -> Result<Vec<HandoffDraft>, Error> {
-    let mut query = conn
-        .prepare(
-            "SELECT draft FROM group_handoff_draft
-              WHERE group_id = ?1 AND unit_id = ?2 ORDER BY revision",
-        )
-        .map_err(error::sql)?;
-    let rows = query
-        .query_map(params![group.as_str(), unit_key(target)?], |row| {
-            row.get::<_, String>(0)
-        })
-        .map_err(error::sql)?;
-    rows.map(|row| decode(&row.map_err(error::sql)?)).collect()
-}
-
 pub(super) fn archive(conn: &Connection, group: &GroupId) -> Result<Option<HandoffArchive>, Error> {
     conn.query_row(
         "SELECT archive FROM group_handoff_archive WHERE group_id = ?1",

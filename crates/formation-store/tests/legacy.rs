@@ -458,7 +458,7 @@ fn upgrade_v1_home_database_preserves_groups_and_enables_coordination_tables()
     assert!(
         !group_snap
             .hook_waiter()
-            .holds_lease("captain", 1, &session, 100)?
+            .holds_lease_for_generation("captain", 1, 1, &session, 100)?
     );
     drop(snap);
 
