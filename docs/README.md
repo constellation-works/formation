@@ -4,14 +4,14 @@ summary: Find Formation documentation by subject, from installation to design.
 reader: a reader new to Formation looking for the right page
 question: where do I find the Formation page for a subject?
 created_date: 2026-12-10
-updated_date: 2026-12-23
+updated_date: 2026-12-27
 ---
 
 # Documentation
 
 Find the Formation page you need by subject below.
 
-Visit the [Formation project website](https://formation.constellation-works.com) for the published usage guide.
+Visit the [Formation project website](https://formation.constellation-works.com) for the published usage guide. It currently serves v0.4.0; read [Using Formation](usage.md) for current commands.
 
 ## Installing and updating
 
@@ -22,8 +22,8 @@ Visit the [Formation project website](https://formation.constellation-works.com)
 - [Run your first shift](first-shift.md): learn what a shift is, who the seats are and what to type.
 - [Open a shift](usage.md#running-a-shift): start a period of coordinated work from a chat.
 - [See what is happening](usage.md#group-status): inspect the roster, inbox and requests.
-- [Seat cards](usage.md#managing-seats): read a seat's briefing or file lines for a seat.
-- [End a shift](usage.md#running-a-shift): ask the sessions to close out and leave handoffs.
+- [Seat briefs](usage.md#managing-seats): read a seat's brief or file lines for a seat.
+- [End a shift](usage.md#running-a-shift): close the group or one platoon with `formation-complete`; see [closing a group](usage.md#closing-a-group) for reconciliation and closing.
 
 ## Mail
 
