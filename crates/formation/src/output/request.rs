@@ -374,9 +374,11 @@ fn write_rows(out: &mut impl Write, records: &[Payload<'_>], by_chief: bool) -> 
     Ok(())
 }
 
-/// `CHIEF`, when present, is never left out: it says whose chat holds the context. `ASK` and
-/// `LIMIT` are cut to fit. While prose would be too narrow to read, the kit leaves out
-/// `OPTIONS`, then `RECOMMEND`, then `GRANT`, then `LIMIT`; `request show` prints all of them.
+/// `CHIEF`, when present, is never left out: it says whose chat holds the context. `ASK`,
+/// `SETTLED BY` and `LIMIT` are cut to fit; `request show` and `--json` print each in full. A
+/// relayed `SETTLED BY` is long, so it is cut rather than leaving `CHOICE` out with it. While
+/// prose would be too narrow to read, the kit leaves out `OPTIONS`, then `RECOMMEND`, then
+/// `GRANT`, then `LIMIT`; `request show` prints all of them.
 fn request_table(records: &[Payload<'_>], by_chief: bool) -> Table {
     let mut columns: Vec<Column> = vec![
         Column::new("ID"),
@@ -386,7 +388,7 @@ fn request_table(records: &[Payload<'_>], by_chief: bool) -> Table {
         Column::new("ASK").truncatable(),
         Column::new("OPTIONS").optional(1),
         Column::new("RECOMMEND").optional(2),
-        Column::new("SETTLED BY"),
+        Column::new("SETTLED BY").truncatable(),
         Column::new("CHOICE"),
         Column::new("GRANT").right().optional(3),
         Column::new("LIMIT").truncatable().optional(4),

@@ -27,6 +27,12 @@
 - Error messages, and the paths and names that `init`, `update` and `rule` print, show line
   separators and text-direction marks as visible escapes, as they do control characters.
 
+### Fixed
+
+- `request list` keeps `SETTLED BY` and `CHOICE` for a relayed answer at 100 and 120 columns.
+  `SETTLED BY` is cut to fit, as `ASK` is, so the long `general, relayed by <seat>` value no
+  longer pushes both columns out of the table. `request show` and JSON print it in full.
+
 ## 0.7.0 - 2026-12-22
 
 Formation has one command line. A shift runs as a **group** in one database per home, and
