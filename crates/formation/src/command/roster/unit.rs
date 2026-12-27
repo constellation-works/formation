@@ -548,8 +548,8 @@ fn run_update(env: &Env, global: &GlobalOptions, args: Update) -> ExitCode {
         id: args.id,
         mode: args.mode.into(),
         receipt_revision: args.receipt,
-        accept: args.accept,
         receipt,
+        accept: args.accept,
     });
     roster::exec(&env, command, |result| output::roster_result(result, mode))
 }
