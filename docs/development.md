@@ -4,7 +4,7 @@ summary: The one command to run before handoff, and what to run after a change t
 reader: a contributor who is about to hand off a change to Formation
 question: what must I run before handoff, and what else does my kind of change need?
 created_date: 2026-11-24
-updated_date: 2026-12-19
+updated_date: 2026-12-27
 last_validated: 2026-12-12
 ---
 
@@ -66,7 +66,7 @@ See [What CI adds](#what-ci-adds) for hosted check selection.
 
 `structure` runs these checks:
 
-- The architecture unit map matches the crates.
+- The architecture unit map matches the crates, and each unit's production code imports only the units and external crates its `may import` sentence names.
 - Crate dependencies follow the direction in [ARCHITECTURE.md](../ARCHITECTURE.md).
 - Every unit-test module is reachable.
 - The terminal guard confirms which code owns standard output.

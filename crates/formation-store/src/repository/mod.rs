@@ -9,6 +9,7 @@ mod grant;
 pub(crate) mod group;
 mod handoff;
 pub(crate) mod home;
+pub(crate) mod home_db;
 mod message;
 mod request;
 pub(crate) mod room;

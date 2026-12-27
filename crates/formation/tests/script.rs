@@ -642,6 +642,53 @@ fn check_architecture_map_rejects_a_comment_that_differs_from_its_sentence() {
 }
 
 #[test]
+fn check_architecture_map_rejects_a_unit_that_imports_a_unit_its_sentence_omits() {
+    let map = "## `demo` - demo crate\n\n\
+               | Unit | Ownership and allowed imports |\n| --- | --- |\n\
+               | `driver/` | Owns the driver and may import nothing. |\n\
+               | `store.rs` | Owns the store and may import `driver`. |\n";
+    // Each row is what `driver/` adds below its comment, and whether that reaches `store`.
+    for (body, rejected) in [
+        ("use crate::store::Store;\n", true),
+        (
+            "use crate::{\n    store::{self, Store as Other},\n};\n",
+            true,
+        ),
+        ("fn open(_: crate::store::Store) {}\n", true),
+        ("fn open(_: super::store::Store) {}\n", true),
+        // The crate root takes `Store` from `store`.
+        ("use crate::Store;\n", true),
+        ("#[cfg(test)]\nuse crate::store::Store;\n", false),
+        ("// crate::store::Store is only mentioned here.\n", false),
+    ] {
+        let driver = format!("//! Owns the driver and may import nothing.\n{body}");
+        let out = architecture_map_over(
+            "",
+            &[
+                (
+                    "crates/demo/src/lib.rs",
+                    "//! The demo crate.\nmod driver;\nmod store;\npub use store::Store;\n",
+                ),
+                ("crates/demo/src/driver/mod.rs", &driver),
+                (
+                    "crates/demo/src/store.rs",
+                    "//! Owns the store and may import driver.\nuse crate::driver;\n\
+                     pub struct Store;\n",
+                ),
+            ],
+            map,
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.success(), !rejected, "{body}: {stderr}");
+        assert_eq!(
+            stderr.contains("unit 'driver' imports unit `store` in"),
+            rejected,
+            "{body}: {stderr}"
+        );
+    }
+}
+
+#[test]
 fn check_architecture_map_ignores_std_time_comments_and_test_only_imports() {
     let files = [
         (

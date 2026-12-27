@@ -226,6 +226,25 @@ fn unversioned_room_read_requires_private_mode_and_exposes_seats_and_pending_mai
     Ok(())
 }
 
+/// A cleanly closed room has no write-ahead log and is opened as immutable, where SQLite follows
+/// no symbolic link, so a linked ancestor (as `/var` is on macOS) has to be resolved first.
+#[test]
+fn a_clean_closed_room_reads_through_a_linked_ancestor() -> Result<(), Box<dyn std::error::Error>> {
+    let root = cw_testkit::TempRoot::new("FORMATION")?;
+    let real = root.path().join("real");
+    let _ = seed_room(
+        &real.join("room"),
+        "INSERT INTO seats (name, session_id, seen) VALUES ('captain', NULL, 0);",
+    )?;
+    let alias = root.path().join("alias");
+    std::os::unix::fs::symlink(&real, &alias)?;
+    assert!(!real.join("room/inbox.sqlite3-wal").exists());
+
+    let snapshot = Store::open(&alias.join("room"))?.read_compat()?;
+    assert_eq!(snapshot.seats().names()?, ["admiral", "captain"]);
+    Ok(())
+}
+
 #[test]
 fn new_room_tables_have_singular_names() -> Result<(), Box<dyn std::error::Error>> {
     let root = cw_testkit::TempRoot::new("FORMATION")?;

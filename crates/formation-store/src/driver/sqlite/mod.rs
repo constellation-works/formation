@@ -25,10 +25,10 @@ pub(crate) fn open_home(root: &Path, lock_wait: Duration) -> cw_sqlite::Db {
 /// Open the database at `path` as one that never changes, inside a read transaction.
 ///
 /// SQLite then opens the main file alone, read-only and without a lock: it creates no `-wal` or
-/// `-shm` and ignores one that exists. Use it only where no process writes the database.
+/// `-shm` and ignores one that exists. Use it only where no process writes the database. `path`
+/// must already be resolved, because SQLite is told to follow no symbolic link.
 pub(crate) fn open_immutable(path: &Path) -> Result<Connection, Error> {
-    let real = crate::repository::scaffold::canonical(path)?;
-    let path = real.to_str().ok_or(Failure::DatabasePath)?;
+    let path = path.to_str().ok_or(Failure::DatabasePath)?;
     let mut uri = String::from("file:");
     for byte in path.bytes() {
         if byte.is_ascii_alphanumeric() || b"/._-".contains(&byte) {

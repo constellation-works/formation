@@ -79,7 +79,7 @@ impl ConcurrentFixture {
             0o400
         );
         verify(
-            &self.home,
+            self.home.db(),
             &record.group_id,
             &record.artifact_id,
             ArtifactAccess::Operator,
@@ -182,7 +182,7 @@ fn full_disk_enospc_leaves_no_false_readiness_preserves_original_and_recovers_on
         read_back: &default_read_back,
         after_publish_before_commit: &|_| Ok(()),
     };
-    let err = save_with_hooks(&home, &request, &full_disk_hooks)
+    let err = save_with_hooks(home.db(), &request, &full_disk_hooks)
         .err()
         .ok_or("full disk must fail")?;
     assert_eq!(err.kind(), Kind::Io);
@@ -206,7 +206,7 @@ fn full_disk_enospc_leaves_no_false_readiness_preserves_original_and_recovers_on
 
     // Verification must refuse a non-ready artifact.
     let verify_err = verify(
-        &home,
+        home.db(),
         &group_id,
         &failed.artifact_id,
         ArtifactAccess::Operator,
@@ -216,7 +216,7 @@ fn full_disk_enospc_leaves_no_false_readiness_preserves_original_and_recovers_on
     assert_eq!(verify_err.kind(), Kind::Refused);
 
     // Retry after space is freed reconciles the same artifact_id to Ready.
-    let outcome = save(&home, &request)?;
+    let outcome = save(home.db(), &request)?;
     let SaveArtifactOutcome::Reconciled(ready) = outcome else {
         return Err("retry of failed intent must reconcile".into());
     };
@@ -279,7 +279,7 @@ fn interruption_after_publish_before_commit_reconciles_without_overwrite_or_fals
             .into())
         },
     };
-    let err = save_with_hooks(&home, &request, &crash_hooks)
+    let err = save_with_hooks(home.db(), &request, &crash_hooks)
         .err()
         .ok_or("interrupted commit must fail")?;
     assert!(published_id.get());
@@ -297,14 +297,14 @@ fn interruption_after_publish_before_commit_reconciles_without_overwrite_or_fals
     drop(snap);
 
     // Retry reconciles the already-published file without rewriting it and marks Ready.
-    let outcome = save(&home, &request)?;
+    let outcome = save(home.db(), &request)?;
     let SaveArtifactOutcome::Reconciled(ready) = outcome else {
         return Err("retry after interrupted commit must reconcile".into());
     };
     assert_eq!(ready.artifact_id, interrupted.artifact_id);
     assert_eq!(ready.status, ArtifactStatus::Ready);
     let verified = verify(
-        &home,
+        home.db(),
         &group_id,
         &ready.artifact_id,
         ArtifactAccess::Operator,
@@ -348,7 +348,7 @@ fn corrupt_read_back_during_save_never_marks_ready_or_deletes_original()
         read_back: &|_, _| Ok(b"corrupted bytes\n".to_vec()),
         after_publish_before_commit: &|_| Ok(()),
     };
-    let err = save_with_hooks(&home, &request, &corrupt_hooks)
+    let err = save_with_hooks(home.db(), &request, &corrupt_hooks)
         .err()
         .ok_or("corrupt read-back must fail")?;
     assert_eq!(err.kind(), Kind::Corrupt);
@@ -403,7 +403,7 @@ fn publish_race_lost_to_identical_peer_adopts_the_peer_file_without_failing_the_
         read_back: &default_read_back,
         after_publish_before_commit: &|_| Ok(()),
     };
-    let outcome = save_with_hooks(&fixture.home, &request, &hooks)?;
+    let outcome = save_with_hooks(fixture.home.db(), &request, &hooks)?;
     let (SaveArtifactOutcome::Created(record) | SaveArtifactOutcome::Reconciled(record)) = outcome;
     assert_eq!(record.status, ArtifactStatus::Ready);
     fixture.assert_ready_with_private_file()?;
@@ -425,7 +425,7 @@ fn publish_race_lost_to_a_different_peer_file_still_refuses_and_records_failure(
         read_back: &default_read_back,
         after_publish_before_commit: &|_| Ok(()),
     };
-    let err = save_with_hooks(&fixture.home, &request, &hooks)
+    let err = save_with_hooks(fixture.home.db(), &request, &hooks)
         .err()
         .ok_or("mismatching destination must be refused")?;
     assert_eq!(err.kind(), Kind::Refused);
@@ -449,7 +449,7 @@ fn publish_race_lost_to_a_0o600_foreign_file_refuses_without_narrowing_its_mode(
         read_back: &default_read_back,
         after_publish_before_commit: &|_| Ok(()),
     };
-    let err = save_with_hooks(&fixture.home, &request, &hooks)
+    let err = save_with_hooks(fixture.home.db(), &request, &hooks)
         .err()
         .ok_or("mismatching destination must be refused")?;
     assert_eq!(err.kind(), Kind::Refused);
@@ -474,7 +474,7 @@ fn publish_race_lost_to_an_identical_0o600_peer_file_narrows_it_to_0o400_after_v
         read_back: &default_read_back,
         after_publish_before_commit: &|_| Ok(()),
     };
-    let outcome = save_with_hooks(&fixture.home, &request, &hooks)?;
+    let outcome = save_with_hooks(fixture.home.db(), &request, &hooks)?;
     let (SaveArtifactOutcome::Created(record) | SaveArtifactOutcome::Reconciled(record)) = outcome;
     assert_eq!(record.status, ArtifactStatus::Ready);
     assert_eq!(fixture.dest_mode()?, 0o400);
@@ -502,7 +502,7 @@ fn fail_first_publish(fixture: &ConcurrentFixture) -> Result<(), Box<dyn std::er
         read_back: &default_read_back,
         after_publish_before_commit: &|_| Ok(()),
     };
-    let err = save_with_hooks(&fixture.home, &owned_request, &hooks)
+    let err = save_with_hooks(fixture.home.db(), &owned_request, &hooks)
         .err()
         .ok_or("full disk must fail")?;
     assert_eq!(err.kind(), Kind::Io);
@@ -522,7 +522,7 @@ fn preexisting_0o600_foreign_file_refuses_without_narrowing_its_mode_on_retry()
     assert_eq!(fixture.dest_mode()?, 0o600);
 
     let request = fixture.request();
-    let err = save(&fixture.home, &request)
+    let err = save(fixture.home.db(), &request)
         .err()
         .ok_or("mismatching destination must be refused")?;
     assert_eq!(err.kind(), Kind::Corrupt);
@@ -543,7 +543,7 @@ fn preexisting_identical_0o600_file_is_adopted_and_narrowed_to_0o400_on_retry()
     assert_eq!(fixture.dest_mode()?, 0o600);
 
     let request = fixture.request();
-    let outcome = save(&fixture.home, &request)?;
+    let outcome = save(fixture.home.db(), &request)?;
     let SaveArtifactOutcome::Reconciled(record) = outcome else {
         return Err("retry adopting the identical file must reconcile".into());
     };
@@ -579,7 +579,7 @@ fn non_conflict_publish_error_after_writing_matching_dest_propagates_and_stays_f
         read_back: &default_read_back,
         after_publish_before_commit: &|_| Ok(()),
     };
-    let err = save_with_hooks(&fixture.home, &request, &hooks)
+    let err = save_with_hooks(fixture.home.db(), &request, &hooks)
         .err()
         .ok_or("non-conflict publish error must propagate")?;
     assert_eq!(err.code(), "artifact_file");
@@ -613,7 +613,7 @@ fn non_conflict_publish_error_after_writing_foreign_dest_propagates_the_original
         read_back: &default_read_back,
         after_publish_before_commit: &|_| Ok(()),
     };
-    let err = save_with_hooks(&fixture.home, &request, &hooks)
+    let err = save_with_hooks(fixture.home.db(), &request, &hooks)
         .err()
         .ok_or("non-conflict publish error must propagate")?;
     assert_eq!(err.code(), "artifact_file");
@@ -635,11 +635,11 @@ fn commit_race_lost_to_identical_peer_reconciles_the_ready_record()
         publish_file: &default_publish_file,
         read_back: &default_read_back,
         after_publish_before_commit: &|_| {
-            peer_outcome.set(Some(save(&fixture.home, &request)?));
+            peer_outcome.set(Some(save(fixture.home.db(), &request)?));
             Ok(())
         },
     };
-    let outcome = save_with_hooks(&fixture.home, &request, &hooks)?;
+    let outcome = save_with_hooks(fixture.home.db(), &request, &hooks)?;
     let SaveArtifactOutcome::Reconciled(record) = outcome else {
         return Err("a caller that lost the commit race must reconcile".into());
     };
@@ -676,7 +676,7 @@ fn commit_after_a_peer_failed_the_shared_intent_makes_the_verified_file_ready()
             Ok(())
         },
     };
-    let outcome = save_with_hooks(&fixture.home, &request, &hooks)?;
+    let outcome = save_with_hooks(fixture.home.db(), &request, &hooks)?;
     assert!(matches!(outcome, SaveArtifactOutcome::Created(_)));
     fixture.assert_ready_with_private_file()?;
     Ok(())

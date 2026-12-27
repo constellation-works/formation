@@ -11,8 +11,9 @@ fi
 # a top-level module (`src/<name>.rs` or `src/<name>/`, `tests` and `bin`
 # excluded, the crate roots excluded) is neither a top-level entry of its
 # page's fenced file tree nor a code span `<name>.rs` / `<name>/`, when a
-# documented path does not exist, when a unit's production imports exceed its
-# `may import` sentence, or when a crate root or top-level module lacks a
+# documented path does not exist, when a unit's production imports (of external
+# crates, or of the crate's other units, directly or through a named crate-root
+# re-export) exceed its `may import` sentence, or when a crate root or top-level module lacks a
 # matching first-line `//!` doc comment. The crate list comes from
 # `cargo metadata`, so a new crate or module fails until the docs name it.
 # Needs cargo and python3.
@@ -223,9 +224,10 @@ elif readme_path.is_file():
                 err(f"docs/architecture/README.md does not link `{crate}.md` for crate '{crate}'")
 
 # Import sentences. A crate or unit sentence "may import ..." must name every
-# non-std crate its production code imports, and the unit's first-line `//!`
-# comment must state the same sentence. Units without a "may import" sentence
-# are not checked. A local module named like a dependency counts as an import.
+# non-std crate its production code imports, a unit sentence also every other
+# unit of the crate, and the unit's first-line `//!` comment must state the same
+# sentence. Units without a "may import" sentence are not checked. A local module
+# named like a dependency counts as an import.
 def strip_comments(text):
     text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
     return re.sub(r"(?m)//.*$", "", text)
@@ -261,6 +263,7 @@ CFG_TEST_MOD_RE = re.compile(
     r"#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;"
 )
 USE_RE = re.compile(r"(?m)^[ \t]*(?:pub(?:\([^)]*\))?\s+)?use\s+([^;]*);")
+INLINE_PATH_RE = re.compile(r"(?<![\w:$])(?:crate|super(?:::super)*)(?:::\w+)+")
 
 def production_files(root, crate_src):
     """Rust files under `root` that are not test-only modules."""
@@ -311,6 +314,83 @@ def imported_crates(files, deps):
                     used.setdefault(dep, path)
     return used
 
+def use_paths(tree):
+    """Every (segments, local name) a `use` tree names."""
+    tree = tree.strip()
+    brace = tree.find("{")
+    if brace < 0:
+        path, *alias = re.split(r"\s+as\s+", tree)
+        segments = [s for s in re.split(r"\s*::\s*", path) if s]
+        if not segments:
+            return []
+        named = segments[:-1] if segments[-1] == "self" else segments
+        return [(segments, alias[0] if alias else (named[-1] if named else "self"))]
+    prefix = [s for s in re.split(r"\s*::\s*", tree[:brace]) if s]
+    items = []
+    depth = 0
+    item = ""
+    for c in tree[brace + 1 : tree.rfind("}")] + ",":
+        if c == "," and depth == 0:
+            items.append(item)
+            item = ""
+            continue
+        depth += (c == "{") - (c == "}")
+        item += c
+    return [
+        (prefix + segments, prefix[-1] if name == "self" and prefix else name)
+        for item in items
+        for segments, name in use_paths(item)
+    ]
+
+def root_exports(root_file, units):
+    """Map each name the crate root takes from a unit to that unit."""
+    if root_file is None or not root_file.is_file():
+        return {}
+    exports = {}
+    code = strip_test_items(strip_comments(root_file.read_text(encoding="utf-8")))
+    for m in USE_RE.finditer(code):
+        for segments, name in use_paths(m.group(1)):
+            if segments[0] in ("crate", "self"):
+                segments = segments[1:]
+            if segments and segments[0] in units:
+                exports[name] = segments[0]
+    return exports
+
+def imported_units(files, crate_src, units, exports):
+    """Map each unit reached through `crate::` or `super::` to the first file doing so."""
+    used = {}
+    for path in files:
+        try:
+            code = strip_test_items(strip_comments(path.read_text(encoding="utf-8")))
+        except OSError:
+            continue
+        module = list(path.relative_to(crate_src).with_suffix("").parts)
+        if module[-1] == "mod":
+            module.pop()
+        paths = []
+        def take_use(m):
+            paths.extend(segments for segments, _name in use_paths(m.group(1)))
+            return ""
+        code = USE_RE.sub(take_use, code)
+        paths.extend(m.group(0).split("::") for m in INLINE_PATH_RE.finditer(code))
+        for segments in paths:
+            if segments[0] == "crate":
+                rest = segments[1:]
+            else:
+                # `super::` reaches another unit only once it climbs to the root.
+                climbed = 0
+                while climbed < len(segments) and segments[climbed] == "super":
+                    climbed += 1
+                if climbed == 0 or climbed < len(module):
+                    continue
+                rest = segments[climbed:]
+            if not rest:
+                continue
+            unit = rest[0] if rest[0] in units else exports.get(rest[0])
+            if unit is not None and unit != module[0]:
+                used.setdefault(unit, path)
+    return used
+
 def plain(sentence):
     return " ".join(sentence.replace("`", "").split())
 
@@ -359,7 +439,7 @@ def check_import_sentences(crate, crate_dir, crate_src, pkg, body, units, page_r
         for d in pkg.get("dependencies", [])
         if d.get("kind") is None
     }
-    if not deps or not crate_src.is_dir():
+    if not crate_src.is_dir():
         return
     prose = prose_text(body)
     paragraph = []
@@ -391,6 +471,7 @@ def check_import_sentences(crate, crate_dir, crate_src, pkg, body, units, page_r
             deps,
             page_rel,
         )
+    exports = root_exports(root_doc, units)
     for _lineno, line in body:
         if not line.lstrip().startswith("|"):
             continue
@@ -413,14 +494,15 @@ def check_import_sentences(crate, crate_dir, crate_src, pkg, body, units, page_r
             mod_file = crate_src / unit / "mod.rs"
         if (crate_src / unit).is_dir():
             files += production_files(crate_src / unit, crate_src)
-        check_import_sentence(
-            f"crate '{crate}' unit '{unit}'",
-            cells[1],
-            mod_file,
-            files,
-            deps,
-            page_rel,
-        )
+        label = f"crate '{crate}' unit '{unit}'"
+        check_import_sentence(label, cells[1], mod_file, files, deps, page_rel)
+        if "may import" not in cells[1]:
+            continue
+        named = named_in(cells[1])
+        for other, path in sorted(imported_units(files, crate_src, units, exports).items()):
+            if norm_crate(other) not in named:
+                where = path.relative_to(ROOT)
+                err(f"{label} imports unit `{other}` in {where} but its {page_rel} sentence does not name it")
 
 # Per-crate page and module checks.
 for crate in sorted(crates):
