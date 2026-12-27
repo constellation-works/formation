@@ -20,6 +20,7 @@ use crate::runtime::{App, AuditAction, Ctx, RoomAccess, Target};
 pub use formation_store::contract::{
     Request, RequestAdvice, RequestOption, RequestSettlement, RequestState, WorkspaceAuthority,
 };
+pub use rule::{Relay, decider, relay};
 
 /// Data supplied when opening a request.
 pub struct Open {
@@ -51,6 +52,8 @@ pub struct Filter {
     pub waiting: Option<String>,
     /// Seat whose settlements to show.
     pub settled_by: Option<String>,
+    /// Only decisions a seat recorded as the operator's answer.
+    pub relayed: bool,
     /// Inclusive lower bound on activity time, in RFC 3339.
     pub since: Option<String>,
 }

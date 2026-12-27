@@ -8,6 +8,7 @@ Options:
       --workspace <WORKSPACE>  Narrow to rules binding one workspace
       --about <SUBJECT>        Filter to rules about one declared subject
       --retired                Show retired rules instead of active rules
+      --relayed                Only rules a seat recorded or retired for the general
       --json                   Print a JSON document
       --group <NAME|PATH>      Group [default: $FORMATION_GROUP, session's, or sole not closed]
   -h, --help                   Print help
@@ -22,5 +23,6 @@ line per rule: the id, the sentence, the subjects, the workspaces when not `all`
 
 Examples:
   formation rule list
+  formation rule list --relayed
   formation rule list --seat 0-colonel
   formation rule list --seat site-lt --about drain --json

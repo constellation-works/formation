@@ -1,1 +1,1 @@
-lieutenant-starts-drains  Start your site drain yourself; tell the colonel.  [drain]  (site)  house
+lieutenant-starts-drains  Start your site drain yourself; tell the colonel.  [drain]  (site)  house, relayed by 0-colonel

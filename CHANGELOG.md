@@ -14,9 +14,16 @@
 - `group close --inventory-file` says which field of the file is wrong.
 - `mail leave` gives up a session's own seat when that seat is not on the roster, so the session
   can join another group.
+- `request list`, `grant list` and `rule list` take `--relayed`: what a seat recorded in the
+  general's name. JSON names that seat in `relayed_by`, and a relayed settlement also has
+  `self_entered`.
 
 ### Changed
 
+- An answer of the general that a seat records reads `general, relayed by <seat>` wherever
+  Formation shows it, and its mail comes from that seat instead of `general`. It is marked
+  `self-entered` when that seat had asked. Grants and rules name their relay the same way.
+  A settlement from a terminal reads as before.
 - Error messages, and the paths and names that `init`, `update` and `rule` print, show line
   separators and text-direction marks as visible escapes, as they do control characters.
 

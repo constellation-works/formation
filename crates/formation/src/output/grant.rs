@@ -21,18 +21,20 @@ enum Field {
     Workspace,
     From,
     Origin,
+    RelayedBy,
     Flags,
     Limit,
 }
 
 impl Field {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::Class,
         Self::Seat,
         Self::Rank,
         Self::Workspace,
         Self::From,
         Self::Origin,
+        Self::RelayedBy,
         Self::Flags,
         Self::Limit,
     ];
@@ -56,6 +58,7 @@ impl Field {
             Self::Workspace => ("WORKSPACE", 0),
             Self::From => ("FROM", 0),
             Self::Origin => ("ORIGIN", 2),
+            Self::RelayedBy => ("RELAYED BY", 0),
             Self::Flags => ("FLAGS", 1),
             Self::Limit => return Column::new("LIMIT").truncatable(),
         };
@@ -79,6 +82,7 @@ impl Field {
                 (_, None) => entry.from_kind().to_owned(),
             }),
             Self::Origin => Cell::new(origin_cell(entry.origin)),
+            Self::RelayedBy => Cell::from(entry.relayed_by.as_deref()),
             Self::Flags => Cell::from(flags_cell(entry.self_entered)),
             Self::Limit => Cell::from(
                 entry
@@ -102,6 +106,7 @@ impl Field {
             | Self::Rank
             | Self::Workspace
             | Self::Origin
+            | Self::RelayedBy
             | Self::Flags
             | Self::Limit => Cell::from(None::<String>),
         }
@@ -115,7 +120,7 @@ pub(crate) fn write(out: &Outcome, mode: Mode) -> ExitCode {
     if mode == Mode::Human {
         let text = match out {
             Outcome::Recorded { grant, .. } => Some(format!(
-                "{} {}: {} to {} in {}{}",
+                "{} {}: {} to {} in {}{}{}",
                 grant.effect.as_str(),
                 grant.id,
                 grant.class,
@@ -123,15 +128,22 @@ pub(crate) fn write(out: &Outcome, mode: Mode) -> ExitCode {
                 grant.workspace,
                 grant.limit.as_ref().map_or(String::new(), |limit| {
                     format!("; limit: {}", super::common::text::display_line(limit))
+                }),
+                grant.relayed_by().map_or(String::new(), |seat| {
+                    format!("; for the general, relayed by {seat}")
                 })
             )),
             Outcome::Revoked { id, .. } => Some(format!("Revoked grant {id}.")),
             Outcome::Checked { seat, entry, .. } => Some(format!(
-                "{seat} may settle {} in {} ({}{}){}",
+                "{seat} may settle {} in {} ({}{}{}){}",
                 entry.class,
                 entry.workspace,
                 entry.from_kind(),
                 entry.grant_id.map_or(String::new(), |id| format!(" {id}")),
+                entry
+                    .relayed_by
+                    .as_ref()
+                    .map_or(String::new(), |by| format!(", relayed by {by}")),
                 entry.limit.as_ref().map_or(String::new(), |limit| {
                     format!("; limit: {}", super::common::text::display_line(limit))
                 })
@@ -258,6 +270,7 @@ fn payload(out: &Outcome) -> Value {
             "grant_id": entry.grant_id,
             "limit": entry.limit,
             "self_entered": entry.self_entered,
+            "relayed_by": entry.relayed_by,
         }),
         Outcome::RuleRoomList { rules, retired, .. } => {
             super::rule::room_list_payload(rules, *retired)
@@ -288,6 +301,7 @@ fn grant_payload(grant: &GrantView) -> Value {
         "entered_by": grant.entered_by,
         "entered_at": grant.entered_at,
         "self_entered": grant.self_entered,
+        "relayed_by": grant.relayed_by(),
     })
 }
 
@@ -339,6 +353,7 @@ fn authority_line_payload(line: &AuthorityLine) -> Value {
         "grant_id": entry.grant_id,
         "limit": entry.limit,
         "self_entered": entry.self_entered,
+        "relayed_by": entry.relayed_by,
     })
 }
 
@@ -351,11 +366,12 @@ fn effective_payload(entry: &EffectiveEntry) -> Value {
         "grant_id": entry.grant_id,
         "limit": entry.limit,
         "self_entered": entry.self_entered,
+        "relayed_by": entry.relayed_by,
     })
 }
 
-/// Every grant in the room. On a narrow terminal the kit leaves out `FLAGS`, then `ENTERED BY`,
-/// then `FROM`; `--json` carries all three.
+/// Every grant in the room. On a narrow terminal the kit leaves out `FLAGS`, then `FROM`; `--json`
+/// carries both. `ENTERED BY` stays: a seat there relayed the general's words.
 fn room_table(grants: &[GrantView]) -> Table {
     let mut table = Table::new([
         Column::new("ID").right(),
@@ -365,7 +381,7 @@ fn room_table(grants: &[GrantView]) -> Table {
         Column::new("WORKSPACE"),
         Column::new("FOR"),
         Column::new("FROM").optional(3),
-        Column::new("ENTERED BY").optional(2),
+        Column::new("ENTERED BY"),
         Column::new("FLAGS").optional(1),
         Column::new("LIMIT").truncatable(),
     ]);
@@ -414,6 +430,7 @@ fn effective_table(entries: &[EffectiveEntry]) -> Table {
         Column::new("CLASS"),
         Column::new("WORKSPACE"),
         Column::new("FROM").optional(3),
+        Column::new("RELAYED BY"),
         Column::new("FLAGS").optional(1),
         Column::new("LIMIT").truncatable(),
     ]);
@@ -430,6 +447,7 @@ fn effective_table(entries: &[EffectiveEntry]) -> Table {
             Cell::new(entry.class.as_str()),
             Cell::new(entry.workspace.as_str()),
             Cell::new(from),
+            Cell::from(entry.relayed_by.as_deref()),
             Cell::from(flags_cell(entry.self_entered)),
             Cell::from(
                 entry

@@ -95,6 +95,8 @@ fn a_passed_request_lands_in_the_generals_mailbox_and_terminal_settlement_clears
     assert_eq!(settled["settlement"]["terminal"], true);
     assert!(settled["settlement"].get("source").is_none());
     assert!(settled["settlement"].get("entered_by").is_none());
+    assert!(settled["settlement"].get("relayed_by").is_none());
+    assert!(settled["settlement"].get("self_entered").is_none());
 
     let shown_json =
         json_of(&home.terminal_cmd(None, &["request", "--group", "trial", "--json", "show", id]));
@@ -352,10 +354,21 @@ fn chat_settlement_from_a_joined_seat_keeps_source_and_clears_the_generals_inbox
     assert_eq!(settled["settlement"]["seat"], "general");
     assert_eq!(settled["settlement"]["source"], "colonel chat 14:00");
     assert_eq!(settled["settlement"]["entered_by"], "colonel");
+    assert_eq!(settled["settlement"]["relayed_by"], "colonel");
+    assert_eq!(settled["settlement"]["self_entered"], false);
     assert!(settled["settlement"].get("terminal").is_none());
 
     let shown = home.terminal_cmd(None, &["request", "--group", "trial", "show", id]);
     assert!(shown.status.success(), "{}", shown.stderr);
+    assert!(
+        shown
+            .stdout
+            .contains("settled   b, by general, relayed by colonel at "),
+        "{}",
+        shown.stdout
+    );
+    assert!(!shown.stdout.contains("(grant general)"));
+    assert!(!shown.stdout.contains("self-entered"));
     assert!(shown.stdout.contains("source    colonel chat 14:00"));
     assert!(shown.stdout.contains("entered   colonel"));
     assert!(!shown.stdout.contains("from a terminal"));
@@ -372,8 +385,119 @@ fn chat_settlement_from_a_joined_seat_keeps_source_and_clears_the_generals_inbox
 
     let lieutenant_inbox = home.ok(LIEUTENANT, &["inbox"]);
     let notice = &lieutenant_inbox["messages"][0];
-    assert_eq!(notice["sender"], "general");
+    assert_eq!(notice["sender"], "colonel");
+    assert!(
+        notice["body"]
+            .as_str()
+            .unwrap()
+            .contains("settled with the general's answer, relayed by colonel."),
+        "{notice}"
+    );
     assert!(notice.get("terminal").is_none());
+}
+
+#[test]
+fn the_general_lists_every_answer_a_seat_recorded_and_can_reopen_one() {
+    let home = Home::new();
+    home.apply_roster("trial");
+    let open = |reference: &str| {
+        let mut args = OPEN_REQUEST.to_vec();
+        let at = args.iter().position(|arg| *arg == "--record").unwrap() + 1;
+        args[at] = reference;
+        let opened = home.request_ok(LIEUTENANT, &args);
+        opened["id"].as_str().unwrap().to_owned()
+    };
+    let settle = |session: &str, id: &str, words: &str| {
+        let args = ["settle", id, "--option", "a", "--general", "--source"];
+        home.request_ok(session, &[&args[..], &[words]].concat())
+    };
+    let terminal =
+        |args: &[&str]| home.terminal_cmd(None, &[&["request", "--group", "trial"], args].concat());
+    let ids = |args: &[&str]| -> Vec<String> {
+        let listed = json_of(&terminal(&[&["--json", "list"], args].concat()));
+        let mut ids: Vec<String> = listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|request| request["id"].as_str().unwrap().to_owned())
+            .collect();
+        ids.sort();
+        ids
+    };
+
+    // One answer the colonel relayed, one the asker relayed, one from the terminal, one open.
+    let by_colonel = open("ref-colonel");
+    settle(COLONEL, &by_colonel, "colonel chat");
+    let by_asker = open("ref-asker");
+    let own = settle(LIEUTENANT, &by_asker, "lieutenant chat");
+    assert_eq!(own["settlement"]["relayed_by"], "lieutenant");
+    assert_eq!(own["settlement"]["self_entered"], true);
+    let from_terminal = open("ref-terminal");
+    json_of(&terminal(&[
+        "--json",
+        "settle",
+        &from_terminal,
+        "--option",
+        "a",
+    ]));
+    open("ref-open");
+
+    let shown = terminal(&["show", &by_asker]);
+    assert!(
+        shown
+            .stdout
+            .contains("a, by general, relayed by lieutenant (self-entered) at "),
+        "{}",
+        shown.stdout
+    );
+    let mail = home.ok(COLONEL, &["inbox"]);
+    assert!(
+        mail["messages"].as_array().unwrap().iter().any(|message| {
+            message["sender"] == "lieutenant"
+                && message["body"]
+                    .as_str()
+                    .unwrap()
+                    .contains("relayed by lieutenant (self-entered).")
+        }),
+        "{mail}"
+    );
+
+    let mut relayed = vec![by_colonel.clone(), by_asker];
+    relayed.sort();
+    assert_eq!(ids(&["--relayed"]), relayed);
+    assert_eq!(ids(&["--settled-by", "general"]).len(), 3);
+    assert_eq!(
+        ids(&["--relayed", "--since", "2100-01-01T00:00:00Z"]),
+        Vec::<String>::new()
+    );
+    let table = terminal(&["list", "--relayed"]);
+    for decider in ["relayed by colonel", "relayed by lieutenant (self-entered)"] {
+        assert!(table.stdout.contains(decider), "{}", table.stdout);
+    }
+
+    // An overturned answer stays in the list, still with the seat that relayed it.
+    let reopened = json_of(&terminal(&["--json", "reopen", &by_colonel]));
+    assert_eq!(reopened["state"], "open");
+    assert_eq!(reopened["overturned"][0]["relayed_by"], "colonel");
+    // The seat whose relay is overturned hears of it, though it did not ask.
+    let told = home.ok(COLONEL, &["inbox"]);
+    assert!(
+        told["messages"].as_array().unwrap().iter().any(|message| {
+            message["sender"] == "general"
+                && message["request_id"] == by_colonel.as_str()
+                && message["body"].as_str().unwrap().contains("reopened")
+        }),
+        "{told}"
+    );
+    assert_eq!(ids(&["--relayed"]), relayed);
+    let shown = terminal(&["show", &by_colonel]);
+    assert!(
+        shown
+            .stdout
+            .contains("overturned a, by general, relayed by colonel at "),
+        "{}",
+        shown.stdout
+    );
 }
 
 #[test]
@@ -540,7 +664,7 @@ fn joined_seat_reopen_returns_the_request_to_the_general_inbox() {
         .filter(|message| message["request_id"] == id)
         .collect();
     assert_eq!(request_mail.len(), 1, "{inbox}");
-    assert_eq!(request_mail[0]["sender"], "general");
+    assert_eq!(request_mail[0]["sender"], "colonel");
     assert!(request_mail[0].get("terminal").is_none());
 
     let waiting = home.request_ok(COLONEL, &["list", "--waiting", "general"]);
@@ -553,8 +677,11 @@ fn joined_seat_reopen_returns_the_request_to_the_general_inbox() {
         .unwrap()
         .iter()
         .filter(|message| {
-            message["sender"] == "general"
-                && message["body"].as_str().unwrap().contains("reopened")
+            message["sender"] == "colonel"
+                && message["body"]
+                    .as_str()
+                    .unwrap()
+                    .contains("reopened for the general, relayed by colonel.")
                 && message["body"].as_str().unwrap().contains(id)
         })
         .collect();

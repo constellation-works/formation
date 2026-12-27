@@ -2,7 +2,7 @@
 title: Formation — Platoon command design
 owner: codex
 created_date: 2026-12-19
-updated_date: 2026-12-24
+updated_date: 2026-12-27
 status: Accepted
 feature: platoon-command
 doc_role: design
@@ -719,6 +719,8 @@ These rules came from the first shifts and hold for every seat. The
   a roster.
 - Mail the general sends from a terminal has the weight of the general's words in chat
   and is labelled as sent from one.
+- An answer of the general that a seat records is mailed from that seat and says it is
+  relayed. It never arrives as mail from `general`.
 - Formation cannot prove that a caller is the person, because every session runs as the
   same user. The reserved name prevents a slip, and the audit trail shows every call.
 - A closed group takes no mail. `mail send` and `mail ack` are refused there. This

@@ -644,8 +644,17 @@ fn general_answers_and_overturns_delegated_settlements() {
     let listed = group.json(None, &["list", "--settled-by", COLONEL]);
     assert_eq!(listed.as_array().unwrap().len(), 1);
     assert_eq!(listed[0]["overturned"][0]["seat"], COLONEL);
-    group.assert_mail(COLONEL, "general", id2);
-    group.assert_mail(LIEUTENANT, "general", id2);
+    let reopen_mail = |seat: &str| {
+        group
+            .inbox(seat)
+            .into_iter()
+            .filter(|message| {
+                let body = message["body"].as_str().unwrap();
+                message["sender"] == COLONEL && body.contains(id2) && body.contains("reopened for")
+            })
+            .count()
+    };
+    assert_eq!([reopen_mail(COLONEL), reopen_mail(LIEUTENANT)], [1, 1]);
     let boundary = reopened["overturned"][0]["at"].as_str().unwrap();
     let at_boundary = group.json(
         None,
@@ -1697,10 +1706,10 @@ fn settle_two_workspaces_mails_asker_bound_lieutenants_and_colonel_once_each() {
         ],
     );
     for seat in [LIEUTENANT, WEB_LIEUTENANT, COLONEL] {
-        let envelopes = settlement_envelopes(&group, seat, "general", lieutenant_id);
+        let envelopes = settlement_envelopes(&group, seat, COLONEL, lieutenant_id);
         assert_eq!(envelopes.len(), 1, "{seat}: {envelopes:?}");
     }
-    assert!(settlement_envelopes(&group, ADVISOR, "general", lieutenant_id).is_empty());
+    assert!(settlement_envelopes(&group, ADVISOR, COLONEL, lieutenant_id).is_empty());
 
     // Colonel who is also the asker gets one envelope, not two.
     multi_args[4] = "colonel-ref";
@@ -1758,7 +1767,7 @@ fn delegated_settle_mails_bound_workspaces_once_per_seat_and_skips_unjoined() {
         ],
     );
     for seat in [ADVISOR, LIEUTENANT, WEB_LIEUTENANT, COLONEL] {
-        let envelopes = settlement_envelopes(&group, seat, "general", all_id);
+        let envelopes = settlement_envelopes(&group, seat, COLONEL, all_id);
         assert_eq!(envelopes.len(), 1, "{seat}: {envelopes:?}");
     }
 
@@ -1851,7 +1860,7 @@ fn open_on_a_record_with_a_standing_ruling_is_refused_and_prints_it() {
     for shown in [
         ruled_id,
         "Keep it local",
-        "settled by `general` with option `a`",
+        "settled by `general, relayed by shift-colonel` with option `a`",
         &format!("--after {ruled_id}"),
     ] {
         assert!(message.contains(shown), "{shown}: {message}");

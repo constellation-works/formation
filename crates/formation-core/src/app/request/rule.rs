@@ -4,7 +4,7 @@ use cw_base::{Error, Kind};
 use formation_store::RosterSeat;
 use formation_store::contract::roster::Rank;
 use formation_store::contract::{
-    ADMIRAL, GENERAL, Request, RequestOption, RequestState, identifier,
+    ADMIRAL, GENERAL, Request, RequestOption, RequestSettlement, RequestState, identifier,
 };
 use std::collections::BTreeSet;
 use time::OffsetDateTime;
@@ -170,6 +170,7 @@ impl From<Failure> for Error {
 pub(super) struct ListFilter {
     waiting: Option<String>,
     settled_by: Option<String>,
+    relayed: bool,
     since: Option<OffsetDateTime>,
 }
 
@@ -184,6 +185,7 @@ impl ListFilter {
         Ok(Self {
             waiting: filter.waiting,
             settled_by: filter.settled_by,
+            relayed: filter.relayed,
             since,
         })
     }
@@ -209,17 +211,18 @@ impl ListFilter {
 
     pub(super) fn matches_for(&self, version: GroupVersion, request: &Request) -> bool {
         let operator = version.operator();
-        let overturned_by = |seat: &String| {
-            request.overturned.iter().any(|entry| {
-                &entry.seat == seat && self.since.is_none_or(|since| entry.at >= since)
-            })
+        let by_ruling = self.settled_by.is_some() || self.relayed;
+        let ruled = |entry: &RequestSettlement| {
+            self.settled_by
+                .as_ref()
+                .is_none_or(|seat| seat == &entry.seat)
+                && (!self.relayed || relay(&request.asker, entry).is_some())
+                && self.since.is_none_or(|since| entry.at >= since)
         };
+        let overturned = request.overturned.iter().any(ruled);
         match &request.state {
             RequestState::Open { holder } => {
-                if self
-                    .settled_by
-                    .as_ref()
-                    .is_some_and(|seat| !overturned_by(seat))
+                if (by_ruling && !overturned)
                     || self.waiting.as_ref().is_some_and(|name| {
                         if name == operator {
                             holder.as_deref().is_some_and(|seat| seat != operator)
@@ -235,10 +238,8 @@ impl ListFilter {
                 if self.waiting.is_some() {
                     return false;
                 }
-                if let Some(seat) = &self.settled_by {
-                    return (seat == &settlement.seat
-                        && self.since.is_none_or(|since| settlement.at >= since))
-                        || overturned_by(seat);
+                if by_ruling {
+                    return ruled(settlement) || overturned;
                 }
             }
         }
@@ -246,6 +247,46 @@ impl ListFilter {
         self.since.is_none_or(|since| {
             request.updated_at >= since || request.advice.iter().any(|advice| advice.at >= since)
         })
+    }
+}
+
+/// How an answer of the operator that a seat recorded reached the request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Relay<'a> {
+    /// The seat that recorded the answer.
+    pub by: &'a str,
+    /// Whether that seat had asked the question itself.
+    pub self_entered: bool,
+}
+
+/// The relay behind `settlement`, or none when a seat decided under its own authority or the
+/// operator settled from a terminal.
+pub fn relay<'a>(asker: &str, settlement: &'a RequestSettlement) -> Option<Relay<'a>> {
+    let by = settlement.entered_by.as_deref()?;
+    (matches!(settlement.seat.as_str(), ADMIRAL | GENERAL) && !settlement.terminal).then(|| Relay {
+        by,
+        self_entered: by == asker,
+    })
+}
+
+/// Who decided, in words: a seat, the operator from a terminal, or the operator as a seat relayed
+/// him.
+pub fn decider(asker: &str, settlement: &RequestSettlement) -> String {
+    let seat = &settlement.seat;
+    match relay(asker, settlement) {
+        Some(relay) => {
+            let own = if relay.self_entered {
+                " (self-entered)"
+            } else {
+                ""
+            };
+            format!("{seat}, relayed by {}{own}", relay.by)
+        }
+        // An early record of the operator's answer that does not say who entered it.
+        None if matches!(seat.as_str(), ADMIRAL | GENERAL) && !settlement.terminal => {
+            format!("{seat} (who entered it is not recorded)")
+        }
+        None => seat.clone(),
     }
 }
 
@@ -598,7 +639,9 @@ fn describe_ruling(request: &Request) -> String {
         .unwrap_or_else(|_| settlement.at.unix_timestamp().to_string());
     let mut line = format!(
         "request `{}` settled by `{}` with option `{}`{text} at {at}",
-        request.id, settlement.seat, settlement.option,
+        request.id,
+        decider(&request.asker, settlement),
+        settlement.option,
     );
     if let Some(note) = &settlement.note {
         line.push_str(&format!(", noting {note:?}"));

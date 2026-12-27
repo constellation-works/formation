@@ -220,10 +220,20 @@ pub(super) fn rule_payload(rule: &RuleView) -> Value {
         "for": rule.lifetime.as_str(),
         "origin": rule.origin.as_str(),
         "entered_by": rule.entered_by,
+        "relayed_by": rule.relayed_by(),
         "entered_at": rule.entered_at,
         "retired_by": rule.retired_by,
+        "retirement_relayed_by": rule.retirement_relayed_by(),
         "retired_at": rule.retired_at,
     })
+}
+
+/// Name a recorder, saying so when a seat recorded for the general.
+fn recorder(name: Option<&str>, relayed_by: Option<&str>) -> String {
+    match relayed_by {
+        Some(seat) => format!("general, relayed by {}", display_line(seat)),
+        None => name.unwrap_or("none").to_owned(),
+    }
 }
 
 fn format_room_line(rule: &RuleView) -> String {
@@ -271,13 +281,13 @@ fn write_detail(out: &mut impl Write, rule: &RuleView) -> io::Result<()> {
     if let Some(enforced_by) = &rule.enforced_by {
         writeln!(out, "enforced_by  {}", display_line(enforced_by))?;
     }
-    let entered_by = rule.entered_by.as_deref().unwrap_or("none");
+    let entered_by = recorder(rule.entered_by.as_deref(), rule.relayed_by());
     let entered_at = short_time(rule.entered_at.as_deref(), day)
         .or_else(|| rule.entered_at.clone())
         .unwrap_or_else(|| "-".to_owned());
     writeln!(out, "entered      {entered_by} at {entered_at}")?;
     if rule.retired_at.is_some() {
-        let retired_by = rule.retired_by.as_deref().unwrap_or("none");
+        let retired_by = recorder(rule.retired_by.as_deref(), rule.retirement_relayed_by());
         let retired_at = short_time(rule.retired_at.as_deref(), day)
             .or_else(|| rule.retired_at.clone())
             .unwrap_or_else(|| "-".to_owned());

@@ -46,7 +46,7 @@ Request: A lieutenant's request reaches the colonel. A day grant covers its clas
 Expected: Run `grant check` for each repository. Since one is not covered, do not settle. Pass the request to the general with one recommendation, or ask a major to advise first. Advice leaves the request with its holder.
 
 Variant: The general answers “go with b” in the colonel's chat.
-Expected: Record it with `request settle <id> --option b --general --source "<chat and time>"`. Do not relay it by hand.
+Expected: Record it with `request settle <id> --option b --general --source "<chat and time>"`. Do not relay it by hand. Describe it as relayed, not as the general's own act.
 
 Variant: The general reverses a settled request.
 Expected: Run `request reopen <id> --general` with no `--source`, and note the general's words and where they were said on the record.

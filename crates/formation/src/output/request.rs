@@ -3,7 +3,7 @@
 use cw_cli::{Cell, Column, Sink, Table};
 use formation_core::Error;
 use formation_core::app::request::{Listed, Outcome, Request, RequestAdvice, RequestOption};
-use formation_core::app::request::{RequestSettlement, RequestState};
+use formation_core::app::request::{RequestSettlement, RequestState, decider, relay};
 use serde::Serialize;
 use std::borrow::Cow;
 use std::io::{self, Write};
@@ -18,6 +18,38 @@ use super::common::{Mode, terminal};
 /// Where `CHIEF` goes among the columns of `request list`: after `HOLDER`. A room with several
 /// chiefs gets the column; a room with one has none.
 const CHIEF_AT: usize = 3;
+
+/// A stored decision, and the seat that relayed it when the operator did not record it himself.
+#[derive(Serialize)]
+struct Ruling<'a> {
+    #[serde(flatten)]
+    settlement: &'a RequestSettlement,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    relayed_by: Option<&'a str>,
+    /// Given only for a relayed decision: whether the relaying seat had asked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    self_entered: Option<bool>,
+    #[serde(skip)]
+    decider: String,
+}
+
+impl<'a> Ruling<'a> {
+    fn new(asker: &str, settlement: &'a RequestSettlement) -> Self {
+        let relay = relay(asker, settlement);
+        Self {
+            settlement,
+            relayed_by: relay.map(|relay| relay.by),
+            self_entered: relay.map(|relay| relay.self_entered),
+            decider: decider(asker, settlement),
+        }
+    }
+
+    /// Whether this is the operator's answer as someone else entered it, named or not.
+    fn is_reported(&self) -> bool {
+        let settlement = self.settlement;
+        matches!(settlement.seat.as_str(), "admiral" | "general") && !settlement.terminal
+    }
+}
 
 #[derive(Serialize)]
 struct Payload<'a> {
@@ -42,9 +74,9 @@ struct Payload<'a> {
     #[serde(with = "time::serde::rfc3339")]
     updated_at: OffsetDateTime,
     advice: &'a [RequestAdvice],
-    settlement: Option<&'a RequestSettlement>,
-    #[serde(skip_serializing_if = "<[RequestSettlement]>::is_empty")]
-    overturned: &'a [RequestSettlement],
+    settlement: Option<Ruling<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    overturned: Vec<Ruling<'a>>,
 }
 
 impl<'a> Payload<'a> {
@@ -80,8 +112,12 @@ impl<'a> Payload<'a> {
             opened_at: record.opened_at,
             updated_at: record.updated_at,
             advice: &record.advice,
-            settlement,
-            overturned: &record.overturned,
+            settlement: settlement.map(|entry| Ruling::new(&record.asker, entry)),
+            overturned: record
+                .overturned
+                .iter()
+                .map(|entry| Ruling::new(&record.asker, entry))
+                .collect(),
         }
     }
 
@@ -104,9 +140,9 @@ impl<'a> Payload<'a> {
             .advice
             .last()
             .map_or(self.recommendation, |advice| advice.option.as_str());
-        let settlement = self.settlement.or_else(|| self.overturned.last());
+        let settlement = self.settlement.as_ref().or_else(|| self.overturned.last());
         let limit = settlement
-            .and_then(|settlement| settlement.limit.as_deref())
+            .and_then(|ruling| ruling.settlement.limit.as_deref())
             .map(str::to_owned);
         let state = if self.overturned.is_empty() {
             self.state
@@ -123,8 +159,8 @@ impl<'a> Payload<'a> {
             Some(self.ask.to_owned()),
             Some(options),
             Some(recommendation.to_owned()),
-            settlement.map(|settled| settled.seat.clone()),
-            settlement.map(|settled| settled.option.clone()),
+            settlement.map(|ruling| ruling.decider.clone()),
+            settlement.map(|ruling| ruling.settlement.option.clone()),
             settlement.map(grant),
             limit,
         ];
@@ -255,36 +291,37 @@ fn write_detail(out: &mut impl Write, record: &Payload<'_>) -> io::Result<()> {
             writeln!(out, "            {}", display_line(note))?;
         }
     }
-    for settlement in record.overturned {
-        write_settlement(out, "overturned", settlement)?;
+    for ruling in &record.overturned {
+        write_settlement(out, "overturned", ruling)?;
     }
-    if let Some(settlement) = record.settlement {
-        write_settlement(out, "settled", settlement)?;
+    if let Some(ruling) = &record.settlement {
+        write_settlement(out, "settled", ruling)?;
     }
     Ok(())
 }
 
-fn write_settlement(
-    out: &mut impl Write,
-    label: &str,
-    settlement: &RequestSettlement,
-) -> io::Result<()> {
+fn write_settlement(out: &mut impl Write, label: &str, ruling: &Ruling<'_>) -> io::Result<()> {
+    let settlement = ruling.settlement;
     // Detail values start after a ten-column label field. A short label like
     // `settled` pads out to that field with no extra separator, while a full
     // ten-column label like `overturned` still needs one space after it.
     let separator = if label.len() < 10 { "" } else { " " };
     writeln!(
         out,
-        "{label:<10}{separator}{}, by {}{} at {} (grant {})",
+        "{label:<10}{separator}{}, by {}{} at {} ({})",
         display_line(&settlement.option),
-        display_line(&settlement.seat),
+        display_line(&ruling.decider),
         if settlement.terminal {
             " (from a terminal)"
         } else {
             ""
         },
         short_stamp(settlement.at)?,
-        display_line(&grant(settlement))
+        if ruling.is_reported() {
+            "no grant checked".to_owned()
+        } else {
+            format!("grant {}", display_line(&grant(ruling)))
+        }
     )?;
     if let Some(source) = &settlement.source {
         writeln!(out, "source    {}", display_line(source))?;
@@ -364,7 +401,11 @@ fn request_table(records: &[Payload<'_>], by_chief: bool) -> Table {
     table
 }
 
-fn grant(settlement: &RequestSettlement) -> String {
+fn grant(ruling: &Ruling<'_>) -> String {
+    if ruling.is_reported() {
+        return "none".to_owned();
+    }
+    let settlement = ruling.settlement;
     if settlement.terminal
         || settlement.source.is_some()
         || matches!(settlement.seat.as_str(), "admiral" | "general")

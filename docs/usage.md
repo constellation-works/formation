@@ -4,7 +4,7 @@ summary: How an operator runs a shift in practice — what to say to the colonel
 reader: an operator who has never run a Formation shift
 question: how do I run a shift in practice?
 created_date: 2026-11-24
-updated_date: 2026-12-24
+updated_date: 2026-12-27
 last_validated: 2026-12-20
 ---
 
@@ -412,7 +412,18 @@ formation request show <request>
 formation request settle <request> --option b --note 'Keep them separate'
 ```
 
-You can also answer in chat. The colonel then records your answer with where you gave it.
+You can also answer in chat. The colonel then records your answer with where you gave it, and it reads `general, relayed by 0-colonel` wherever it is shown.
+
+**Relayed answers have a limit.** A relayed answer, grant or rule is that seat's report of your words, and Formation cannot check it against what you said. Only what you enter from a terminal reads as your own act. List everything seats recorded in your name, and overturn what is wrong:
+
+```sh
+formation request list --relayed
+formation grant list --relayed
+formation rule list --relayed
+formation request reopen <request>
+```
+
+`self-entered` marks an answer relayed by the seat that asked, and a grant recorded by the seat that gains from it. Revoke a wrong grant with `grant revoke`. A wrong house rule goes when the corrected catalog is loaded.
 
 Each decision belongs to an **authority class** in the built-in catalog: lieutenants ship and land (and repair where there is no sergeant), sergeants repair, and the colonel staffs. A captain or major settles only under an explicit grant. Design, breaking changes, direction, releases and operator actions stay yours. `override` belongs to nobody until granted, and `credentials` and `grant` are never delegated.
 
@@ -443,8 +454,8 @@ Settling mails each joined seat among the asker and the leaders of the bound wor
 - **Reading bindings:** `request show` prints a `binds` line when more than one workspace is bound or when the sole bound workspace differs from the target workspace. `--json` always includes `binds`.
 - **Multi-workspace authority records:** When a delegated settlement covers several bound workspaces, `request show` prints an `authority <workspace>: grant <id>|catalog, limit …` line for each in workspace order.
 - **JSON authority fields:** A delegated settlement covering several bound workspaces carries `settlement.workspaces` as `[{workspace, grant_id, limit}]`, where `null` `grant_id` means a catalog default. The settlement's own `grant_id` is the lowest ID among them, and its `limit` joins distinct limits with `; `. Single-workspace, general and older settlements omit `workspaces`.
-- **Your settlements:** Your decision is not delegated, so no grant is checked. `request settle` from a terminal, or `request settle --general --source <where>` from a joined seat's chat, records the general as the decider: `by general`, `(grant general)`, with `grant_id` and `limit` null.
-- **Your authority records:** Neither form prints `authority` lines or carries `settlement.workspaces`, even with several bound workspaces; `request show` still prints `binds`. A terminal settlement shows `(from a terminal)`. The chat form keeps its `--source` text and names the seat that entered it, which needs no grant.
+- **Your settlements:** Your decision is not delegated, so no grant is checked. `request settle` from a terminal prints `by general (from a terminal)` and `(grant general)`. `request settle --general --source <where>` from a joined seat prints `by general, relayed by <seat>` and `(no grant checked)`. Both leave `grant_id` and `limit` null.
+- **Your authority records:** Neither form prints `authority` lines or carries `settlement.workspaces`, even with several bound workspaces; `request show` still prints `binds`. The chat form keeps its `--source` text and mails its notice from the relaying seat, which needs no grant. In JSON it adds `relayed_by` and `self_entered` to the settlement; `seat` stays `general` in both forms.
 - **Group-wide binding (`all`):** A binding of `all` (explicit, defaulted or older) cannot be settled by a seat and refuses with `room_wide_binding`. Settle it yourself, or have the seat open a new request naming each concrete workspace.
 
 ### Follow-up requests on a record
@@ -459,7 +470,7 @@ To open a follow-up anyway, repeat `open` with `--after <request>`, naming the e
 
 ### Filtering and carrying requests
 
-`formation request list` puts `--blocking` requests (those holding up the asker's work) first, newest first within each group. Filter with `--waiting <seat|general>`, `--settled-by <seat>` and `--since <time>`, an RFC 3339 time. `--since` goes by a request's last activity, or by its ruling when you also pass `--settled-by`. A name the group does not know refuses with `unknown_seat`, so an empty list means that nothing matched.
+`formation request list` puts `--blocking` requests (those holding up the asker's work) first, newest first within each group. Filter with `--waiting <seat|general>`, `--settled-by <seat>`, `--relayed` and `--since <time>`, an RFC 3339 time. `--since` goes by a request's last activity, or by its ruling when you also pass `--settled-by` or `--relayed`. A name the group does not know refuses with `unknown_seat`, so an empty list means that nothing matched.
 
 `formation request carry --from <source> --group <destination>` copies open requests from an earlier group into the new one, keeping each ID and history. Name both groups: an omitted destination refuses with `carry_endpoints_required` and the same group twice with `invalid_transfer`. The source can be a closed legacy group, which stays unchanged.
 
@@ -490,6 +501,7 @@ Every `grant list` form uses the flags below to ask either what is entered or wh
 | Command | What it shows |
 | --- | --- |
 | `formation grant list` | Every active day grant or **withhold** (an explicit removal of authority). A day grant ends when the group closes: a closed group still lists it, but it no longer authorizes |
+| `formation grant list --relayed` | The active entries a seat recorded for you, with that seat under `ENTERED BY` |
 | `formation grant list --seat <seat>` | Briefing view of what one seat settles and what is withheld |
 | `formation grant list --class <class>` | Every seat that settles or is withheld `<class>`, and under which entry |
 | `formation grant list --by class` | Every authority class, with the seats that settle it |
@@ -497,7 +509,7 @@ Every `grant list` form uses the flags below to ask either what is entered or wh
 | `formation grant list --by rank --origin room` | Winners from the group's own day grants, grouped by rank |
 | `formation grant list --by seat --seat <seat> --json` | One seat's winners grouped by seat, as JSON |
 
-Each row gives the seat, its rank, the workspace the grant was entered for, where it came from (`catalog`, `grant <id>` or `withhold <id>`), its origin and any limit. Grouped by class, classes nobody settles still show with their default holder unless `--seat`, `--rank`, `--workspace` or `--origin` narrows the view (`--class` keeps its group).
+Each row gives the seat, its rank, the workspace the grant was entered for, where it came from (`catalog`, `grant <id>` or `withhold <id>`), its origin, the seat that relayed it and any limit. Grouped by class, classes nobody settles still show with their default holder unless `--seat`, `--rank`, `--workspace` or `--origin` narrows the view (`--class` keeps its group).
 
 With `--workspace`, each seat shows one line per class: the winner `grant check` selects for that workspace. `--origin` filters those winners, so an overridden entry never appears as effective.
 
@@ -527,6 +539,8 @@ Every form of `formation grant list` follows one output mode across stdout and s
 In JSON mode an empty result is still a document. Every form writes the diagnostic to stderr and the document to stdout, so a script that parses stdout gets an empty document and finds the message on stderr.
 
 ### JSON fields for grant lists
+
+Every entry has `relayed_by`: the seat that recorded it for you, or `null` for your own entry and a catalog default.
 
 A grant's **recorded** workspace is the one it was entered for (a catalog default has no entry, so it reads the workspace it applies in). Its **effective** workspace is the one the seat settles it in. The three forms put these in different JSON fields:
 

@@ -1443,8 +1443,8 @@ fn grant_list_output() {
         for (columns, gone) in [
             (120, &[][..]),
             (105, &["FLAGS"][..]),
-            (90, &["ENTERED BY", "FLAGS"][..]),
-            (80, &["FROM", "ENTERED BY", "FLAGS"][..]),
+            (90, &["FROM", "FLAGS"][..]),
+            (80, &["FROM", "FLAGS"][..]),
         ] {
             let output = on_columns(&root, &cwd, columns, &list);
             assert_eq!(left_out(&output.stderr), gone, "at {columns}");
@@ -1482,19 +1482,19 @@ fn grant_list_output() {
         assert!(left_out(&output.stderr).is_empty(), "{}", output.stderr);
         assert_eq!(
             headers(&output.stdout, "CLASS"),
-            ["CLASS", "WORKSPACE", "FROM", "LIMIT"]
+            ["CLASS", "WORKSPACE", "FROM", "RELAYED BY", "LIMIT"]
         );
-        let output = on_columns(&root, &cwd, 36, &seat);
+        let output = on_columns(&root, &cwd, 46, &seat);
         assert_eq!(left_out(&output.stderr), ["FROM"]);
         assert_eq!(
             headers(&output.stdout, "CLASS"),
-            ["CLASS", "WORKSPACE", "LIMIT"]
+            ["CLASS", "WORKSPACE", "RELAYED BY", "LIMIT"]
         );
         assert_every_column(
             &root,
             &cwd,
             &seat,
-            &["CLASS", "WORKSPACE", "FROM", "FLAGS", "LIMIT"],
+            &["CLASS", "WORKSPACE", "FROM", "RELAYED BY", "FLAGS", "LIMIT"],
         );
     }
     goldens

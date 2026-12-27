@@ -134,7 +134,7 @@ formation request list --waiting general
 
 ### How to answer
 
-Answer in chat, and the colonel records your words. Or do it from a terminal:
+Answer in chat, and the colonel records your words as a relayed answer. You can [list and overturn those](usage.md#requests-and-authority). Or do it from a terminal:
 
 ```sh
 formation request settle <request> --option b --note 'Keep them separate'

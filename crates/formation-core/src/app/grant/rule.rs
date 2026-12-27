@@ -38,6 +38,8 @@ pub struct EffectiveEntry {
     pub limit: Option<String>,
     /// Whether the winning grant was entered by its own holder.
     pub self_entered: bool,
+    /// Seat that recorded the winning entry in the operator's name; none for the operator's own.
+    pub relayed_by: Option<String>,
 }
 
 impl EffectiveEntry {
@@ -320,16 +322,18 @@ pub(super) fn private_no_seat() -> Error {
     )
 }
 
+/// The seat that recorded an entry in the operator's name, or none when the operator entered it.
+pub(super) fn relayed_by(entered_by: Option<&str>) -> Option<&str> {
+    entered_by.filter(|name| !matches!(*name, ADMIRAL | GENERAL))
+}
+
 pub(super) fn is_self_entered(grant: &GrantRecord, roster: &[RosterSeat]) -> bool {
     if grant.effect != GrantEffect::Grant || grant.origin == GrantOrigin::HouseFile {
         return false;
     }
-    let Some(entered_by) = grant.entered_by.as_deref() else {
+    let Some(entered_by) = relayed_by(grant.entered_by.as_deref()) else {
         return false;
     };
-    if matches!(entered_by, ADMIRAL | GENERAL) {
-        return false;
-    }
     match grant.target_kind {
         GrantTargetKind::Seat => grant.target == entered_by,
         GrantTargetKind::Rank => roster
@@ -600,6 +604,7 @@ fn evaluate_in(
                 grant_id: None,
                 limit: None,
                 self_entered: false,
+                relayed_by: None,
             },
         ));
     }
@@ -624,6 +629,7 @@ fn evaluate_in(
                     grant_id: Some(grant.id),
                     limit: grant.limit.clone(),
                     self_entered: is_self_entered(grant, roster),
+                    relayed_by: relayed_by(grant.entered_by.as_deref()).map(str::to_owned),
                 },
             ));
         }
@@ -678,6 +684,9 @@ pub(super) fn format_change_mail(
         grant.target,
         grant.workspace
     );
+    if let Some(seat) = relayed_by(grant.entered_by.as_deref()) {
+        header.push_str(&format!(", entered for the general, relayed by {seat}"));
+    }
     if self_entered {
         header.push_str(" (self-entered)");
     }
