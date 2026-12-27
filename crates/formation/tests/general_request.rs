@@ -470,7 +470,12 @@ fn the_general_lists_every_answer_a_seat_recorded_and_can_reopen_one() {
         ids(&["--relayed", "--since", "2100-01-01T00:00:00Z"]),
         Vec::<String>::new()
     );
-    let table = terminal(&["list", "--relayed"]);
+    // At 120 columns the decider is cut so that `CHOICE` stays (see
+    // `request_list_keeps_who_decided_and_the_choice_for_a_relayed_answer` in golden.rs); 200
+    // columns is wide enough to print each decider whole.
+    let mut wide = home.command(None);
+    wide.args(["request", "--group", "trial", "list", "--relayed"]);
+    let table = support::on_terminal_sized(wide, 200);
     for decider in ["relayed by colonel", "relayed by lieutenant (self-entered)"] {
         assert!(table.stdout.contains(decider), "{}", table.stdout);
     }

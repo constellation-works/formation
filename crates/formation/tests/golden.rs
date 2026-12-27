@@ -1942,10 +1942,7 @@ fn request_output() {
     #[cfg(unix)]
     {
         for (columns, gone) in [
-            (
-                80,
-                &["OPTIONS", "RECOMMEND", "SETTLED BY", "CHOICE", "GRANT"][..],
-            ),
+            (80, &["OPTIONS", "RECOMMEND", "CHOICE", "GRANT"][..]),
             (120, &["OPTIONS", "RECOMMEND"][..]),
             (200, &[][..]),
         ] {
@@ -2149,6 +2146,111 @@ fn request_list_drops_optional_columns_in_order(root: &TempRoot, room: &str) {
     );
     assert!(!unsized_terminal.stdout.contains('…'));
     assert!(left_out(&unsized_terminal.stderr).is_empty());
+}
+
+/// A self-entered relayed answer reads `general, relayed by <seat> (self-entered)`, which is wider
+/// than the other values in the list. At 100 and 120 columns that `SETTLED BY` value is cut, so the
+/// decider and `CHOICE` both stay on the row; at 200 it is whole. `request show` and JSON print it
+/// in full.
+#[cfg(unix)]
+#[test]
+fn request_list_keeps_who_decided_and_the_choice_for_a_relayed_answer() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let room = open_trial(&root);
+    let cwd = std::fs::canonicalize(root.home()).unwrap();
+    for seat in ["colonel", "app-lieutenant"] {
+        in_room(&root, &cwd, &["mail", "join", seat, "--group", room]);
+    }
+    let roster = serde_json::json!({"seats": [
+        {"name": "colonel", "role": "colonel"},
+        {"name": "app-lieutenant", "role": "lieutenant", "workspace": "app",
+         "reports_to": "colonel"}
+    ]});
+    staffed::apply(&root.home().join(".formation"), room, &roster);
+    let opened = in_room(
+        &root,
+        &cwd,
+        &[
+            "request",
+            "open",
+            "--group",
+            room,
+            "--as",
+            "app-lieutenant",
+            "--json",
+            "--class",
+            "land",
+            "--record",
+            "relayed-change",
+            "--ask",
+            "Land the relayed change?",
+            "--option",
+            "a: Land",
+            "--option",
+            "b: Wait",
+            "--recommend",
+            "a",
+        ],
+    );
+    let opened: serde_json::Value = serde_json::from_str(&opened).unwrap();
+    let id = opened["id"].as_str().unwrap().to_owned();
+    // The lieutenant records the general's answer itself: a self-entered relay.
+    in_room(
+        &root,
+        &cwd,
+        &[
+            "request",
+            "settle",
+            &id,
+            "--group",
+            room,
+            "--as",
+            "app-lieutenant",
+            "--option",
+            "a",
+            "--general",
+            "--source",
+            "lieutenant chat",
+        ],
+    );
+    let list = ["request", "list", "--group", room];
+    for (columns, gone) in [
+        (100, &["OPTIONS", "RECOMMEND", "GRANT"][..]),
+        (120, &["OPTIONS", "RECOMMEND"][..]),
+    ] {
+        let output = on_columns(&root, &cwd, columns, &list);
+        assert_eq!(left_out(&output.stderr), gone, "at {columns}");
+        let names = headers(&output.stdout, "ID");
+        assert!(
+            names.contains(&"SETTLED BY") && names.contains(&"CHOICE"),
+            "at {columns}: {names:?}"
+        );
+        let row = output.stdout.lines().nth(1).unwrap();
+        let cells: Vec<&str> = row
+            .split("  ")
+            .map(str::trim)
+            .filter(|cell| !cell.is_empty())
+            .collect();
+        let cell = |name: &str| cells[names.iter().position(|column| *column == name).unwrap()];
+        assert!(cell("SETTLED BY").starts_with("general, relay"), "{row}");
+        assert_eq!(cell("CHOICE"), "a", "{row}");
+    }
+    // `--relayed` lists the same rows through the same table.
+    let relayed = on_columns(
+        &root,
+        &cwd,
+        100,
+        &["request", "list", "--group", room, "--relayed"],
+    );
+    assert_eq!(left_out(&relayed.stderr), ["OPTIONS", "RECOMMEND", "GRANT"]);
+    assert!(headers(&relayed.stdout, "ID").contains(&"CHOICE"));
+    let wide = on_columns(&root, &cwd, 200, &list);
+    assert!(
+        wide.stdout
+            .contains("general, relayed by app-lieutenant (self-entered)"),
+        "{}",
+        wide.stdout
+    );
 }
 
 fn room_files(root: &std::path::Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
