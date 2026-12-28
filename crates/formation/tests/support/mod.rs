@@ -13,6 +13,7 @@
 pub(crate) mod bare_group;
 #[cfg(unix)]
 pub(crate) mod general;
+pub(crate) mod hook;
 pub(crate) mod process_guard;
 #[cfg(unix)]
 pub(crate) mod request;
@@ -537,12 +538,17 @@ pub(crate) fn exec_once(path: &std::path::Path) -> std::io::Result<ExitStatus> {
     reason = "fixtures with prepared input need bounded child ownership"
 )]
 pub(crate) fn output_with_input(cmd: &mut Command, dir: &std::path::Path, bytes: &[u8]) -> Output {
+    spawn_with_input(cmd, dir, bytes).wait_within(Duration::from_secs(10))
+}
+
+/// Start a child with prepared input for a fixture that must interact with it before waiting.
+fn spawn_with_input(cmd: &mut Command, dir: &std::path::Path, bytes: &[u8]) -> SpawnedChild {
     use std::io::{Seek, Write};
 
     let mut input = tempfile::tempfile_in(dir).unwrap();
     input.write_all(bytes).unwrap();
     input.rewind().unwrap();
-    SpawnedChild::spawn_with_stdin(cmd, Stdio::from(input)).wait_within(Duration::from_secs(10))
+    SpawnedChild::spawn_with_stdin(cmd, Stdio::from(input))
 }
 
 /// Run `cmd` with stdout on a 120-column pseudo-terminal, so `is_terminal` is true, and stderr

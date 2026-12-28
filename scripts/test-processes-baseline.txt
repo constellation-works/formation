@@ -13,7 +13,7 @@ general_request.rs 2
 golden.rs 4
 grant.rs 2
 grant_load.rs 5
-hook.rs 31
+hook.rs 14
 init.rs 3
 mail.rs 21
 request.rs 4
