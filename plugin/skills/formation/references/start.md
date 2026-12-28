@@ -52,6 +52,10 @@ A sergeant works on the task it is given and needs no record. Claim yours in one
 
 ## 4. Write and check the plan
 
+Read definitions offline with `formation unit kinds`. To inspect an existing
+group, use `formation unit list --deployed --group <group>`. Avoid bare
+`unit list` in scripts. It warns now and will switch to group instances later.
+
 ```json
 {
   "version": 1,

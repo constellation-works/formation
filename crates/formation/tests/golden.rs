@@ -98,6 +98,7 @@ fn help_output() {
         ("help/unit-update.txt", vec!["unit", "update", "--help"]),
         ("help/unit-add.txt", vec!["unit", "add", "--help"]),
         ("help/unit-move.txt", vec!["unit", "move", "--help"]),
+        ("help/unit-kinds.txt", vec!["unit", "kinds", "--help"]),
         ("help/unit-list.txt", vec!["unit", "list", "--help"]),
         ("help/unit-show.txt", vec!["unit", "show", "--help"]),
         ("help/unit-retire.txt", vec!["unit", "retire", "--help"]),
@@ -848,6 +849,18 @@ fn completions_name_every_command_for_each_shell() {
         for removed in ["--room", "-l room", "--cli-version", "-l cli-version"] {
             assert!(!script.contains(removed), "{shell}: offers {removed}");
         }
+        let offers_kinds = match shell {
+            "bash" => script.contains("formation__subcmd__unit__subcmd__kinds)"),
+            "zsh" => script
+                .split_once("_formation__subcmd__unit_commands()")
+                .and_then(|(_, rest)| rest.split_once("\n}"))
+                .is_some_and(|(unit, _)| unit.contains("'kinds:")),
+            _ => script.lines().any(|line| {
+                line.contains("__fish_formation_using_subcommand unit;")
+                    && line.contains("-a \"kinds\"")
+            }),
+        };
+        assert!(offers_kinds, "{shell}: missing unit kinds");
         let zsh_roster = if shell == "zsh" {
             script
                 .split("_formation__subcmd__roster_commands()")
@@ -3392,15 +3405,28 @@ fn rank_and_unit_definitions_match_platoon_rules() {
     for args in [
         &["rank", "list"][..],
         &["rank", "show", "sergeant"][..],
-        &["unit", "list"][..],
         &["unit", "show", "platoon"][..],
         &["rank", "list", "--json"][..],
-        &["unit", "list", "--json"][..],
     ] {
         let out = run(args, b"");
         assert!(out.status.success(), "{args:?}: {:?}", out.stderr);
         assert!(out.stderr.is_empty(), "{args:?}: {:?}", out.stderr);
         assert!(!out.stdout.is_empty(), "{args:?}");
+    }
+
+    for flags in [&[][..], &["--json"][..]] {
+        let kinds = run(&[&["unit", "kinds"][..], flags].concat(), b"");
+        let legacy = run(&[&["unit", "list"][..], flags].concat(), b"");
+        assert!(kinds.status.success(), "{kinds:?}");
+        assert!(legacy.status.success(), "{legacy:?}");
+        assert!(kinds.stderr.is_empty(), "{kinds:?}");
+        assert!(!kinds.stdout.is_empty());
+        assert_eq!(legacy.stdout, kinds.stdout);
+        let warning = std::str::from_utf8(&legacy.stderr).unwrap();
+        assert_eq!(warning.lines().count(), 1, "{warning}");
+        assert!(warning.starts_with("warning:"), "{warning}");
+        assert!(warning.contains("unit kinds"), "{warning}");
+        assert!(warning.contains("unit list --deployed"), "{warning}");
     }
 
     // Reject aide, short forms, non-kind unit names, and `--group` on global definitions.
@@ -3415,6 +3441,11 @@ fn rank_and_unit_definitions_match_platoon_rules() {
         ),
         (
             &["--group", "g-23", "rank", "show", "sergeant", "--json"][..],
+            "group_not_supported",
+            2,
+        ),
+        (
+            &["--group", "g-23", "unit", "kinds", "--json"][..],
             "group_not_supported",
             2,
         ),
@@ -3437,7 +3468,7 @@ fn rank_and_unit_definitions_match_platoon_rules() {
     }
 
     // Cross-check unit definitions from CLI output against the shared platoon validator.
-    let units_out = run(&["unit", "list", "--json"], b"");
+    let units_out = run(&["unit", "kinds", "--json"], b"");
     assert!(units_out.status.success(), "{:?}", units_out.stderr);
     let units_doc: serde_json::Value = serde_json::from_slice(&units_out.stdout).unwrap();
     let units = units_doc["units"].as_array().unwrap();
@@ -3555,7 +3586,7 @@ fn rank_and_unit_definitions_match_platoon_rules() {
     let private_plan = formation_core::app::roster::decode_plan(&private_bytes).unwrap();
     assert!(formation_core::app::roster::validate_plan(&private_plan).is_err());
 
-    // Every reserved unit kind advertised by `unit list` is rejected as a planned unit ID.
+    // Every reserved unit kind advertised by `unit kinds` is rejected as a planned unit ID.
     for reserved in unit_names {
         let bytes = serde_json::to_vec(&serde_json::json!({
             "version": 1,
@@ -3846,10 +3877,29 @@ fn group_reads_legacy_divided_and_new_groups_without_conversion() {
         &["unit", "list", "--deployed", "--group", "g-23"],
     );
     assert!(units_human.status.success(), "{:?}", units_human.stderr);
+    assert!(units_human.stderr.is_empty(), "{units_human:?}");
     let units_text = String::from_utf8(units_human.stdout).unwrap();
     assert!(units_text.contains("orbit"), "{units_text}");
     assert!(units_text.contains("scribe"), "{units_text}");
     assert!(units_text.contains("orbit-lt"), "{units_text}");
+
+    bare_group::open(&root.home().join(".formation"), "empty");
+    let empty = in_room_env(
+        &root,
+        &cwd,
+        &HUMAN,
+        &["unit", "list", "--deployed", "--group", "empty"],
+    );
+    assert!(empty.status.success(), "{empty:?}");
+    assert!(empty.stdout.is_empty());
+    assert_eq!(empty.stderr, b"No deployed units found in group empty.\n");
+    let empty_json = in_room(
+        &root,
+        &cwd,
+        &["unit", "list", "--deployed", "--group", "empty", "--json"],
+    );
+    let listing: serde_json::Value = serde_json::from_str(&empty_json).unwrap();
+    assert_eq!(listing["units"], serde_json::json!([]));
 
     // Suspended and incomplete-closed home groups retain full lifecycle metadata.
     let _ = seed_home_group(

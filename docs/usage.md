@@ -64,7 +64,14 @@ Status reads the selected group's current revision. It shows each platoon's repo
 
 Commands that act on no group, such as `init`, `update`, `completions`, `hook`, `rank`, `group list`, `group add`, `group check`, `house check`, `duty check` and the offline `duty list` and `duty show`, refuse `--group`. A repeated `--group` is refused too. Both happen before a command reads stdin or opens storage.
 
-**Definitions you can read offline.** `formation rank list` and `formation rank show <rank>` print each rank's duties, limits and commands (`general`, `colonel`, `major`, `captain`, `lieutenant`, `sergeant`, `private`; there is no `aide`). `formation unit list` and `formation unit show <kind>` explain the unit kinds (`army-group`, `battalion`, `company`, `platoon`, `squad`). Model line-ups stay external policy, and an offline check grants no routes.
+**Definitions you can read offline.** `formation rank list` and `formation rank show <rank>` print each rank's duties, limits and commands (`general`, `colonel`, `major`, `captain`, `lieutenant`, `sergeant`, `private`; there is no `aide`). `formation unit kinds` and `formation unit show <kind>` explain the unit kinds (`army-group`, `battalion`, `company`, `platoon`, `squad`). Model line-ups stay external policy, and an offline check grants no routes.
+
+**Migrating scripts.** Use `formation unit kinds --json` for definitions and
+`formation unit list --deployed --json` for group instances. For one release,
+bare `formation unit list` still prints the same definitions and warns on stderr,
+even with `--json`. A later breaking release will change that default to group
+instances. Both JSON documents contain `units`, but definitions have a `name`
+and instances have an `id` and a `kind`.
 
 **What is deployed.** `formation unit list --deployed` lists a group's units, and `formation unit show <instance>` shows one. `formation group list [--status active|suspended|closed]` lists groups from `formation.sqlite3` and closed groups from before it, and changes neither.
 

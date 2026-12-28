@@ -34,6 +34,22 @@ fn write_quoted(out: &mut impl Write, text: &str) -> io::Result<()> {
     Ok(())
 }
 
+/// Keep the definition payload intact while callers migrate off bare `unit list`.
+pub(crate) fn legacy_unit_list(
+    outcome: Result<Outcome, formation_core::Error>,
+    mode: Mode,
+) -> ExitCode {
+    let code = result(outcome, mode);
+    if code == ExitCode::SUCCESS {
+        let _ = writeln!(
+            io::stderr().lock(),
+            "warning: unit list will change in a later release. Use unit kinds for definitions \
+             or unit list --deployed for group instances."
+        );
+    }
+    code
+}
+
 pub(crate) fn result(result: Result<Outcome, formation_core::Error>, mode: Mode) -> ExitCode {
     match result {
         Ok(Outcome::Plan(plan)) => catalog::plan_output(&plan, mode),

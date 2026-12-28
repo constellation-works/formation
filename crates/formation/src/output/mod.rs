@@ -48,7 +48,7 @@ pub(crate) use hook::{
 pub(crate) use init::write as init;
 pub(crate) use mail::{failure as mail_failure, result as mail_result};
 pub(crate) use request::write as request;
-pub(crate) use roster::result as roster_result;
+pub(crate) use roster::{legacy_unit_list, result as roster_result};
 pub(crate) use rule::{
     Filter as RuleFilter, group_list as rule_group_list, house_check, seat_list as rule_seat_list,
     show as rule_show,
