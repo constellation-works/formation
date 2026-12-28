@@ -114,9 +114,9 @@ CI_READ_WORKFLOWS='{"total_count":0,"workflows":[]}'
 # Every row gives the reader its own rollup and asserts the exit status and both streams.
 # Named workflows may match a missing details URL to a lone known origin. With multiple
 # known origins, missing-URL attempts form a separate group regardless of timestamp order.
-# An unnamed workflow always needs matching origins. An unfinished entry (no result or
-# PENDING) takes no part in the grouping: it neither supersedes a finished entry nor counts
-# as an origin.
+# An unnamed workflow always needs matching origins. An unfinished entry (no result,
+# PENDING, EXPECTED, or an empty-string conclusion/state) takes no part in the grouping:
+# it neither supersedes a finished entry nor counts as an origin.
 if [[ "${CI_READ_TEST_EMPTY_IDENTITY_MATRIX:-0}" != 1 ]]; then
   status=0
   empty_output=$(CI_READ_TEST_EMPTY_IDENTITY_MATRIX=1 bash "$0" 2>&1) || status=$?
@@ -282,6 +282,28 @@ jq -nr '
       ["success-status-with-real-time-clears-older-failure", 0, "", "", [
         status("deploy"; "FAILURE"; "2000-01-01T00:00:00Z"),
         status("deploy"; "SUCCESS"; "2000-01-01T00:01:00Z")
+      ]],
+      ["expected-status-with-real-time-keeps-older-failure", 0, red("deploy"), "", [
+        status("deploy"; "FAILURE"; "2000-01-01T00:00:00Z"),
+        status("deploy"; "EXPECTED"; "2000-01-01T00:01:00Z")
+      ]],
+      ["empty-conclusion-second-origin-leaves-superseded-failure", 0, "", "", [
+        ci("FAILURE"; $old) + {detailsUrl: ""},
+        ci("SUCCESS"; $recent) + {detailsUrl: "https://ci-a.example/runs/1"},
+        ci(""; "") + {status: "IN_PROGRESS", detailsUrl: "https://ci-b.example/runs/2"}
+      ]],
+      ["empty-conclusion-null-completed-at-second-origin-leaves-superseded-failure", 0, "", "", [
+        ci("FAILURE"; $old) + {detailsUrl: ""},
+        ci("SUCCESS"; $recent) + {detailsUrl: "https://ci-a.example/runs/1"},
+        ci(""; null) + {status: "IN_PROGRESS", detailsUrl: "https://ci-b.example/runs/2"}
+      ]],
+      ["empty-conclusion-with-real-time-keeps-older-failure", 0, red("verify"), "", [
+        check("verify"; "FAILURE"; $old),
+        check("verify"; ""; $recent)
+      ]],
+      ["empty-state-with-real-time-keeps-older-failure", 0, red("deploy"), "", [
+        status("deploy"; "FAILURE"; $old),
+        status("deploy"; ""; $recent)
       ]]
     ][]
   # A unit separator preserves empty columns and leaves compact JSON escapes intact.
