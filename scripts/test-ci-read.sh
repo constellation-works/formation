@@ -116,6 +116,18 @@ CI_READ_WORKFLOWS='{"total_count":0,"workflows":[]}'
 # known origins, missing-URL attempts form a separate group regardless of timestamp order.
 # An unnamed workflow always needs matching origins. An unfinished entry (no result) takes
 # no part in the grouping: it neither supersedes a finished entry nor counts as an origin.
+if [[ "${CI_READ_TEST_EMPTY_IDENTITY_MATRIX:-0}" != 1 ]]; then
+  status=0
+  empty_output=$(CI_READ_TEST_EMPTY_IDENTITY_MATRIX=1 bash "$0" 2>&1) || status=$?
+  if [[ "$status" -ne 1 || "$empty_output" != 'identity matrix is empty' ]]; then
+    printf 'empty identity matrix: expected exit 1 and the empty-matrix diagnostic, got exit %s and output %q\n' \
+      "$status" "$empty_output" >&2
+    exit 1
+  fi
+fi
+if [[ "${CI_READ_TEST_EMPTY_IDENTITY_MATRIX:-0}" == 1 ]]; then
+  : > "$scratch/identity-matrix"
+else
 jq -nr '
   (now - 120 | todateiso8601) as $recent
   | (now - 1140 | todateiso8601) as $mid
@@ -266,6 +278,11 @@ jq -nr '
   # A unit separator preserves empty columns and leaves compact JSON escapes intact.
   | [.[0], (.[1] | tostring), .[2], .[3], (.[4] | pr(.) | tojson)] | join("\u001f")
 ' > "$scratch/identity-matrix"
+fi
+if [[ ! -s "$scratch/identity-matrix" ]]; then
+  printf '%s\n' 'identity matrix is empty' >&2
+  exit 1
+fi
 while IFS=$'\x1f' read -r case_name expected_status expected_stdout expected_stderr CI_READ_FIXTURE; do
   status=0
   bash "$reader" example/repo main >"$scratch/stdout" 2>"$scratch/stderr" || status=$?
