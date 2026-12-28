@@ -1594,6 +1594,91 @@ fn update_recovery_command_targets_a_non_utf8_directory() {
     assert_eq!(entries, ["formation"]);
 }
 
+/// A relative `TMPDIR` stays bound to the verified download even when the working directory ends
+/// in one or more newlines and the recovery command changes into an encoded binary directory.
+#[test]
+fn update_recovery_command_preserves_relative_tmpdir_with_trailing_newline_cwd() {
+    let real_mktemp = ["/usr/bin", "/bin"]
+        .into_iter()
+        .map(|dir| Path::new(dir).join("mktemp"))
+        .find(|path| path.is_file())
+        .unwrap_or_else(|| panic!("missing test utility mktemp"));
+
+    for (cwd_name, with_decoy) in [
+        ("cwd", false),
+        ("cwd\n", false),
+        ("cwd\n\n", false),
+        ("cwd\n", true),
+    ] {
+        let root = TempRoot::new("FORMATION").unwrap();
+        release_fixture(&root);
+        let built = std::fs::read(env!("CARGO_BIN_EXE_formation")).unwrap();
+        let dir = root.path().join("install\n");
+        let binary = dir.join("formation");
+        executable(&binary, &built);
+        let command = recovery_command(&root, &binary, &sha256(NEW_RELEASE.as_bytes()));
+
+        let cwd = root.path().join(cwd_name);
+        let rel = cwd.join("rel");
+        std::fs::create_dir_all(&rel).unwrap();
+
+        let decoy_file = with_decoy.then(|| {
+            let wrapper = format!(
+                concat!(
+                    "#!/bin/sh\n",
+                    "if [ \"${{1:-}}\" = \"-d\" ]; then\n",
+                    "    mkdir -p \"$TMPDIR/fixed\" && printf '%s\\n' \"$TMPDIR/fixed\"\n",
+                    "else\n",
+                    "    exec '{}' \"$@\"\n",
+                    "fi\n"
+                ),
+                real_mktemp.display()
+            );
+            executable(&root.bin().join("mktemp"), wrapper.as_bytes());
+            let decoy_dir = root.path().join("cwd/rel/fixed");
+            std::fs::create_dir_all(&decoy_dir).unwrap();
+            let decoy_file = decoy_dir.join("formation");
+            std::fs::write(&decoy_file, b"decoy bytes\n").unwrap();
+            decoy_file
+        });
+
+        let mut cmd = root.command("sh");
+        cmd.current_dir(&cwd)
+            .env("TMPDIR", "rel")
+            .args(["-c", &command]);
+        let output = SpawnedChild::spawn(&mut cmd).wait_within(CHILD_DEADLINE);
+        assert!(
+            output.status.success(),
+            "cwd {cwd_name:?} decoy={with_decoy}: {output:?}"
+        );
+        assert_eq!(
+            std::fs::read(&binary).unwrap(),
+            NEW_RELEASE.as_bytes(),
+            "cwd {cwd_name:?} decoy={with_decoy}"
+        );
+        let temp_entries: Vec<_> = std::fs::read_dir(&rel)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert!(
+            temp_entries.is_empty(),
+            "cwd {cwd_name:?} decoy={with_decoy}: {temp_entries:?}"
+        );
+        let install_entries: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(
+            install_entries,
+            ["formation"],
+            "cwd {cwd_name:?} decoy={with_decoy}"
+        );
+        if let Some(decoy_file) = decoy_file {
+            assert_eq!(std::fs::read(decoy_file).unwrap(), b"decoy bytes\n");
+        }
+    }
+}
+
 /// A fork that is alive when the writer closes a fixture still holds the inode for writing, so
 /// executing it fails with `ExecutableFileBusy` until that child lets go. This pins the failure
 /// the fork lock exists to prevent. Linux refuses that exec; macOS runs it, so the control
