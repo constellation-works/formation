@@ -53,8 +53,10 @@ A sergeant works on the task it is given and needs no record. Claim yours in one
 ## 4. Write and check the plan
 
 Read definitions offline with `formation unit kinds`. To inspect an existing
-group, use `formation unit list --deployed --group <group>`. Avoid bare
-`unit list` in scripts. It warns now and will switch to group instances later.
+group, use `formation unit list --deployed --group <group>`. `--group` applies
+only with `--deployed`; bare `unit list` rejects it. Avoid bare `unit list` in
+scripts. Only after this warning ships in a published release can the general
+separately approve a default cutover.
 
 ```json
 {

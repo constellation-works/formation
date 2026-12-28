@@ -67,11 +67,14 @@ Commands that act on no group, such as `init`, `update`, `completions`, `hook`, 
 **Definitions you can read offline.** `formation rank list` and `formation rank show <rank>` print each rank's duties, limits and commands (`general`, `colonel`, `major`, `captain`, `lieutenant`, `sergeant`, `private`; there is no `aide`). `formation unit kinds` and `formation unit show <kind>` explain the unit kinds (`army-group`, `battalion`, `company`, `platoon`, `squad`). Model line-ups stay external policy, and an offline check grants no routes.
 
 **Migrating scripts.** Use `formation unit kinds --json` for definitions and
-`formation unit list --deployed --json` for group instances. For one release,
-bare `formation unit list` still prints the same definitions and warns on stderr,
-even with `--json`. A later breaking release will change that default to group
-instances. Both JSON documents contain `units`, but definitions have a `name`
-and instances have an `id` and a `kind`.
+`formation unit list --deployed --group <group> --json` for group instances. For
+one release, bare `formation unit list` still prints the same definitions and
+warns on stderr, even with `--json`. Only after this warning ships in a published
+release can the general separately approve a default cutover. `--group` applies only with
+`--deployed`; bare `unit list` rejects it. Both JSON documents contain `units`,
+but definitions have a `name` and deployed instances have an `id` and a `kind`.
+An older roster-derived deployed row may have `"kind": null` because that roster
+stored workspace membership without a unit kind.
 
 **What is deployed.** `formation unit list --deployed` lists a group's units, and `formation unit show <instance>` shows one. `formation group list [--status active|suspended|closed]` lists groups from `formation.sqlite3` and closed groups from before it, and changes neither.
 
