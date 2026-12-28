@@ -225,6 +225,16 @@ fn update(root: &TempRoot, binary: &Path, args: &[&str]) -> std::process::Output
     bounded(root.command(binary).arg("update").args(args))
 }
 
+fn update_guidance() -> &'static str {
+    include_str!("../../../docs/usage.md")
+        .split_once("### Updating Formation\n")
+        .unwrap()
+        .1
+        .split_once("\n## ")
+        .unwrap()
+        .0
+}
+
 /// `--check` with an exact version reports without changing anything.
 #[test]
 fn update_check_reports_without_changing_anything() {
@@ -672,6 +682,10 @@ fn update_reports_skipped_and_refreshed_providers() {
 /// A broken receipt leaves the installed binary and its pending convergence visible together.
 #[test]
 fn update_reports_installed_binary_when_receipt_cannot_be_read() {
+    let guidance = update_guidance();
+    assert!(guidance.contains("An unreadable init receipt leaves convergence pending"));
+    assert!(guidance.contains("even though the new binary is in place"));
+    assert!(guidance.contains("restore a valid one, then rerun `formation update`"));
     for receipt in ["not json", r#"{"format":999,"version":"old"}"#] {
         let (root, binary) = installed();
         let formation_home = root.home().join(".formation");
@@ -1115,6 +1129,14 @@ fn ran(root: &TempRoot) -> String {
 fn update_replaces_a_verified_npm_binary_without_running_package_code() {
     let root = TempRoot::new("FORMATION").unwrap();
     let (package, binary) = npm_installed(&root);
+    let guidance = update_guidance();
+    assert!(guidance.contains("`update` never runs npm or any other package-registry code"));
+    assert!(guidance.contains("It replaces only the package's `binaries/formation`"));
+    // Even an npm pointed at another prefix must never be consulted or install there.
+    executable(
+        &root.bin().join("npm"),
+        b"#!/bin/sh\necho npm >> \"$HOME/ran\"\necho \"$HOME/other/lib/node_modules\"\n",
+    );
     let claude = root.home().join(".claude");
     std::fs::create_dir(&claude).unwrap();
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -1368,6 +1390,10 @@ fn update_signals_cancel_download_and_reap_its_group() {
 /// Convergence refuses unsafe provider directories and resumes after permissions are repaired.
 #[test]
 fn update_convergence_refuses_writable_provider_directories_and_recovers() {
+    let guidance = update_guidance();
+    assert!(guidance.contains("with the same arguments to attempt the skill and hook refresh"));
+    assert!(guidance.contains("The refresh is only attempted"));
+    assert!(guidance.contains("the new binary's `formation init` can still fail"));
     for (path, mode) in [(".claude", 0o775), (".claude/skills/formation", 0o777)] {
         let (root, binary) = installed();
         let initial = SpawnedChild::spawn(root.command(&binary).args([
