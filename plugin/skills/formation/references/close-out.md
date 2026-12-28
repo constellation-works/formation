@@ -43,18 +43,23 @@ The lieutenant works from the bottom up:
 ## The colonel
 
 1. Tell every seat to close, and stop asking for new work. Close only the drains this shift started, and allow 15 minutes for running tasks. List what is still running.
-2. Read every platoon's handoff. Then write the group summary, naming the revision you read of each:
+2. Ask every seat for a few lessons that are written nowhere yet: what happened, the rule in one sentence, and the file where it belongs. "None" is a valid answer.
+3. Search the recorded lessons ([records](records.md#lessons)) and the file each one names. Drop what is already written.
+4. Write the rest where they go. Record each lesson as [records](records.md#lessons) describes. Its rule goes in the file the seat named: in this checkout, within your authority, make the change; in another repository, file a task there after checking that the named file exists on its current base. Where the house file sets a place or a limit for lessons, follow it.
+5. Give the general the exact text of any change that needs their approval, such as a house catalog entry. Make no such change yourself.
+6. Name the results in the group summary: each lesson recorded or changed, each task filed, each text waiting for the general, and each one dropped as already written.
+7. Read every platoon's handoff. Then write the group summary, naming the revision you read of each:
 
    ```sh
    formation group handoff <group> --write --revision 0 --review <repo>=<revision> < summary.md
    ```
 
    Cover the goal, what was achieved, decisions and why, what is unfinished, and the first three actions for the next shift. If a platoon changes its report, read it again and update `--review`.
-3. Settle or pass up every open request. List what stays open with its ID and holder.
-4. Run [record-check.sh](../scripts/record-check.sh) again and fix what differs.
-5. Record the shift's measures: requests that reached the general and how many could have been settled lower, how long they waited, tasks shipped, seats and reinforcements used, and reader gaps. Write "not measured" where you have no evidence.
-6. Run `formation watch stop`, then remove the remaining watches, or pause any you leave behind. An enabled watch left on blocks a verified close; a paused one does not.
-7. Write your record's execution summary and move it to review.
+8. Settle or pass up every open request. List what stays open with its ID and holder.
+9. Run [record-check.sh](../scripts/record-check.sh) again and fix what differs.
+10. Record the shift's measures: requests that reached the general and how many could have been settled lower, how long they waited, tasks shipped, seats and reinforcements used, and reader gaps. Write "not measured" where you have no evidence.
+11. Run `formation watch stop`, then remove the remaining watches, or pause any you leave behind. An enabled watch left on blocks a verified close; a paused one does not.
+12. Write your record's execution summary and move it to review.
 
 ## Close the group
 
