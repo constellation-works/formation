@@ -293,7 +293,7 @@ impl Home {
     fn ok_as(&self, session: Option<&str>, args: &[&str], input: &[u8]) -> Value {
         let out = self.run_as(session, args, input);
         assert!(out.status.success(), "{args:?}: {out:?}");
-        assert!(out.stderr.is_empty(), "{args:?}: {out:?}");
+        support::hook::assert_diagnostics(&out, args, session.is_some());
         serde_json::from_slice(&out.stdout).unwrap()
     }
 

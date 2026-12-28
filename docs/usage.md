@@ -765,6 +765,10 @@ A rerun updates or retires unchanged files and hook groups that `init` wrote, an
 
 ### Check Codex mail after a refresh
 
+In Codex, `formation status` and `formation mail who` check the local CLI profile and current directory. A terminal checks when the group shows a Codex seat. Check other hosts separately.
+
+If hooks changed, are disabled or cannot be verified, a warning on stderr points to **Settings → Hooks** or `/hooks`. Review each hook before you enable or trust it. JSON output and delivery routes stay unchanged.
+
 Codex skips a plugin hook until you trust it, and a successful install does not show that mail will arrive. After `make update-plugins` refreshes the Codex plugin, it prints what Codex's app server reports for the Formation hooks, `UserPromptSubmit` and `Stop`:
 
 | Report | What to do |

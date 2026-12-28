@@ -12,8 +12,15 @@ use crate::output::{self, Mode};
 #[derive(Args)]
 pub(super) struct Who {}
 
-pub(super) fn run(env: &Env, mode: Mode) -> ExitCode {
+pub(super) fn run(env: &Env, mode: Mode, codex: &[(&str, std::ffi::OsString)]) -> ExitCode {
     mail::exec(env, Command::Who, |result| {
+        if let Ok(mail::Outcome::Seats(seats)) = &result {
+            crate::command::common::codex_hook::check(
+                env,
+                seats.iter().any(|seat| seat.codex),
+                codex,
+            );
+        }
         output::mail_result(result, mode)
     })
 }

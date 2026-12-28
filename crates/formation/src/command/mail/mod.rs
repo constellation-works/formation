@@ -12,9 +12,9 @@ mod who;
 
 use clap::{Args, Subcommand};
 use formation_core::Env;
-use std::ffi::OsString;
 use std::process::ExitCode;
 
+use super::ChildEnv;
 use crate::command::common::contract::{self, GlobalOptions};
 use crate::output;
 
@@ -50,7 +50,7 @@ pub(crate) fn run(
     global: &GlobalOptions,
     args: Mail,
     queue: &dyn Fn(&str) -> bool,
-    scribe: &[(&str, OsString)],
+    children: ChildEnv<'_>,
 ) -> ExitCode {
     let mode = output::resolve_mode(args.json);
     let env = match contract::scope_env(env, global, args.seat, mode) {
@@ -58,9 +58,9 @@ pub(crate) fn run(
         Err(code) => return code,
     };
     match args.action {
-        Action::Join(args) => join::run(env, args, mode, scribe),
+        Action::Join(args) => join::run(env, args, mode, children.scribe),
         Action::Leave(_) => leave::run(&env, mode),
-        Action::Who(_) => who::run(&env, mode),
+        Action::Who(_) => who::run(&env, mode, children.codex),
         Action::Send(args) => send::run(&env, args, queue, mode),
         Action::Inbox(args) => inbox::run(&env, args, mode),
         Action::Sent(args) => sent::run(&env, args, mode),

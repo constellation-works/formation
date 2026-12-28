@@ -79,6 +79,7 @@ pub fn run(env: formation_core::Env) -> ExitCode {
         env,
         &queue,
         command::ChildEnv {
+            codex: &codex_env,
             update: &update_env,
             host: &host_env,
             scribe: &scribe_env,

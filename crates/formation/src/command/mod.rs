@@ -60,6 +60,8 @@ pub(crate) enum Command {
 /// Allowlisted variables snapshotted once for the children Formation starts.
 #[derive(Clone, Copy)]
 pub(crate) struct ChildEnv<'a> {
+    /// Host paths for the local Codex hook listing.
+    pub(crate) codex: &'a [(&'static str, OsString)],
     /// Variables for `formation update`'s children.
     pub(crate) update: &'a [(&'static str, OsString)],
     /// Variables for host adapter requests.
@@ -99,12 +101,12 @@ pub(crate) fn dispatch(
             update::run(&env, args, current_exe, children.update)
         }
         Command::Group(args) => roster::run_group(&env, &global, args, children.host),
-        Command::Status(args) => status::run(env, &global, args),
+        Command::Status(args) => status::run(env, &global, args, children.codex),
         Command::Roster(args) => roster::run(&env, &global, args),
         Command::Unit(args) => roster::run_unit(&env, &global, args),
         Command::Rank(args) => roster::run_rank(&env, &global, args),
         Command::Duty(args) => duty::run(&env, &global, args),
-        Command::Mail(args) => mail::run(env, &global, args, queue, children.scribe),
+        Command::Mail(args) => mail::run(env, &global, args, queue, children),
         Command::Hook(args) => {
             if global.group.is_some() {
                 return crate::output::hook_error("hook_usage", "--group cannot be used with hook");

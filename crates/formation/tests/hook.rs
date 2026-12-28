@@ -740,3 +740,119 @@ fn body_lines_stay_quoted_and_controls_escaped_for_both_hooks() {
         }
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn local_codex_hook_trust_warns_without_changing_reach_or_trust() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    let group = Group::new();
+    let cwd = group.root.path().canonicalize().unwrap();
+    let server = group.root.bin().join("codex");
+    fs::write(
+        &server,
+        r#"#!/bin/sh
+set -eu
+test "$*" = app-server
+test -z "${CODEX_THREAD_ID-}${FORMATION_HOME-}${OPENAI_API_KEY-}"
+read_request() { IFS= read -r line && printf '%s\n' "$line" >> requests; }
+read_request
+echo '{"id":1,"result":{"userAgent":"codex/test"}}'
+read_request
+read_request
+echo '{"method":"notice","id":2}'
+/bin/cat listing
+echo
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(server, fs::Permissions::from_mode(0o700)).unwrap();
+    let trust = cwd.join("config.toml");
+    fs::write(&trust, "# unchanged").unwrap();
+    let run = |args: &[&str], caller: Option<(&str, &str)>| {
+        let mut command = group.command();
+        if let Some((provider, session)) = caller {
+            command.env(provider, session);
+        }
+        command
+            .env("CODEX_HOME", &cwd)
+            .env("OPENAI_API_KEY", "excluded")
+            .args(args)
+            .arg("--json");
+        let out = SpawnedChild::spawn(&mut command).wait_within(Duration::from_secs(10));
+        assert!(out.status.success(), "{out:?}");
+        let payload: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert!(payload.get("codex").is_none());
+        if let Some(seats) = payload["seats"].as_array() {
+            assert!(seats.iter().all(|seat| seat.get("codex").is_none()));
+        }
+        String::from_utf8(out.stderr).unwrap()
+    };
+    let requests = cwd.join("requests");
+    let who = ["mail", "who"];
+    assert!(run(&who, Some(("CLAUDE_CODE_SESSION_ID", "receiver"))).is_empty());
+    assert!(!requests.exists());
+    silent(&group.hook("codex", "user-prompt", &fixture("user-prompt", "receiver")));
+    assert!(run(&who, Some(("CLAUDE_CODE_SESSION_ID", "receiver"))).is_empty());
+    assert!(!requests.exists());
+    let hook = |event: &str, status: &str| {
+        json!({
+            "pluginId":"formation@formation-local","eventName":event,
+            "trustStatus":status,"enabled":true
+        })
+    };
+    let prompt = hook("userPromptSubmit", "managed");
+    let stop = hook("stop", "trusted");
+    let mut disabled = stop.clone();
+    disabled["enabled"] = json!(false);
+    for (case, hooks, warning) in [
+        ("approved", json!([prompt, stop]), ""),
+        (
+            "modified",
+            json!([prompt, stop, hook("stop", "modified")]),
+            "changed",
+        ),
+        ("disabled", json!([prompt, disabled]), "disabled"),
+        ("missing", json!([prompt]), "unverified"),
+        ("unreadable", Value::Null, "unverified"),
+    ] {
+        let reply = json!({"id":2,"result":{"data":[{"cwd":cwd,"errors":[],"hooks":hooks}]}});
+        fs::write(
+            cwd.join("listing"),
+            if hooks.is_null() {
+                "untrusted child text".into()
+            } else {
+                reply.to_string()
+            },
+        )
+        .unwrap();
+        for (args, caller) in [
+            (&["status", "--group", "trial", "--as", "chief"][..], None),
+            (&["status"][..], Some(("CODEX_THREAD_ID", "sender"))),
+            (&who[..], Some(("CODEX_THREAD_ID", "receiver"))),
+        ] {
+            fs::write(&requests, "").unwrap();
+            let err = run(args, caller);
+            let log = fs::read_to_string(&requests).unwrap();
+            let calls = log
+                .lines()
+                .map(|line| serde_json::from_str::<Value>(line).unwrap())
+                .collect::<Vec<_>>();
+            assert_eq!(calls.len(), 3, "{case}: {err}");
+            assert_eq!(calls[0]["method"], "initialize");
+            assert_eq!(calls[1]["method"], "initialized");
+            assert_eq!(calls[2]["method"], "hooks/list");
+            assert_eq!(calls[2]["params"]["cwds"], json!([cwd]));
+            if warning.is_empty() {
+                assert!(err.is_empty(), "{err}");
+            } else {
+                for text in ["Local Codex", warning, "/hooks", "Other hosts unverified"] {
+                    assert!(err.contains(text), "{case}: {err}");
+                }
+                assert!(!err.contains("untrusted child text"));
+            }
+            assert_eq!(fs::read_to_string(&trust).unwrap(), "# unchanged");
+        }
+    }
+}

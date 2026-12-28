@@ -1,6 +1,7 @@
 //! Local seat and inbox operations.
 
 mod ack;
+pub mod codex;
 pub(crate) mod inbox;
 mod join;
 mod leave;
@@ -177,6 +178,9 @@ pub enum Outcome {
 /// One joined seat as `mail who` lists it.
 #[derive(serde::Serialize)]
 pub struct SeatMailbox {
+    /// Local diagnostic input, separate from reach and mailbox state.
+    #[serde(skip)]
+    pub codex: bool,
     /// Its mailbox counts and presence.
     #[serde(flatten)]
     pub status: SeatStatus,
