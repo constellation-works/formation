@@ -121,14 +121,15 @@ pub(crate) fn write(out: &Outcome, mode: Mode) -> ExitCode {
         if rows.is_empty() {
             let _ = writeln!(io::stderr().lock(), "No grant history in this group.");
         }
-        if mode == Mode::Human {
-            if rows.is_empty() {
-                return ExitCode::SUCCESS;
-            }
-            let mut sink = Sink::stdio(terminal::decide(mode));
-            let written = sink.emit(&(), |_| history_table(rows));
-            return terminal::finish(sink, written);
+        if mode == Mode::Json {
+            return super::common::json::write_json(&payload(out));
         }
+        if rows.is_empty() {
+            return ExitCode::SUCCESS;
+        }
+        let mut sink = Sink::stdio(terminal::decide(Mode::Human));
+        let written = sink.emit(&(), |_| history_table(rows));
+        return terminal::finish(sink, written);
     }
     if mode == Mode::Human {
         let text = match out {

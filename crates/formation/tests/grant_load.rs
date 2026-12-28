@@ -335,6 +335,31 @@ fn loading_the_same_file_twice_leaves_one_copy_and_a_changed_file_replaces_house
     assert_eq!(listed[0]["id"], day_id);
 }
 
+#[test]
+fn empty_history_only_writes_a_document_in_json_mode() {
+    let (root, group) = setup_group();
+    let args = ["grant", "list", "--history", "--group", &group];
+    let mut json_args = args.to_vec();
+    json_args.push("--json");
+    for (format, output) in [
+        ("auto", run(&root, &args, None)),
+        (
+            "human",
+            run_env(&root, &args, None, &[("FORMATION_FORMAT", "human")]),
+        ),
+        ("json", run(&root, &json_args, None)),
+    ] {
+        assert!(output.status.success(), "{format}: {output:?}");
+        assert_eq!(output.stderr, b"No grant history in this group.\n");
+        if format == "json" {
+            let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(doc, json!({"grants": []}));
+        } else {
+            assert!(output.stdout.is_empty(), "{format}: {output:?}");
+        }
+    }
+}
+
 /// A changed catalog is a diff. A later loader must not take credit for a carried row.
 #[cfg(unix)]
 #[test]
@@ -391,10 +416,15 @@ fn history_distinguishes_a_terminal_writer_from_the_seat_removing_a_withhold() {
     assert_eq!(rows[2]["entered_via"], "relay");
     let text = ok_text(&root, &["grant", "list", "--history", "--group", &group]);
     assert!(
-        text.lines()
-            .any(|line| ["site", "land", "general", "0-colonel"]
+        text.contains("ENTERED BY") && text.contains("REVOKED BY"),
+        "{text}"
+    );
+    assert!(
+        text.lines().any(
+            |line| ["site", "land", "general (terminal)", "0-colonel (relay)"]
                 .iter()
-                .all(|part| line.contains(part))),
+                .all(|part| line.contains(part))
+        ),
         "{text}"
     );
 

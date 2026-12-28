@@ -124,12 +124,14 @@ fn history(records: Vec<GrantRecord>, roster: &[RosterSeat]) -> Outcome {
         records
             .into_iter()
             .map(|mut row| {
+                row.entered_by = row.entered_by.filter(|name| !name.trim().is_empty());
+                row.revoked_by = row.revoked_by.filter(|name| !name.trim().is_empty());
                 let self_entered = rule::is_self_entered(&row, roster);
                 HistoryEntry {
                     entered_via: Attribution::writer(row.entered_by.as_deref()),
                     revoked_via: row.revoked_at.map(|_| Attribution::removal(&row)),
                     revoked_at: row.revoked_at.and_then(rfc3339),
-                    revoked_by: row.revoked_by.take(),
+                    revoked_by: row.revoked_at.and(row.revoked_by.take()),
                     grant: grant_view(row, self_entered),
                 }
             })
