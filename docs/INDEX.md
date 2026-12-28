@@ -2,7 +2,7 @@
 type: index
 summary: Index of the repository documents, generated from their frontmatter summaries.
 created_date: 2026-11-28
-updated_date: 2026-12-10
+updated_date: 2026-12-28
 ---
 
 # Documentation index
