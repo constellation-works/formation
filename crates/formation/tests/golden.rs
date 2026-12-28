@@ -3802,11 +3802,15 @@ fn group_reads_legacy_divided_and_new_groups_without_conversion() {
         .check("output/group-show.json", &redact_timestamps(&show_json))
         .unwrap();
 
-    let units_json = in_room(
+    let units_json_out = in_room_env(
         &root,
         &cwd,
+        &[],
         &["unit", "list", "--deployed", "--group", "g-23", "--json"],
     );
+    assert!(units_json_out.status.success(), "{units_json_out:?}");
+    assert!(units_json_out.stderr.is_empty(), "{units_json_out:?}");
+    let units_json = String::from_utf8(units_json_out.stdout).unwrap();
     goldens
         .check("output/unit-list.json", &redact_timestamps(&units_json))
         .unwrap();
@@ -3893,12 +3897,18 @@ fn group_reads_legacy_divided_and_new_groups_without_conversion() {
     assert!(empty.status.success(), "{empty:?}");
     assert!(empty.stdout.is_empty());
     assert_eq!(empty.stderr, b"No deployed units found in group empty.\n");
-    let empty_json = in_room(
+    let empty_json = in_room_env(
         &root,
         &cwd,
+        &[],
         &["unit", "list", "--deployed", "--group", "empty", "--json"],
     );
-    let listing: serde_json::Value = serde_json::from_str(&empty_json).unwrap();
+    assert!(empty_json.status.success(), "{empty_json:?}");
+    assert_eq!(
+        empty_json.stderr,
+        b"No deployed units found in group empty.\n"
+    );
+    let listing: serde_json::Value = serde_json::from_slice(&empty_json.stdout).unwrap();
     assert_eq!(listing["units"], serde_json::json!([]));
 
     // Suspended and incomplete-closed home groups retain full lifecycle metadata.
