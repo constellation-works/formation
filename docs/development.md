@@ -123,6 +123,10 @@ date is already today in UTC. Without history it checks fields only. To choose
 a base, run `FORMATION_DOC_BASE=<commit> make docs-check` or pass `--base <commit>`
 to the checker. An explicit base must resolve.
 
+In CI, both the Linux (docs-only and full) and macOS jobs check out full
+history and set `FORMATION_DOC_BASE` to the pull request base or preceding push
+commit when the event supplies one.
+
 `make docs-check` also runs `scripts/check-doc-prose.py`, a ratchet on the STD-09 word caps (§R39) and contents lists (§R36), with its fixtures. The vendored checker only warns; the ratchet fails on a new or longer block over its cap, and on a new or larger gap in a long page's contents list.
 
 `scripts/doc-prose-baseline.txt` records the debt the pages already had. Fix the page rather than add or raise a row. When the check reports an improvement, lower that page's rows. When you rename a page, move its rows.

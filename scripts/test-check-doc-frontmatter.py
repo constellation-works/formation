@@ -120,6 +120,62 @@ class DocumentDates(unittest.TestCase):
         self.write("no header\n")
         self.check(error="frontmatter removed")
 
+    def test_shallow_candidate_with_event_base(self):
+        origin = self.root / "origin.git"
+        work = self.root / "work"
+        shallow = self.root / "shallow"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "agent-main", str(origin)],
+                       env=self.env, check=True, timeout=15)
+        work.mkdir()
+        def git_in(cwd, *args):
+            return subprocess.run(["git", *args], cwd=cwd, env=self.env,
+                                  capture_output=True, text=True, check=True, timeout=15).stdout.strip()
+        git_in(work, "init", "-q", "-b", "agent-main")
+        (work / "scripts").mkdir()
+        for name in (CHECKER, "doc_field.py"):
+            shutil.copyfile(SCRIPTS / name, work / "scripts" / name)
+        doc = work / "docs" / "a page.md"
+        doc.parent.mkdir(parents=True)
+        doc.write_text(page(), encoding="utf-8")
+        git_in(work, "add", ".")
+        git_in(work, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+               "commit", "-qm", "base")
+        base = git_in(work, "rev-parse", "HEAD")
+        git_in(work, "remote", "add", "origin", f"file://{origin}")
+        git_in(work, "push", "-q", "origin", "agent-main")
+        doc.write_text(page(body="stale"), encoding="utf-8")
+        git_in(work, "add", ".")
+        git_in(work, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+               "commit", "-qm", "stale")
+        head = git_in(work, "rev-parse", "HEAD")
+        git_in(work, "push", "-q", "origin", "agent-main:refs/heads/topic")
+
+        shallow.mkdir()
+        git_in(shallow, "init", "-q")
+        git_in(shallow, "remote", "add", "origin", f"file://{origin}")
+        git_in(shallow, "fetch", "-q", "--no-tags", "--depth=1", "origin", head)
+        git_in(shallow, "checkout", "-q", "--detach", "FETCH_HEAD")
+
+        def run(extra_env):
+            return subprocess.run(
+                [sys.executable, "-B", "scripts/" + CHECKER],
+                cwd=shallow, env={**self.env, **extra_env},
+                capture_output=True, text=True, timeout=15,
+            )
+
+        no_base = run({})
+        self.assertEqual(no_base.returncode, 0, no_base.stderr + no_base.stdout)
+        self.assertIn("no comparison base", no_base.stdout)
+
+        missing = run({"FORMATION_DOC_BASE": base})
+        self.assertNotEqual(missing.returncode, 0, missing.stderr + missing.stdout)
+        self.assertIn("document date check failed", missing.stderr)
+
+        git_in(shallow, "fetch", "-q", "--no-tags", "--depth=1", "origin", base)
+        fetched = run({"FORMATION_DOC_BASE": base})
+        self.assertEqual(fetched.returncode, 1, fetched.stderr + fetched.stdout)
+        self.assertIn("body changed", fetched.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
