@@ -686,9 +686,9 @@ fn usage_error_escapes_control_characters() {
     assert!(version.contains("formation"), "{version}");
 }
 
-/// A grouped page reads the same however it is asked for, and wraps to the terminal.
+/// A flat page reads the same however it is asked for, and wraps to the terminal.
 #[test]
-fn grouped_help_reads_the_same_in_each_form() {
+fn flat_help_reads_the_same_in_each_form() {
     for noun in ["duty", "group", "mail", "request", "watch"] {
         let page = run_help(&[noun, "--help"]);
         assert!(page.status.success(), "{noun}: {page:?}");
@@ -725,17 +725,17 @@ fn root_help_matches_subcommands(captures: &[(&str, String)]) {
         "help",
         "group",
         "status",
-        "roster",
         "unit",
-        "rank",
+        "roster",
         "duty",
+        "rank",
+        "rule",
         "mail",
         "watch",
-        "hook",
         "grant",
         "house",
-        "rule",
         "request",
+        "hook",
     ];
     let body = capture(captures, "help/root.txt")
         .split("Options:")

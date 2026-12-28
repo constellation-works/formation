@@ -13,131 +13,71 @@ pub(crate) const ROOT: &[Group<'_>] = &[
     },
     Group {
         heading: "Shift",
-        commands: &["group", "status", "roster", "unit", "rank", "duty"],
+        commands: &["group", "status", "unit", "roster", "duty"],
+    },
+    Group {
+        heading: "Reference",
+        commands: &["rank", "rule"],
     },
     Group {
         heading: "Communication",
-        commands: &["mail", "watch", "hook"],
+        commands: &["mail", "watch"],
     },
     Group {
         heading: "Authority",
-        commands: &["grant", "house", "rule", "request"],
+        commands: &["grant", "house", "request"],
+    },
+    Group {
+        heading: "Integration",
+        commands: &["hook"],
     },
 ];
 
-/// The headings of each command whose own help page is long enough to need them.
-pub(crate) const NOUNS: &[(&str, &[Group<'_>])] = &[
+/// Display order for flat pages. Keep clap's declaration order for completions.
+pub(crate) const NOUNS: &[(&str, &[&str])] = &[
     (
         "group",
         &[
-            Group {
-                heading: "Inspect",
-                commands: &["list", "show"],
-            },
-            Group {
-                heading: "Open",
-                commands: &["check", "add", "start"],
-            },
-            Group {
-                heading: "Run",
-                commands: &["apply", "update", "handoff"],
-            },
-            Group {
-                heading: "Finish",
-                commands: &["close"],
-            },
-            Group {
-                heading: "Help",
-                commands: &["help"],
-            },
+            "list", "show", "check", "add", "update", "start", "apply", "handoff", "close", "help",
         ],
+    ),
+    (
+        "unit",
+        &[
+            "list", "show", "kinds", "add", "update", "move", "retire", "help",
+        ],
+    ),
+    (
+        "roster",
+        &["list", "show", "add", "update", "retire", "help"],
     ),
     (
         "duty",
         &[
-            Group {
-                heading: "Inspect",
-                commands: &["list", "show", "check"],
-            },
-            Group {
-                heading: "Work",
-                commands: &["report", "block", "handoff"],
-            },
-            Group {
-                heading: "Settle",
-                commands: &["verify", "waive"],
-            },
-            Group {
-                heading: "Help",
-                commands: &["help"],
-            },
+            "list", "show", "check", "report", "block", "handoff", "verify", "waive", "help",
         ],
     ),
     (
         "mail",
         &[
-            Group {
-                heading: "Join",
-                commands: &["join", "leave", "who"],
-            },
-            Group {
-                heading: "Send",
-                commands: &["send", "sent"],
-            },
-            Group {
-                heading: "Read",
-                commands: &["inbox", "show", "log", "ack"],
-            },
-            Group {
-                heading: "Help",
-                commands: &["help"],
-            },
+            "show", "who", "inbox", "sent", "log", "join", "send", "ack", "leave", "help",
         ],
     ),
     (
         "watch",
         &[
-            Group {
-                heading: "Inspect",
-                commands: &["list", "check"],
-            },
-            Group {
-                heading: "Manage",
-                commands: &["add", "pause", "resume", "remove"],
-            },
-            Group {
-                heading: "Read",
-                commands: &["run", "wait", "stop"],
-            },
-            Group {
-                heading: "Help",
-                commands: &["help"],
-            },
+            "list", "check", "wait", "add", "pause", "resume", "run", "stop", "remove", "help",
         ],
     ),
     (
+        "grant",
+        &["list", "check", "add", "withhold", "revoke", "help"],
+    ),
+    ("house", &["check", "load", "help"]),
+    (
         "request",
         &[
-            Group {
-                heading: "Inspect",
-                commands: &["list", "show"],
-            },
-            Group {
-                heading: "Ask",
-                commands: &["open", "advise", "pass"],
-            },
-            Group {
-                heading: "Decide",
-                commands: &["settle", "reopen"],
-            },
-            Group {
-                heading: "Transfer",
-                commands: &["carry"],
-            },
-            Group {
-                heading: "Help",
-                commands: &["help"],
-            },
+            "list", "show", "open", "carry", "advise", "pass", "reopen", "settle", "help",
         ],
     ),
 ];
@@ -217,8 +157,7 @@ pub(crate) struct Cli {
     pub(crate) command: Command,
 }
 
-/// The derived commands and kit completions, with the long help pages grouped by the kit and
-/// wrapped to `help_width`.
+/// Render the root headings and flat command lists at the terminal width.
 pub(crate) fn root(help_width: Option<usize>) -> clap::Command {
     let command = scope_group_help(tree());
     // A page needs its built form: the full command path, the global options and `help`.
@@ -226,11 +165,15 @@ pub(crate) fn root(help_width: Option<usize>) -> clap::Command {
     built.build();
     let command = command.mut_subcommands(|page| {
         let name = page.get_name();
-        let sections = NOUNS.iter().find(|(noun, _)| *noun == name);
-        match (sections, built.find_subcommand(name)) {
-            (Some((_, sections)), Some(built)) => {
-                let mut grouped = help::grouped(built.clone(), sections, help_width);
-                page.override_help(grouped.render_help())
+        let order = NOUNS.iter().find(|(noun, _)| *noun == name);
+        match (order, built.find_subcommand(name)) {
+            (Some((_, commands)), Some(built)) => {
+                let flat = [Group {
+                    heading: "Commands",
+                    commands,
+                }];
+                let mut rendered = help::grouped(built.clone(), &flat, help_width);
+                page.override_help(rendered.render_help())
             }
             _ => page,
         }

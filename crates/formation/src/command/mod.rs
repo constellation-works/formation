@@ -31,11 +31,11 @@ pub(crate) enum Command {
     Status(status::Status),
     /// Manage individual seats and their live briefs within a group.
     Roster(roster::Roster),
-    /// Inspect unit definitions and deployed instances.
+    /// Add, move, change and retire companies, platoons and squads.
     Unit(roster::Unit),
-    /// Inspect rank definitions.
+    /// Show each rank's duties, limits and commands.
     Rank(roster::Rank),
-    /// Validate and read duties by rank and phase from duty.toml.
+    /// Read duties, and report or verify them by phase.
     Duty(duty::Duty),
     /// Exchange messages in a private local group.
     Mail(mail::Mail),
