@@ -56,7 +56,7 @@ Each repository in `formation-store` owns one record family's SQL queries and ro
 
 A `mail join` from a provider session follows [the join flow](../../crates/formation-core/src/app/mail/join.rs) inside one home write transaction. That transaction binds the seat, its occupant generation and the indexed host session route, and appends seat history, then commits atomically; an absent group is refused until `group add` opens it. The join creates no session pointer file, lock file or per-seat folder. Later calls and hook delivery resolve the same binding from the home database's session route ([composition](../../crates/formation-core/src/composition.rs)), not from a file.
 
-For an explicitly linked Scribe group with a session and host port, `mail join` attempts Scribe membership after that commit without changing the committed seat.
+For an explicitly linked Scribe group with a session and host port, a `mail join` that prepares a Scribe membership request runs it after that commit. If Scribe cannot confirm the membership, the committed Formation binding stays in place. A repeat join by the session that already holds the seat returns `unchanged` without another request, unless the seat's host start has advanced past planning.
 
 Older releases kept one pointer file per session in the Formation home. Nothing reads or writes those files now, and they can stay. Callers never receive a database connection. Existing room files keep their published `seats` and `messages` table names. This build reads them in place without migrating them, for compatibility with the original inbox format (STD-12 §R1).
 
