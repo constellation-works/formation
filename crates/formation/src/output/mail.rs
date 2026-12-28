@@ -6,7 +6,7 @@ mod tests;
 
 use cw_cli::{Cell, Column, Sink, Table};
 use formation_core::app::mail::{
-    LogMessage, Message, Outcome, Reach, SeatMailbox, SentMessage, Thread,
+    LogMessage, Message, Outcome, Reach, ScribeStatus, SeatMailbox, SentMessage, Thread,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -69,12 +69,14 @@ fn payload(out: &Outcome) -> Value {
             seat,
             generation,
             replaced_session,
+            scribe,
         } => json!({
             "group": group,
             "seat": seat,
             "generation": generation,
             "rebound": replaced_session.is_some(),
             "replaced_session": replaced_session,
+            "scribe": scribe,
         }),
         Outcome::Left { group, seat } => json!({"group": group, "seat": seat}),
         Outcome::Seats(seats) => json!({"seats": seats}),
@@ -119,14 +121,26 @@ fn write_human(out: &mut impl Write, outcome: &Outcome) -> io::Result<()> {
             group,
             seat,
             replaced_session,
+            scribe,
             ..
-        } => match replaced_session {
-            Some(session) => writeln!(
-                out,
-                "Rebound seat {seat} in group {group} (replaced session {session})"
-            ),
-            None => writeln!(out, "Joined group {group} as {seat}"),
-        },
+        } => {
+            match replaced_session {
+                Some(session) => write!(
+                    out,
+                    "Rebound seat {seat} in group {group} (replaced session {session})"
+                )?,
+                None => write!(out, "Joined group {group} as {seat}")?,
+            }
+            let message = match scribe {
+                ScribeStatus::NotLinked => "No Scribe link",
+                ScribeStatus::NoSession => "No session to join Scribe",
+                ScribeStatus::Unchanged => "Scribe unchanged",
+                ScribeStatus::Joined => "Joined Scribe",
+                ScribeStatus::Unavailable => "Scribe unavailable",
+                ScribeStatus::Unconfirmed => "Scribe did not confirm membership",
+            };
+            writeln!(out, ". {message}.")
+        }
         Outcome::Left { group, seat } => writeln!(out, "Left seat {seat} in group {group}"),
         Outcome::Seats(_) => unreachable!("rendered with the seat table"),
         Outcome::Sent {

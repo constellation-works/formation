@@ -328,7 +328,11 @@ The joined owner files a report or duty handoff with `--evidence-file PATH` or a
 
 The same seat ID in two groups names two separate seats.
 
-`formation mail join [<seat>] --group <group>` binds this session to a seat of an existing group. It returns `group`, `seat`, `generation`, `rebound` and `replaced_session`. An unknown group refuses with `group_not_found`, because only `group add` opens one, and a directory path refuses with `invalid_group_id`. A session holds a seat in one group at a time.
+`formation mail join [<seat>] --group <group>` binds this session to a seat of an existing group. It returns `group`, `seat`, `generation`, `rebound`, `replaced_session` and `scribe`. An unknown group refuses with `group_not_found`, because only `group add` opens one, and a directory path refuses with `invalid_group_id`. A session holds a seat in one group at a time.
+
+Opening a group with `--scribe-id` links its seats to Scribe, which can save typed messages from member chats. Pass the full ID from Scribe. After binding a named seat, Formation checks that exact group and requests membership for the bound session. With no seat name, Formation can discover an existing membership in a linked group. For a local group, give the seat name. Formation never calls Scribe for that group.
+
+The join line or JSON `scribe` field reports `joined`, `unchanged` (no new request), `not_linked` (local group), `no_session` (headless), `unavailable` (could not read Scribe) or `unconfirmed` (unexpected group or unconfirmed membership). A failed Scribe request leaves the Formation seat joined. Check the Scribe group before treating a chat as recorded.
 
 `formation mail leave` gives up this session's own seat when that seat is not on the group's roster, for example after a join under a mistyped name. Its `--as` may name only the seat this session holds: another seat, or a call from a terminal with no session, refuses with `unauthorized_session`.
 

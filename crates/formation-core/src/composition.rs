@@ -9,7 +9,7 @@
 )]
 
 use cw_base::{Error, Kind};
-use formation_store::contract::{ADMIRAL, GENERAL, GroupLifecycle};
+use formation_store::contract::{ADMIRAL, GENERAL, GroupIdOrigin, GroupLifecycle};
 use formation_store::{GroupId, HomeStore, InvalidGroupId, InvalidSessionId, SessionId, Store};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -157,25 +157,58 @@ impl Env {
         self.terminal
     }
 
+    /// Keep the provider and variable paired with the session Formation actually binds.
+    pub(crate) fn session_source(&self) -> Option<(&'static str, &'static str, &OsString)> {
+        [
+            (ENV_CLAUDE_SESSION, "claude-code", &self.claude_session),
+            (ENV_CODEX_SESSION, "codex", &self.codex_session),
+            (
+                ENV_ANTIGRAVITY_SESSION,
+                "antigravity",
+                &self.antigravity_session,
+            ),
+        ]
+        .into_iter()
+        .find_map(|(key, provider, value)| Some((key, provider, value.as_ref()?)))
+    }
+
     /// Whether an unnamed target may default to the operator's: a terminal call for no other seat.
     fn is_operator(&self) -> bool {
         self.terminal && self.seat.as_deref().is_none_or(|seat| seat == GENERAL)
     }
 
-    /// Resolve an unnamed join from the caller's open Scribe group.
+    /// Resolve an unnamed join only through a group opened with an explicit Scribe id.
     ///
     /// # Errors
-    /// Refuses when the session or a unique Scribe seat cannot be resolved.
+    /// Refuses when the session or a unique linked Scribe seat cannot be resolved.
     pub fn scribe_join(
         mut self,
-        explicit_group: bool,
         run: impl FnOnce() -> Result<Vec<u8>, String>,
     ) -> Result<(Self, String), Error> {
         let session = resolve_session(&self)?.ok_or(ComposeError::SeatRequired)?;
-        let (group, seat) = lookup_scribe_seat(session.as_str(), run)?;
-        if !explicit_group {
-            self.explicit_group = Some(group.into());
+        let home = open_existing_home_store(&self)?.ok_or(ComposeError::NoScribeSeat)?;
+        let target = if self.has_configured_target() {
+            Some(resolve_join_target(&self, Some(&home), Some(&session))?)
+        } else {
+            session_group(Some(&home), &session)?
+        };
+        let groups = home.read_compat()?.groups().list()?;
+        let mut linked = groups
+            .iter()
+            .filter(|record| {
+                record.id_origin == GroupIdOrigin::Scribe
+                    && !matches!(record.lifecycle, GroupLifecycle::Closed(_))
+                    && target.as_ref().is_none_or(|id| id == &record.id)
+            })
+            .peekable();
+        if linked.peek().is_none() {
+            return Err(ComposeError::NoScribeSeat.into());
         }
+        let (group, seat) = lookup_scribe_seat(session.as_str(), run)?;
+        if !linked.any(|record| record.id.as_str() == group) {
+            return Err(ComposeError::NoScribeSeat.into());
+        }
+        self.explicit_group = Some(group.into());
         Ok((self, seat))
     }
 }
@@ -284,7 +317,7 @@ enum ComposeError {
     GroupNotFound(GroupId),
     #[error("seat required: pass --as <seat> or join this group from your session")]
     SeatRequired,
-    #[error("no scribe seat found; join the scribe group first or pass the seat")]
+    #[error("no linked Scribe seat found; pass the seat and group to formation mail join")]
     NoScribeSeat,
     #[error("multiple scribe seats found: {0}")]
     AmbiguousScribeSeat(String),
@@ -883,12 +916,7 @@ pub(crate) fn known_session(env: &Env) -> Result<Option<SessionId>, Error> {
 }
 
 fn resolve_session(env: &Env) -> Result<Option<SessionId>, Error> {
-    let raw = env
-        .claude_session
-        .as_ref()
-        .or(env.codex_session.as_ref())
-        .or(env.antigravity_session.as_ref());
-    let Some(raw) = raw else {
+    let Some((_, _, raw)) = env.session_source() else {
         return Ok(None);
     };
     let text = raw

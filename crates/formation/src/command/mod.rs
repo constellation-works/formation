@@ -64,6 +64,8 @@ pub(crate) struct ChildEnv<'a> {
     pub(crate) update: &'a [(&'static str, OsString)],
     /// Variables for host adapter requests.
     pub(crate) host: &'a [(&'static str, OsString)],
+    /// Non-credential paths for the linked Scribe group.
+    pub(crate) scribe: &'a [(&'static str, OsString)],
 }
 
 /// Route a parsed command to its handler. The composition root resolves the
@@ -102,7 +104,7 @@ pub(crate) fn dispatch(
         Command::Unit(args) => roster::run_unit(&env, &global, args),
         Command::Rank(args) => roster::run_rank(&env, &global, args),
         Command::Duty(args) => duty::run(&env, &global, args),
-        Command::Mail(args) => mail::run(env, &global, args, queue),
+        Command::Mail(args) => mail::run(env, &global, args, queue, children.scribe),
         Command::Hook(args) => {
             if global.group.is_some() {
                 return crate::output::hook_error("hook_usage", "--group cannot be used with hook");

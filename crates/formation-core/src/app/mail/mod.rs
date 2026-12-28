@@ -25,6 +25,7 @@ use crate::runtime::{App, AuditAction, Ctx, RoomAccess, Target};
 
 pub use crate::runtime::presence::SeatStatus;
 pub use formation_store::contract::{LogMessage, Message, SentMessage};
+pub use join::{Scribe, ScribeJoin, ScribeStatus};
 pub use reach::Reach;
 
 pub(super) const POLL_INTERVAL: Duration = Duration::from_millis(500);
@@ -34,7 +35,12 @@ pub(super) const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(15);
 /// A mail operation.
 pub enum Command<'a> {
     /// Register a seat.
-    Join(String),
+    Join {
+        /// Formation seat to bind.
+        name: String,
+        /// Only named joins need to request membership. Discovery already found it.
+        scribe: Option<&'a dyn Scribe>,
+    },
     /// Give up the calling session's own seat.
     Leave,
     /// List every joined seat.
@@ -102,6 +108,8 @@ pub enum Outcome {
         generation: u64,
         /// Previous session id when a different session took over the seat.
         replaced_session: Option<String>,
+        /// Outcome of the optional Scribe membership.
+        scribe: ScribeStatus,
     },
     /// The session gave up its seat.
     Left {
@@ -196,7 +204,7 @@ impl<'a> App for Mail<'a> {
     type Outcome = Outcome;
 
     fn preflight(cmd: &Command<'a>) -> Result<(), Error> {
-        if let Command::Join(name) = cmd {
+        if let Command::Join { name, .. } = cmd {
             rule::name(name)?;
             rule::unreserved(name)?;
         }
@@ -205,7 +213,7 @@ impl<'a> App for Mail<'a> {
 
     fn room_access<'cmd>(cmd: &'cmd Command<'a>) -> RoomAccess<'cmd> {
         match cmd {
-            Command::Join(name) => RoomAccess::Join(name),
+            Command::Join { name, .. } => RoomAccess::Join(name),
             Command::Leave
             | Command::Who
             | Command::Send { .. }
@@ -219,7 +227,7 @@ impl<'a> App for Mail<'a> {
 
     fn audit(cmd: &Command<'a>) -> Option<AuditAction> {
         match cmd {
-            Command::Join(_) => Some(AuditAction::new(
+            Command::Join { .. } => Some(AuditAction::new(
                 "mail join",
                 [("seat", AuditInput::Redacted)],
             )),
@@ -265,7 +273,7 @@ impl<'a> App for Mail<'a> {
                 "mail inbox",
                 [("wait", AuditInput::Duration(*wait))],
             )),
-            Command::Join(_)
+            Command::Join { .. }
             | Command::Leave
             | Command::Ack(_)
             | Command::Send { .. }
@@ -278,15 +286,9 @@ impl<'a> App for Mail<'a> {
     fn run(ctx: &Ctx<'_>, cmd: Command<'a>) -> Result<Outcome, Error> {
         let now = (ctx.clock)().unix_timestamp();
 
-        if let Command::Join(name) = cmd {
+        if let Command::Join { name, scribe } = cmd {
             if let Some(home_join) = &ctx.home_join {
-                return join::run(
-                    &home_join.home,
-                    &home_join.group,
-                    home_join.session.as_ref(),
-                    name,
-                    now,
-                );
+                return join::run(home_join, ctx.env, name, scribe, now);
             }
             return Err(missing_context());
         }
@@ -299,9 +301,10 @@ impl<'a> App for Mail<'a> {
                 let seat = caller_to_seat_ref(&mail.caller)?;
                 let snapshot = mail.store.read_compat()?;
                 match cmd {
-                    Command::Join(_) | Command::Leave | Command::Send { .. } | Command::Ack(_) => {
-                        Err(missing_context())
-                    }
+                    Command::Join { .. }
+                    | Command::Leave
+                    | Command::Send { .. }
+                    | Command::Ack(_) => Err(missing_context()),
                     Command::Who => legacy::who(&snapshot, seat, now),
                     Command::Inbox(_) => legacy::inbox(&snapshot, seat),
                     Command::Sent(limit) => sent::run(&snapshot, seat, limit),
@@ -312,7 +315,7 @@ impl<'a> App for Mail<'a> {
             Target::Home(home_group) => {
                 let seat = caller_to_seat_ref(&home_group.caller)?;
                 match cmd {
-                    Command::Join(_) => Err(missing_context()),
+                    Command::Join { .. } => Err(missing_context()),
                     Command::Leave => leave::run(&home_group.home, &home_group.group, seat, now),
                     Command::Who => who::run(&home_group.home, &home_group.group, seat, now),
                     Command::Send {
