@@ -294,6 +294,37 @@ if [[ "$fallback_output" != "$expected" ]]; then
   printf 'fallback label: expected %q, got %q\n' "$expected" "$fallback_output" >&2
   exit 1
 fi
+# An unfinished check carries completedAt 0001-01-01T00:00:00Z. That placeholder
+# must never reach fromdateiso8601 (macOS jq aborts on it), and the entry reads as
+# not finished: it reports nothing, hides no finished failure on the same pull
+# request or the same check, and does not fail the read. Every timestamp here is a
+# literal, so the case needs no platform date parsing.
+CI_READ_RUNS='[]'
+CI_READ_WORKFLOWS='{"total_count":0,"workflows":[]}'
+CI_READ_FIXTURE=$(jq -cn '
+  [
+    {number: 30, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
+     statusCheckRollup: [
+       {__typename: "CheckRun", name: "running-check", conclusion: null, completedAt: "0001-01-01T00:00:00Z"},
+       {__typename: "CheckRun", name: "old-failure", conclusion: "FAILURE", completedAt: "2000-01-01T00:00:00Z"}]},
+    {number: 31, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
+     statusCheckRollup: [
+       {__typename: "CheckRun", name: "queued-check", conclusion: null, completedAt: "0001-01-01T00:00:00Z"}]},
+    {number: 32, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
+     statusCheckRollup: [
+       {__typename: "CheckRun", name: "flaky-check", conclusion: "FAILURE", completedAt: "2000-01-01T00:00:00Z"},
+       {__typename: "CheckRun", name: "flaky-check", conclusion: null, completedAt: "0001-01-01T00:00:00Z"}]},
+    {number: 33, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
+     statusCheckRollup: [
+       {__typename: "CheckRun", name: "ghost-check", conclusion: "FAILURE", completedAt: "0001-01-01T00:00:00Z"},
+       {__typename: "StatusContext", context: "pending-status", state: "PENDING", createdAt: "0001-01-01T00:00:00Z"}]}
+  ]')
+placeholder_output=$(bash "$reader" example/repo main)
+expected=$'pr:30:abcdef012\tci_red | medium | PR #30 | old-failure failed at abcdef012 | gh pr checks 30 -R example/repo\npr:32:abcdef012\tci_red | medium | PR #32 | flaky-check failed at abcdef012 | gh pr checks 32 -R example/repo'
+if [[ "$placeholder_output" != "$expected" ]]; then
+  printf 'placeholder timestamp: expected %q, got %q\n' "$expected" "$placeholder_output" >&2
+  exit 1
+fi
 # Malformed forge output must still fail the read instead of looking clean.
 CI_READ_FIXTURE='['
 status=0
@@ -303,4 +334,4 @@ if [[ "$status" -eq 0 || -n "$malformed_output" || ! -s "$scratch/stderr" ]]; th
     "$status" "$malformed_output" >&2
   exit 1
 fi
-printf '%s\n' 'ci-read grace, supersession, identity, conflict, malformed-output, unlabeled-rollup, repository, active-workflow and control-character regressions passed'
+printf '%s\n' 'ci-read grace, supersession, identity, conflict, malformed-output, unlabeled-rollup, repository, active-workflow, placeholder-timestamp and control-character regressions passed'
