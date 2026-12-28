@@ -4,7 +4,7 @@ summary: How an operator runs a shift in practice — what to say to the colonel
 reader: an operator who has never run a Formation shift
 question: how do I run a shift in practice?
 created_date: 2026-11-24
-updated_date: 2026-12-27
+updated_date: 2026-12-28
 last_validated: 2026-12-20
 ---
 
@@ -422,10 +422,11 @@ You can also answer in chat. The colonel then records your answer with where you
 formation request list --relayed
 formation grant list --relayed
 formation rule list --relayed
+formation rule list --relayed --retired
 formation request reopen <request>
 ```
 
-`self-entered` marks an answer relayed by the seat that asked, and a grant recorded by the seat that gains from it. Revoke a wrong grant with `grant revoke`. A wrong house rule goes when the corrected catalog is loaded.
+`rule list --relayed` lists active rules a seat recorded for you; `rule list --relayed --retired` lists retired rules a seat recorded or retired for you. `self-entered` marks an answer relayed by the seat that asked, and a grant recorded by the seat that gains from it. Revoke a wrong day grant with `formation grant revoke <id>`. `grant revoke` refuses a standing (house-file) grant with `grant_standing`; undo a wrong house-file grant or rule, or restore a wrongly retired rule, by loading the corrected catalog with `formation house load < catalog.toml`.
 
 Each decision belongs to an **authority class** in the built-in catalog: lieutenants ship and land (and repair where there is no sergeant), sergeants repair, and the colonel staffs. A captain or major settles only under an explicit grant. Design, breaking changes, direction, releases and operator actions stay yours. `override` belongs to nobody until granted, and `credentials` and `grant` are never delegated.
 

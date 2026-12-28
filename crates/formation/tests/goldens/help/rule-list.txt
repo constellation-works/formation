@@ -8,7 +8,7 @@ Options:
       --workspace <WORKSPACE>  Narrow to rules binding one workspace
       --about <SUBJECT>        Filter to rules about one declared subject
       --retired                Show retired rules instead of active rules
-      --relayed                Only rules a seat recorded or retired for the general
+      --relayed                Relayed active rules; with --retired, recorded or retired ones
       --json                   Print a JSON document
       --group <NAME|PATH>      Group [default: $FORMATION_GROUP, session's, or sole not closed]
   -h, --help                   Print help
@@ -17,6 +17,9 @@ Without `--seat`, lists every active rule in the group (or retired rules with `-
 With `--seat`, lists only the rules that bind that seat in the applied roster. `--workspace`
 narrows the list of a seat without one, such as the colonel or a major.
 
+`--relayed` lists active rules a seat recorded for the general. Pass `--relayed --retired` to
+list retired rules a seat recorded or retired for the general.
+
 A terminal shows each rule in full under its first subject, wrapped to the width. A pipe gets one
 line per rule: the id, the sentence, the subjects, the workspaces when not `all`, and `day` or
 `house`; the workspace-specific rules of a seat without one follow under each workspace's name.
@@ -24,5 +27,6 @@ line per rule: the id, the sentence, the subjects, the workspaces when not `all`
 Examples:
   formation rule list
   formation rule list --relayed
+  formation rule list --relayed --retired
   formation rule list --seat 0-colonel
   formation rule list --seat site-lt --about drain --json
