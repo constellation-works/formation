@@ -4,7 +4,7 @@ summary: How an operator runs a shift in practice — what to say to the colonel
 reader: an operator who has never run a Formation shift
 question: how do I run a shift in practice?
 created_date: 2026-11-24
-updated_date: 2026-12-27
+updated_date: 2026-12-28
 last_validated: 2026-12-20
 ---
 
@@ -456,7 +456,7 @@ Settling mails each joined seat among the asker and the leaders of the bound wor
 - **Reading bindings:** `request show` prints a `binds` line when more than one workspace is bound or when the sole bound workspace differs from the target workspace. `--json` always includes `binds`.
 - **Multi-workspace authority records:** When a delegated settlement covers several bound workspaces, `request show` prints an `authority <workspace>: grant <id>|catalog, limit …` line for each in workspace order.
 - **JSON authority fields:** A delegated settlement covering several bound workspaces carries `settlement.workspaces` as `[{workspace, grant_id, limit}]`, where `null` `grant_id` means a catalog default. The settlement's own `grant_id` is the lowest ID among them, and its `limit` joins distinct limits with `; `. Single-workspace, general and older settlements omit `workspaces`.
-- **Your settlements:** Your decision is not delegated, so no grant is checked. `request settle` from a terminal prints `by general (from a terminal)` and `(grant general)`. `request settle --general --source <where>` from a joined seat prints `by general, relayed by <seat>` and `(no grant checked)`. Both leave `grant_id` and `limit` null.
+- **Your settlements:** Your decision is not delegated, so no grant is checked. `request settle` from a terminal prints `by general (from a terminal)` and `(grant general)`. `request settle --general --source <where>` from a joined seat prints `by general, relayed by <seat>` and `(no grant checked)`. Both leave `grant_id` and `limit` null. A reopen works the same way: a terminal reopen prints `reopened  general (from a terminal)`, while `request reopen --general` from a joined seat prints `reopened  general, relayed by <seat>` (adding `(self-entered)` when that seat asked), records `reopened_by`, `reopened_at`, `reopen_relayed_by` and `reopen_self_entered` in JSON, and appears in `request list --relayed`.
 - **Your authority records:** Neither form prints `authority` lines or carries `settlement.workspaces`, even with several bound workspaces; `request show` still prints `binds`. The chat form keeps its `--source` text and mails its notice from the relaying seat, which needs no grant. In JSON it adds `relayed_by` and `self_entered` to the settlement; `seat` stays `general` in both forms.
 - **Group-wide binding (`all`):** A binding of `all` (explicit, defaulted or older) cannot be settled by a seat and refuses with `room_wide_binding`. Settle it yourself, or have the seat open a new request naming each concrete workspace.
 

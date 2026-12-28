@@ -1397,7 +1397,7 @@ fn interleave_two_groups_reusing_ids_without_cross_group_leakage()
             .requests()
             .get("req-1")?
             .ok_or_else(|| test_err("expected alpha req-1"))?;
-        req.state = RequestState::Settled(RequestSettlement {
+        req.state = RequestState::Settled(Box::new(RequestSettlement {
             option: "a".to_owned(),
             seat: "captain".to_owned(),
             grant_id: Some(1),
@@ -1407,8 +1407,11 @@ fn interleave_two_groups_reusing_ids_without_cross_group_leakage()
             source: None,
             entered_by: None,
             terminal: false,
+            reopened_by: None,
+            reopened_terminal: false,
+            reopened_at: None,
             at: OffsetDateTime::from_unix_timestamp(133).unwrap_or(OffsetDateTime::UNIX_EPOCH),
-        });
+        }));
         req.updated_at =
             OffsetDateTime::from_unix_timestamp(133).unwrap_or(OffsetDateTime::UNIX_EPOCH);
         tx.requests().update(&req)?;

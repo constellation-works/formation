@@ -3,7 +3,9 @@
 use cw_cli::{Cell, Column, Sink, Table};
 use formation_core::Error;
 use formation_core::app::request::{Listed, Outcome, Request, RequestAdvice, RequestOption};
-use formation_core::app::request::{RequestSettlement, RequestState, decider, relay};
+use formation_core::app::request::{
+    RequestSettlement, RequestState, decider, relay, reopen_relay, reopener,
+};
 use serde::Serialize;
 use std::borrow::Cow;
 use std::io::{self, Write};
@@ -29,18 +31,29 @@ struct Ruling<'a> {
     /// Given only for a relayed decision: whether the relaying seat had asked.
     #[serde(skip_serializing_if = "Option::is_none")]
     self_entered: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reopen_relayed_by: Option<&'a str>,
+    /// Given only for a relayed reopen: whether the relaying seat had asked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reopen_self_entered: Option<bool>,
     #[serde(skip)]
     decider: String,
+    #[serde(skip)]
+    reopener: Option<String>,
 }
 
 impl<'a> Ruling<'a> {
-    fn new(asker: &str, settlement: &'a RequestSettlement) -> Self {
+    fn new(asker: &str, settlement: &'a RequestSettlement, operator: &str) -> Self {
         let relay = relay(asker, settlement);
+        let reopen_relay = reopen_relay(asker, settlement);
         Self {
             settlement,
             relayed_by: relay.map(|relay| relay.by),
             self_entered: relay.map(|relay| relay.self_entered),
+            reopen_relayed_by: reopen_relay.map(|relay| relay.by),
+            reopen_self_entered: reopen_relay.map(|relay| relay.self_entered),
             decider: decider(asker, settlement),
+            reopener: reopener(asker, settlement, operator),
         }
     }
 
@@ -92,7 +105,14 @@ impl<'a> Payload<'a> {
                 ("open", Some(seat.as_str()), Some("seat"), None)
             }
             RequestState::Open { holder: None } => ("open", Some("admiral"), Some("admiral"), None),
-            RequestState::Settled(settlement) => ("settled", None, None, Some(settlement)),
+            RequestState::Settled(settlement) => ("settled", None, None, Some(settlement.as_ref())),
+        };
+        let operator = if holder == Some("admiral")
+            || settlement.is_some_and(|entry| entry.seat == "admiral")
+        {
+            "admiral"
+        } else {
+            "general"
         };
         Self {
             id: &record.id,
@@ -112,11 +132,11 @@ impl<'a> Payload<'a> {
             opened_at: record.opened_at,
             updated_at: record.updated_at,
             advice: &record.advice,
-            settlement: settlement.map(|entry| Ruling::new(&record.asker, entry)),
+            settlement: settlement.map(|entry| Ruling::new(&record.asker, entry, operator)),
             overturned: record
                 .overturned
                 .iter()
-                .map(|entry| Ruling::new(&record.asker, entry))
+                .map(|entry| Ruling::new(&record.asker, entry, operator))
                 .collect(),
         }
     }
@@ -353,6 +373,17 @@ fn write_settlement(out: &mut impl Write, label: &str, ruling: &Ruling<'_>) -> i
     }
     if let Some(note) = &settlement.note {
         writeln!(out, "note      {}", display_line(note))?;
+    }
+    if let Some(reopener) = &ruling.reopener {
+        match settlement.reopened_at {
+            Some(at) => writeln!(
+                out,
+                "reopened  {} at {}",
+                display_line(reopener),
+                short_stamp(at)?
+            )?,
+            None => writeln!(out, "reopened  {}", display_line(reopener))?,
+        }
     }
     Ok(())
 }

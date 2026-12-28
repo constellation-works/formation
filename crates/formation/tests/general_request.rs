@@ -484,6 +484,10 @@ fn the_general_lists_every_answer_a_seat_recorded_and_can_reopen_one() {
     let reopened = json_of(&terminal(&["--json", "reopen", &by_colonel]));
     assert_eq!(reopened["state"], "open");
     assert_eq!(reopened["overturned"][0]["relayed_by"], "colonel");
+    assert_eq!(reopened["overturned"][0]["reopened_terminal"], true);
+    assert!(reopened["overturned"][0].get("reopened_by").is_none());
+    assert!(reopened["overturned"][0].get("reopen_relayed_by").is_none());
+    assert!(reopened["overturned"][0]["reopened_at"].is_string());
     // The seat whose relay is overturned hears of it, though it did not ask.
     let told = home.ok(COLONEL, &["inbox"]);
     assert!(
@@ -502,6 +506,134 @@ fn the_general_lists_every_answer_a_seat_recorded_and_can_reopen_one() {
             .contains("overturned a, by general, relayed by colonel at "),
         "{}",
         shown.stdout
+    );
+    assert!(
+        shown
+            .stdout
+            .contains("reopened  general (from a terminal) at "),
+        "{}",
+        shown.stdout
+    );
+}
+
+#[test]
+fn seat_reopening_a_terminal_settlement_names_the_seat_and_is_listed_as_relayed() {
+    let home = Home::new();
+    home.apply_roster("trial");
+    let open = |reference: &str| {
+        let mut args = OPEN_REQUEST.to_vec();
+        let at = args.iter().position(|arg| *arg == "--record").unwrap() + 1;
+        args[at] = reference;
+        let opened = home.request_ok(LIEUTENANT, &args);
+        opened["id"].as_str().unwrap().to_owned()
+    };
+    let terminal =
+        |args: &[&str]| home.terminal_cmd(None, &[&["request", "--group", "trial"], args].concat());
+    let ids = |args: &[&str]| -> Vec<String> {
+        let listed = json_of(&terminal(&[&["--json", "list"], args].concat()));
+        let mut ids: Vec<String> = listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|request| request["id"].as_str().unwrap().to_owned())
+            .collect();
+        ids.sort();
+        ids
+    };
+
+    let self_reopen = open("ref-self-reopen");
+    let relayed_reopen = open("ref-relayed-reopen");
+    let terminal_reopen = open("ref-terminal-reopen");
+    for id in [&self_reopen, &relayed_reopen, &terminal_reopen] {
+        json_of(&terminal(&["--json", "settle", id, "--option", "b"]));
+    }
+
+    let by_asker = home.request_ok(LIEUTENANT, &["reopen", &self_reopen, "--general"]);
+    assert_eq!(by_asker["overturned"][0]["reopened_by"], "lieutenant");
+    assert_eq!(by_asker["overturned"][0]["reopen_relayed_by"], "lieutenant");
+    assert_eq!(by_asker["overturned"][0]["reopen_self_entered"], true);
+    assert!(by_asker["overturned"][0].get("reopened_terminal").is_none());
+    let self_reopened_at = by_asker["overturned"][0]["reopened_at"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let by_colonel = home.request_ok(COLONEL, &["reopen", &relayed_reopen, "--general"]);
+    assert_eq!(by_colonel["overturned"][0]["reopened_by"], "colonel");
+    assert_eq!(by_colonel["overturned"][0]["reopen_relayed_by"], "colonel");
+    assert_eq!(by_colonel["overturned"][0]["reopen_self_entered"], false);
+    assert!(
+        by_colonel["overturned"][0]
+            .get("reopened_terminal")
+            .is_none()
+    );
+
+    let by_general = json_of(&terminal(&["--json", "reopen", &terminal_reopen]));
+    assert_eq!(by_general["overturned"][0]["reopened_terminal"], true);
+    assert!(by_general["overturned"][0].get("reopened_by").is_none());
+    assert!(
+        by_general["overturned"][0]
+            .get("reopen_relayed_by")
+            .is_none()
+    );
+    assert!(
+        by_general["overturned"][0]
+            .get("reopen_self_entered")
+            .is_none()
+    );
+    assert!(by_general["overturned"][0]["reopened_at"].is_string());
+
+    let shown_self = terminal(&["show", &self_reopen]);
+    assert!(
+        shown_self
+            .stdout
+            .contains("overturned b, by general (from a terminal) at "),
+        "{}",
+        shown_self.stdout
+    );
+    assert!(
+        shown_self
+            .stdout
+            .contains("reopened  general, relayed by lieutenant (self-entered) at "),
+        "{}",
+        shown_self.stdout
+    );
+    let shown_self_json = json_of(&terminal(&["--json", "show", &self_reopen]));
+    assert_eq!(
+        shown_self_json["overturned"][0]["reopen_relayed_by"],
+        "lieutenant"
+    );
+    assert_eq!(
+        shown_self_json["overturned"][0]["reopen_self_entered"],
+        true
+    );
+
+    let shown_colonel = terminal(&["show", &relayed_reopen]);
+    assert!(
+        shown_colonel
+            .stdout
+            .contains("reopened  general, relayed by colonel at "),
+        "{}",
+        shown_colonel.stdout
+    );
+    assert!(!shown_colonel.stdout.contains("self-entered"));
+
+    let shown_general = terminal(&["show", &terminal_reopen]);
+    assert!(
+        shown_general
+            .stdout
+            .contains("reopened  general (from a terminal) at "),
+        "{}",
+        shown_general.stdout
+    );
+
+    let mut expected = vec![self_reopen, relayed_reopen];
+    expected.sort();
+    assert_eq!(ids(&["--relayed"]), expected);
+    assert_eq!(ids(&["--relayed", "--since", &self_reopened_at]), expected);
+    assert_eq!(
+        ids(&["--relayed", "--since", "2100-01-01T00:00:00Z"]),
+        Vec::<String>::new()
     );
 }
 
@@ -553,6 +685,8 @@ fn terminal_reopen_overturns_a_seats_settlement_and_mails_both_seats() {
     assert_eq!(reopened["holder"], "general");
     assert_eq!(reopened["overturned"][0]["seat"], "colonel");
     assert_eq!(reopened["overturned"][0]["option"], "a");
+    assert_eq!(reopened["overturned"][0]["reopened_terminal"], true);
+    assert!(reopened["overturned"][0].get("reopened_by").is_none());
 
     let waiting = json_of(&home.terminal_cmd(
         None,
@@ -660,6 +794,10 @@ fn joined_seat_reopen_returns_the_request_to_the_general_inbox() {
     assert_eq!(reopened["overturned"].as_array().unwrap().len(), 1);
     assert_eq!(reopened["overturned"][0]["source"], "colonel chat");
     assert_eq!(reopened["overturned"][0]["entered_by"], "colonel");
+    assert_eq!(reopened["overturned"][0]["reopened_by"], "colonel");
+    assert_eq!(reopened["overturned"][0]["reopen_relayed_by"], "colonel");
+    assert_eq!(reopened["overturned"][0]["reopen_self_entered"], false);
+    assert!(reopened["overturned"][0].get("reopened_terminal").is_none());
 
     let inbox = json_of(&home.terminal(None, &["inbox"]));
     let request_mail: Vec<_> = inbox["messages"]
