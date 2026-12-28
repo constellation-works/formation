@@ -80,7 +80,7 @@ pub(super) fn group_operator_change(
                     .as_deref()
                     .map(|value| rule::text("source", value).map(str::to_owned))
                     .transpose()?;
-                request.state = RequestState::Settled(RequestSettlement {
+                request.state = RequestState::Settled(Box::new(RequestSettlement {
                     option,
                     seat: operator.to_owned(),
                     grant_id: None,
@@ -90,8 +90,11 @@ pub(super) fn group_operator_change(
                     source,
                     entered_by: relayed_by.clone(),
                     terminal,
+                    reopened_by: None,
+                    reopened_terminal: false,
+                    reopened_at: None,
                     at: now,
-                });
+                }));
                 tx.messages().ack_request(operator, &request.id)?;
                 recipients =
                     change::joined_group_settlement_recipients(tx, version, &request, &roster)?;
@@ -101,7 +104,7 @@ pub(super) fn group_operator_change(
                 if !terminal && !admiral {
                     return Err(Failure::AdmiralRequired.into());
                 }
-                let RequestState::Settled(settlement) = request.state else {
+                let RequestState::Settled(mut settlement) = request.state else {
                     return Err(Failure::NotSettled(id).into());
                 };
                 if request.asker != operator && tx.seats().active_seen(&request.asker)?.is_some() {
@@ -115,7 +118,10 @@ pub(super) fn group_operator_change(
                 {
                     recipients.push(settler.clone());
                 }
-                request.overturned.push(settlement);
+                settlement.reopened_by = relayed_by.clone();
+                settlement.reopened_terminal = terminal;
+                settlement.reopened_at = Some(now);
+                request.overturned.push(*settlement);
                 request.state = RequestState::Open {
                     holder: Some(operator.to_owned()),
                 };

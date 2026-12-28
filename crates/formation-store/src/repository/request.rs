@@ -72,7 +72,7 @@ pub(super) fn decode(row: &Row<'_>) -> Result<Request, SqlError> {
         .map(|raw| decode_json::<RequestSettlement>(&raw, 12))
         .transpose()?;
     let state = match settlement {
-        Some(settlement) => RequestState::Settled(settlement),
+        Some(settlement) => RequestState::Settled(Box::new(settlement)),
         None => RequestState::Open {
             holder: row.get(11)?,
         },
