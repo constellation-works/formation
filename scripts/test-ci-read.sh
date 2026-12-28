@@ -309,6 +309,27 @@ while IFS=$'\x1f' read -r case_name expected_status expected_stdout expected_std
   fi
 done < "$scratch/identity-matrix"
 
+# The same logical check on another PR cannot supersede an older failure.
+CI_READ_FIXTURE=$(jq -cn '
+  (now - 1200 | todateiso8601) as $old
+  | (now - 120 | todateiso8601) as $recent
+  | [
+      {number: 16, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
+       statusCheckRollup: [
+         {__typename: "CheckRun", name: "verify", workflowName: "CI", conclusion: "FAILURE", completedAt: $old}
+       ]},
+      {number: 17, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
+       statusCheckRollup: [
+         {__typename: "CheckRun", name: "verify", workflowName: "CI", conclusion: "SUCCESS", completedAt: $recent}
+       ]}
+    ]')
+pr_isolation_output=$(bash "$reader" example/repo main)
+expected=$'pr:16:abcdef012\tci_red | medium | PR #16 | verify failed at abcdef012 | gh pr checks 16 -R example/repo'
+if [[ "$pr_isolation_output" != "$expected" ]]; then
+  printf 'cross-PR check isolation: expected %q, got %q\n' "$expected" "$pr_isolation_output" >&2
+  exit 1
+fi
+
 # Conflicts are immediate and independent of check rollup results.
 CI_READ_FIXTURE='[{"number":3,"headRefOid":"fedcba987654","baseRefName":"main","mergeable":"CONFLICTING","statusCheckRollup":[]}]'
 conflict_output=$(bash "$reader" example/repo main)
