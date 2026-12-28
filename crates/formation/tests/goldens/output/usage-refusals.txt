@@ -15,9 +15,9 @@
 | `group_state` | The group is suspended or closed. A closed group is read-only: read it with `group show`, `mail log`, `request list`, `watch list` and the other lists, and open a new group for new work. Its open requests stay open and move on with `request carry --from`. Its day grants no longer authorize anything |
 | `legacy_read_only` | The group is from before `formation.sqlite3` and can only be read. Use another group |
 | `room_setting_removed` | `FORMATION_ROOM` is set and no longer read: unset it, and set `FORMATION_GROUP` or pass `--group` |
-| `not_authorized` | The seat lacks the authority class; settle it yourself or grant it with `formation grant add` |
-| `room_wide_binding` from `formation request settle <request>` | A seat cannot settle a binding of `all`. The existing request remains open and unchanged; settle it yourself from a terminal |
-| `room_wide_binding` from `formation request open --settle` | A seat cannot settle a binding of `all`, so the one-step open stores no request. Retry `formation request open` without `--settle` to create an open request under normal holder rules (a lieutenant's superior may hold it); the general can settle it. For delegated settlement, retry with `--binds <workspace>` for each concrete workspace in the intended scope |
+| `not_authorized` | Check the named workspace. A seat needs authority for the target and every additional binding. Settle it yourself or grant the missing authority with `formation grant add` |
+| `room_wide_binding` from `formation request settle <request>` | The request remains open and unchanged. Even an earlier target of `all` with named binds needs the general. Either settle it yourself from a terminal or have a permitted seat relay your answer |
+| `room_wide_binding` from `formation request open --settle` | A target or bind of `all` means the one-step open stores no request. Retry `formation request open` without `--settle` for the general to decide, or name only concrete workspaces for delegated settlement |
 | `duty_missing` | There is no `duty.toml` in the Formation home: run `formation init` to create the example, or write the file yourself, then run `formation duty check` |
 | `invalid_duty` | Fix `duty.toml` where the error points: keep `[duty.global]`, full rank names, quoted `starting`, `during` or `closing` text and no duplicate keys. Make it a regular file, not a link, that only you can write. Then run `formation duty check` |
 | `ruling_exists` | Read the standing ruling printed, then pass `--after <request>` if opening a follow-up |

@@ -246,6 +246,8 @@ fn platoon_escalation_chain_advice_and_direct_answers() {
     let opened_major = env.json(Some("sess-arch-major"), Some(group), &open_major);
     let major_id = opened_major["id"].as_str().unwrap().to_owned();
     assert_eq!(opened_major["holder"], "0-colonel");
+    assert_eq!(opened_major["workspace"], "orbit");
+    assert_eq!(opened_major["binds"], json!(["orbit"]));
     let passed = env.json(
         Some("sess-0-colonel"),
         Some(group),
@@ -524,6 +526,8 @@ fn scoped_settlements_refuse_private_ungranted_captain_former_parent_and_bad_ses
         ],
     );
     assert_eq!(staffing["state"], "settled");
+    assert_eq!(staffing["workspace"], "orbit");
+    assert_eq!(staffing["binds"], json!(["orbit"]));
     assert_eq!(staffing["settlement"]["seat"], "0-colonel");
 
     // 2. Ungranted captain has no catalog defaults and cannot settle repair/ship/land/design.

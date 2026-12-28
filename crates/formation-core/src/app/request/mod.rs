@@ -35,9 +35,9 @@ pub struct Open {
     pub recommendation: String,
     /// Whether this request is holding up work.
     pub blocking: bool,
-    /// Target workspace: `all` or a workspace in the applied roster; absent keeps the asker's own.
+    /// Target workspace. Defaults to the first bind, then the asker's first workspace or `all`.
     pub workspace: Option<String>,
-    /// Workspaces bound by this decision; empty defaults to the target workspace.
+    /// Additional workspaces to bind alongside the target.
     pub binds: Vec<String>,
     /// Option to settle with the caller's own authority, when opening and settling at once.
     pub settle: Option<String>,

@@ -573,47 +573,33 @@ pub(super) fn check_not_former_parent(
     Ok(())
 }
 
-/// Choose the workspace a new request targets.
-///
-/// An explicit `all` or a workspace some applied seat belongs to is kept; anything else is
-/// refused. With no value the request keeps the asker's own workspace, or `all` without one.
-pub(super) fn workspace(
+/// Only an open with neither flag inherits the asker's workspace.
+pub(super) fn scope(
     asker: &RosterSeat,
     roster: &[RosterSeat],
-    requested: Option<String>,
-) -> Result<String, Error> {
-    let Some(requested) = requested else {
-        return Ok(asker
-            .assigned_workspaces()
-            .into_iter()
-            .next()
-            .unwrap_or_else(|| ALL_WORKSPACES.to_owned()));
-    };
+    workspace: Option<String>,
+    binds: &[String],
+) -> Result<(String, Vec<String>), Error> {
+    let target = workspace
+        .or_else(|| binds.first().cloned())
+        .or_else(|| asker.assigned_workspaces().into_iter().next())
+        .unwrap_or_else(|| ALL_WORKSPACES.to_owned());
     let known = known_workspaces(roster);
-    check_workspace(&known, requested)
+    let workspaces = bound_workspaces(&target, binds)
+        .into_iter()
+        .map(|name| check_workspace(&known, name.to_owned()))
+        .collect::<Result<_, _>>()?;
+    Ok((target, workspaces))
 }
 
-/// Choose the workspaces a new request binds.
-///
-/// With no `--binds`, the request binds its own target workspace. Each explicit value must be
-/// `all` or a workspace some applied seat belongs to; duplicates are dropped in supply order.
-pub(super) fn binds(
-    roster: &[RosterSeat],
-    target_workspace: &str,
-    requested: Vec<String>,
-) -> Result<Vec<String>, Error> {
-    if requested.is_empty() {
-        return Ok(vec![target_workspace.to_owned()]);
-    }
-    let known = known_workspaces(roster);
-    let mut result = Vec::with_capacity(requested.len());
-    for value in requested {
-        let valid = check_workspace(&known, value)?;
-        if !result.contains(&valid) {
-            result.push(valid);
-        }
-    }
-    Ok(result)
+/// The target comes first, including on older rows whose explicit binds omitted it.
+/// Derive the same set for authorization and mail without changing stored history.
+pub(super) fn bound_workspaces<'a>(target: &'a str, binds: &'a [String]) -> Vec<&'a str> {
+    let mut seen = BTreeSet::new();
+    std::iter::once(target)
+        .chain(binds.iter().map(String::as_str))
+        .filter(|name| seen.insert(*name))
+        .collect()
 }
 
 fn known_workspaces(roster: &[RosterSeat]) -> BTreeSet<&str> {
@@ -779,7 +765,7 @@ pub(super) fn settlement_recipients_for(
 
     push(&request.asker);
 
-    let bound: &[String] = &request.binds;
+    let bound = bound_workspaces(&request.workspace, &request.binds);
 
     match version {
         GroupVersion::Legacy => {
