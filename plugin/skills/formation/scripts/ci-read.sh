@@ -74,7 +74,8 @@ gh run list -R "$repo" --branch "$base" --limit 40 \
 # workflow instead of splitting the retry from its failure; when two or more distinct
 # known origins share the same workflow and check name, missing-URL entries stay
 # separate so they cannot hide another origin's unresolved failure. A new push changes
-# the fingerprint.
+# the fingerprint. An unfinished entry is not a result: it takes no part in the grouping,
+# so it neither supersedes a finished entry nor counts as a known origin.
 # A conflict with the base is listed at once: nothing clears it by waiting. `mergeable`
 # is UNKNOWN while the forge is still computing it, and that is not a conflict. A rollup
 # entry with no usable name/context label fails the read, and the error names only the pull
@@ -99,8 +100,8 @@ gh pr list -R "$repo" --state open --limit 100 \
     # GitHub stamps the completedAt of an unfinished check with the year-0001 placeholder.
     # Never pass it to fromdateiso8601: macOS jq rejects it ("invalid gmtime
     # representation"), while Linux jq returns a large negative number. A placeholder
-    # reads as not finished (no result, timestamp 0), so the entry neither reports
-    # nor supersedes a finished entry for the same check.
+    # reads as not finished (no result, timestamp 0), so the grouping drops the entry:
+    # it neither reports, supersedes a finished entry, nor counts as a known origin.
     def rollup_time:
       (((.completedAt // "") | if . == "" then null else . end) // .createdAt // "") as $ts
       | { ts: $ts,
@@ -135,6 +136,9 @@ gh pr list -R "$repo" --state open --limit 100 \
                  timestamp: (if $time.placeholder or ($time.ts == "") then 0
                              else $time.ts | fromdateiso8601 end) }
            ]
+           # An entry with no result is unfinished: it neither supersedes a finished entry nor
+           # counts as a distinct known origin.
+           | map(select(.result != null))
            | group_by([.kind, .workflow, .raw])
            | map(
                ([.[] | .origin | select(. != "")] | unique | length) as $known
