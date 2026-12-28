@@ -171,6 +171,9 @@ the colonel. The general's answer goes to the same seats. Hearing a settlement g
 part in it: the holder is the seat the request was routed to, and only a grant or default
 for the class allows a seat to decide.
 
+`request open --settle` is the exception today: it mails only the asker. The
+[proposal](#which-seats-hear-a-settlement) gives it the same list.
+
 **Opening reads the rulings first.** In the same write transaction as the insert, `open` looks for requests on the same `--record` that are settled now. A settlement a `reopen` withdrew is not one, so that request does not block. The refusal comes before routing: it stores nothing, mails nobody and leaves the routing table unchanged. It prints the newest standing ruling, by settlement time, and `--after` must name that request; any other value is refused with `ruling_exists` again. With no standing ruling, `--after` has nothing to name and is refused as `invalid_after`. `--settle` does not skip the check. The stored request gains no field: the audit event of an open records the request `--after` named as a request id, set only once the check has matched it, and a refused open leaves the value redacted (STD-05 §R13). Audit rows from earlier builds read as before. The check matches the record text only, so a ruling filed under another record, or given in chat and not yet recorded, is not seen.
 
 ### Request routing table
@@ -340,18 +343,20 @@ The three rules are one rule for the whole record. A room entry, a revoke and a 
 | --- | --- | --- |
 | Neither flag | Target: the asker's first workspace, or `all`. Binds: the target | The same |
 | `--workspace site` | Target `site`, binds `site` | The same |
+| `--binds docs`, no `--workspace` | Target: the asker's first workspace, or `all`. Binds `docs` | Target `docs`, binds `docs` |
 | `--workspace site --binds docs` | Target `site`, binds `docs` | Target `site`, binds `site` and `docs` |
 | `--binds docs --binds site`, no `--workspace` | Target: the asker's first workspace, or `all`. Binds `docs` and `site` | Target `docs`, the first one named. Binds `docs` and `site` |
 
-- **`--binds` adds to the target.** It no longer replaces it. This is how the option already reads: the target, and the other workspaces the decision binds.
-- **A target nobody named is not bound.** With `--binds` and no `--workspace`, the target is the first bound workspace, not the asker's own.
+- **The shipped help.** `request open --help` gives `--binds <WORKSPACE>` as "Workspace the decision binds, repeatable [default: target workspace]". The default applies only when the flag is absent. Once the flag is given, the list replaces the default, so the target is bound only when named, as the [authority reference](../../../plugin/skills/formation/references/authority.md) tells askers. The help does not say the target is kept when the flag is given, and it is not.
+- **The proposed flag.** The target is always bound, and `--binds` adds workspaces to it. With `--workspace`, the target stays and each `--binds` value is added. With `--binds` and no `--workspace`, the first `--binds` value is the target and the asker's own workspace is not added. A target of `all` is bound with the rest, so `--workspace all --binds docs` now binds `all`, and settlement refuses it as `room_wide_binding`.
+- **The proposed help.** `--binds`: "Workspace the decision binds, repeatable; the target is always bound [default: target workspace]". `--workspace`: "Workspace it concerns, or `all` [default: first assigned, else all; with `--binds` and no `--workspace`, the first `--binds`]". The build changes both strings and the help golden with them.
 - **Settlement checks the target with the binds.** For a request opened under this rule the target is already among them. For one stored by an earlier build it is added at the check, so such a request cannot be settled past its target. Where that target is `all`, the request is refused as `room_wide_binding`, like any group-wide binding. The settlement mail is addressed over the same set, so the target's lieutenant hears of an earlier record too.
 - **`--settle` follows the same rule,** so a seat cannot open and settle its own question about a workspace it holds nothing in.
-- **Who hears** is unchanged in rule. The target's lieutenant is now always among them, because the target is bound.
+- **Who hears.** Both settlement paths use the list in [Who hears a settlement](#who-hears-a-settlement), over the binds with the target, so the target's lieutenant is always in it. A listed seat is mailed only when it passes the eligibility test in [Which seats hear a settlement](#which-seats-hear-a-settlement).
 
 | Command | Change | Refusal |
 | --- | --- | --- |
-| `request open`, with or without `--settle` | The target is stored among the binds. With `--binds` alone the first is the target | No new code |
+| `request open`, with or without `--settle` | The target is stored among the binds. With `--binds` and no `--workspace` the first is the target. `--settle` mails the [settlement set](#which-seats-hear-a-settlement) | No new refusal |
 | `request settle` | Checks the target as well as the binds, and mails over both | `not_authorized`, the existing code, which can now name the target. `room_wide_binding` for an earlier record whose target is `all` |
 | `request show`, `request list`, `request pass`, `request carry` | None | — |
 
@@ -363,11 +368,30 @@ The three rules are one rule for the whole record. A room entry, a revoke and a 
 | Check the target at settlement and leave `open` alone | It is right when the asker named the target. When the target was defaulted it checks a workspace nobody named: a lieutenant's question about another repository would need authority in its own as well, and a colonel's or major's, whose default target is `all`, could be settled only by the general. The record would still show binds without the target, and the mail would still miss the target's lieutenant |
 | Refuse a `--workspace` that is not among `--binds` | The input has one sensible reading, and a refusal costs the asker a second call to say it |
 
+### Which seats hear a settlement
+
+Shipped, the [list](#who-hears-a-settlement) covers `request settle` and `settle --general`. `request open --settle` mails only the asker. The proposal gives every settlement path one set, and the table states the recipient behavior each path uses under it.
+
+| Path | Shipped | Under the proposal |
+| --- | --- | --- |
+| One-step: `request open --settle` | The asker only. The write has no other recipient and tests no seat | The same set as a separate settlement, over the stored binds, which include the target. The asker comes first, and each other seat passes the eligibility test |
+| Separate: `request settle` by a seat | The list over the stored binds, filtered by eligibility | The list over the binds with the target. For a request stored by an earlier build the target is added at the check, as the settlement check does |
+| Relayed: `request settle --general` | The same as a separate settlement | The same as a separate settlement |
+| Not covered: `request open` without `--settle`, `advise`, `pass`, `reopen`, `request carry`, grant changes | The holder or next holder; on a reopen, the general, the asker and the settling seat; no settlement mail on `carry`; the seats whose reach changed on a grant | Unchanged. None of them takes the list over the binds |
+
+- **Eligibility.** A seat on the list is mailed only when it has an active seat record in the group, which is the test `active_seen` applies today. A retired seat, or one with no record, gets no mail. The test never blocks a settlement: a bound seat with no record leaves the settlement in place. The one-step path has no such test today and gets it under the proposal. Without the test, `send` refuses a recipient with no active record, and the whole `open` write fails.
+- **One rule, more mail.** A one-step settlement reaches the same seats as a separate one. The colonel hears every one-step settlement, and so does each lieutenant and captain the binds name. That is more mail than the one-step path sends today. The alternative is in the table below.
+
+| Alternative | Why not |
+| --- | --- |
+| Keep a one-step settlement asker-only | The one-step path is where a seat settles its own ask and no holder sees it. The target's lieutenant would then hear of a decision under its own workspace only when the settler uses `request settle`, and "the target's lieutenant is always in the set" would be false for one of the two paths |
+| Mail the target's lieutenant alone on a one-step settlement | The shipped list is the one rule for who hears a settlement. A narrower list for one path would need its own rule, and the colonel would hear a separate settlement but not a one-step one |
+
 ### What the proposal leaves consistent
 
 - **The routing table does not change.** Routing reads a seat's rank and parent. Neither change reads or moves a holder, and the request commands' routing code reads no workspace and no grant. No row of the golden changes.
 - **The rule catalog needs two sentences changed when this is built.** [Rule catalog](../rule-catalog/2_design.md) §7 says a rule is recorded by the general or the seat in whose chat he said it, and calls that the grant's rule. `rule add` is won't-build, so no command changes; the sentence then points at the keeper. §3 lists what refuses a load whole, and gains `own_authority`.
-- **Shipped text that changes with the build:** the grant and request sections of [usage](../../usage.md), the day-grant and raise-a-decision parts of the skill's [authority reference](../../../plugin/skills/formation/references/authority.md), and the help text of `grant add`, `grant withhold` and `request open`.
+- **Shipped text that changes with the build:** the grant and request sections of [usage](../../usage.md), the day-grant and raise-a-decision parts of the skill's [authority reference](../../../plugin/skills/formation/references/authority.md), including its `--binds` line that tells askers to repeat the target, and the help text of `grant add`, `grant withhold` and `request open` (its `--binds` and `--workspace` strings).
 
 ### Checks for the build
 
@@ -382,6 +406,9 @@ The three rules are one rule for the whole record. A room entry, a revoke and a 
 | A request binds its target | `request open --workspace site --binds docs` stores both. `request settle` by a seat that holds the class in `docs` alone is refused and names `site`. After a settlement the `site` lieutenant has one mail |
 | A defaulted target is not invented | `request open --binds docs` stores the target `docs` for a `site` lieutenant and for the colonel |
 | An earlier record is checked for its target | A stored request with target `site` and binds `docs` cannot be settled by a seat that holds the class in `docs` alone |
+| An `all` target is refused at settlement | `request open --workspace all --binds docs` stores `all` among the binds, and `request settle` refuses it as `room_wide_binding` |
+| A one-step settlement mails the same set | `request open --settle --workspace site --binds docs` by a seat that holds the class in both: the asker, the `site` lieutenant and the colonel each have one mail for it |
+| A bound seat with no record does not fail the write | The same open, with the `docs` lieutenant holding no active seat record, succeeds; the `docs` lieutenant gets no mail |
 
 ## Build
 
