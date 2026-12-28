@@ -2,3 +2,4 @@
 
 mod catalog;
 mod plan;
+mod staffing;
