@@ -34,11 +34,11 @@ use crate::runtime::presence::{SeatStatus, mailbox_statuses};
 
 pub use brief::MAX_INPUT_BYTES;
 pub use catalog::{RankDefinition, UnitDefinition};
-pub(in crate::app) use close::duty_gaps;
 pub use close::{
     CloseEvidenceInput, CloseEvidenceKind, CloseEvidenceReceipt, CloseEvidenceRequest,
     CloseRequest, ClosedGroup, FencePort, PlainCloseRequest, UnusedGroup, host_close_fence,
 };
+pub(in crate::app) use close::{DutyParticipants, duty_gaps};
 pub use formation_store::contract::handoff::HandoffTarget;
 pub use formation_store::contract::roster::PlatoonMode;
 pub use group::{
