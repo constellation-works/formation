@@ -132,12 +132,14 @@ gh pr list -R "$repo" --state open --limit 100 \
              | rollup_time as $time
              | { kind: $id.kind, workflow: $id.workflow, origin: $id.origin, raw: $id.raw,
                  check: ($id.raw | clean),
-                 result: (if $time.placeholder then null else (.conclusion // .state) end),
+                 result: (if $time.placeholder then null
+                          else (.conclusion // .state)
+                               | if . == "PENDING" then null else . end end),
                  timestamp: (if $time.placeholder or ($time.ts == "") then 0
                              else $time.ts | fromdateiso8601 end) }
            ]
-           # An entry with no result is unfinished: it neither supersedes a finished entry nor
-           # counts as a distinct known origin.
+           # A PENDING status or an entry with no result is unfinished: it neither
+           # supersedes a finished entry nor counts as a distinct known origin.
            | map(select(.result != null))
            | group_by([.kind, .workflow, .raw])
            | map(
