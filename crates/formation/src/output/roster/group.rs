@@ -56,9 +56,6 @@ pub(super) fn group_output(view: &GroupView, mode: Mode) -> ExitCode {
 }
 
 pub(super) fn deployed_units_output(listing: &DeployedUnitListing, mode: Mode) -> ExitCode {
-    if mode == Mode::Json {
-        return json::write_json(&serde_json::json!(listing));
-    }
     if listing.units.is_empty() {
         let mut stderr = io::stderr().lock();
         let _ = writeln!(
@@ -66,6 +63,11 @@ pub(super) fn deployed_units_output(listing: &DeployedUnitListing, mode: Mode) -
             "No deployed units found in group {}.",
             display_line(&listing.group)
         );
+    }
+    if mode == Mode::Json {
+        return json::write_json(&serde_json::json!(listing));
+    }
+    if listing.units.is_empty() {
         return ExitCode::SUCCESS;
     }
     let mut sink = Sink::stdio(terminal::decide(mode));
