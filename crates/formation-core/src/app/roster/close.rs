@@ -292,7 +292,8 @@ pub(super) fn run(ctx: &Ctx<'_>, request: CloseRequest) -> Result<ClosedGroup, E
         .map(|caller| snapshot.session_route(caller))
         .transpose()?
         .flatten();
-    let access = reader_access(&id, bound.as_ref(), session.as_ref());
+    let access = reader_access(&id, bound.as_ref(), session.as_ref())
+        .ok_or_else(|| refusal("closing seat changed during verification"))?;
     let colonels = group
         .roster()
         .seats()?
@@ -794,7 +795,9 @@ fn verify_closing_duties_with<F>(
 where
     F: FnMut(&HomeStore, &ArtifactRecord, ArtifactAccess<'_>) -> Option<ArtifactRecord>,
 {
-    let access = reader_access(id, duties.bound.as_ref(), session);
+    let Some(access) = reader_access(id, duties.bound.as_ref(), session) else {
+        return vec!["closing duty gaps unavailable".into()];
+    };
     duties
         .items
         .into_iter()
@@ -820,15 +823,20 @@ fn reader_access<'a>(
     id: &'a formation_store::GroupId,
     bound: Option<&'a GroupSeatState>,
     session: Option<&'a SessionId>,
-) -> ArtifactAccess<'a> {
-    match bound {
-        None => ArtifactAccess::Operator,
-        Some(seat) => ArtifactAccess::VerifiedSeat {
-            group_id: id,
-            seat_id: &seat.name,
-            occupant_generation: seat.generation,
-            session_id: session,
-        },
+) -> Option<ArtifactAccess<'a>> {
+    match (session, bound) {
+        (None, None) => Some(ArtifactAccess::Operator),
+        (Some(caller), Some(seat))
+            if seat.group_id == *id && seat.session_id.as_ref() == Some(caller) =>
+        {
+            Some(ArtifactAccess::VerifiedSeat {
+                group_id: id,
+                seat_id: &seat.name,
+                occupant_generation: seat.generation,
+                session_id: Some(caller),
+            })
+        }
+        _ => None,
     }
 }
 
