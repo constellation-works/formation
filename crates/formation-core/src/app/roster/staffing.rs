@@ -224,6 +224,9 @@ pub struct GroupChangeReport {
     pub agent_seats: usize,
     /// Seats a session holds, unchanged by the update.
     pub joined_seats: usize,
+    /// Closing duty gaps at suspension, using verified-close rules.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub closing_duty_gaps: Vec<String>,
     /// Always `false`: an update grants no authority.
     pub grants_authority: bool,
     /// Always `false`: an update grants no routes.
@@ -832,6 +835,19 @@ pub(super) fn update(ctx: &Ctx<'_>, request: UpdateRequest) -> Result<GroupChang
         suspended_reason,
         agent_seats: group.roster().seats()?.len(),
         joined_seats,
+        closing_duty_gaps: if change == "suspend" {
+            super::close::duty_gaps(&group, false)
+                .unwrap_or_else(|_| vec!["closing duty gaps unavailable".into()])
+                .into_iter()
+                .filter(|gap| {
+                    gap.contains("/closing ")
+                        || gap.starts_with("duty-pin ")
+                        || gap == "closing duty gaps unavailable"
+                })
+                .collect()
+        } else {
+            Vec::new()
+        },
         grants_authority: false,
         grants_routes: false,
     })

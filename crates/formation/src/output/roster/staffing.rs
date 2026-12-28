@@ -98,7 +98,13 @@ pub(super) fn change_output(report: &GroupChangeReport, mode: Mode) -> ExitCode 
         report.agent_seats, report.joined_seats
     ));
     let mut out = std::io::stdout().lock();
-    crate::output::common::stdout_result(writeln!(out, "{line}"))
+    crate::output::common::stdout_result((|| {
+        writeln!(out, "{line}")?;
+        for gap in &report.closing_duty_gaps {
+            writeln!(out, "closing gap  {}", display_line(gap))?;
+        }
+        Ok(())
+    })())
 }
 
 pub(super) fn start_output(report: &StartReport, mode: Mode) -> ExitCode {
