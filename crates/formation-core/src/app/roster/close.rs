@@ -158,6 +158,14 @@ struct Review {
     reports: Vec<HandoffDraft>,
 }
 
+/// One duty as the records show it, before any retained bytes are checked.
+pub(super) struct DutyCheck {
+    /// Reported unless `record` is present and still retained.
+    gap: Gap,
+    /// The artifact that verified the duty.
+    record: Option<ArtifactRecord>,
+}
+
 pub(super) fn save_evidence(
     ctx: &Ctx<'_>,
     request: CloseEvidenceRequest,
@@ -597,11 +605,27 @@ fn duty_evidence(
     include_unjoined: bool,
     retained: &dyn Fn(&ArtifactRecord) -> bool,
 ) -> Result<(), Error> {
+    for DutyCheck { gap, record } in duty_checks(group, seats, include_unjoined)? {
+        match record {
+            Some(record) if retained(&record) => review.evidence.push(record),
+            _ => review.gaps.push(gap),
+        }
+    }
+    Ok(())
+}
+
+fn duty_checks(
+    group: &GroupSnapshot<'_>,
+    seats: &[formation_store::contract::GroupSeatState],
+    include_unjoined: bool,
+) -> Result<Vec<DutyCheck>, Error> {
+    let mut checks = Vec::new();
     let Some(pin) = group.pinned_duty()? else {
-        review
-            .gaps
-            .push(Gap::new("duty-pin", "pinned duties unavailable"));
-        return Ok(());
+        checks.push(DutyCheck {
+            gap: Gap::new("duty-pin", "pinned duties unavailable"),
+            record: None,
+        });
+        return Ok(checks);
     };
     if duty::digest(pin.text.as_bytes()) != pin.digest {
         return Err(refusal("pinned duties failed integrity verification"));
@@ -615,13 +639,16 @@ fn duty_evidence(
                 for _assignment in duties.assigned(scope).iter().filter(|duty| {
                     !duty.instructions.is_empty() && matches!(duty.phase, duty::Phase::Starting)
                 }) {
-                    review.gaps.push(Gap::new(
-                        format!("duty/{}/starting", member.name),
-                        format!(
-                            "{} starting duty lacks current verified evidence",
-                            member.name
+                    checks.push(DutyCheck {
+                        gap: Gap::new(
+                            format!("duty/{}/starting", member.name),
+                            format!(
+                                "{} starting duty lacks current verified evidence",
+                                member.name
+                            ),
                         ),
-                    ));
+                        record: None,
+                    });
                 }
             }
             continue;
@@ -668,24 +695,23 @@ fn duty_evidence(
                 Some(key) => group.artifacts().get(&artifact_id(key)?)?,
                 None => None,
             };
-            let problem = match record {
-                Some(record) if retained(&record) => {
-                    review.evidence.push(record);
-                    continue;
-                }
+            let problem = match &record {
                 Some(record) => format!(
                     "evidence {}/{} is unavailable or failed integrity checks",
                     record.group_id, record.artifact_id
                 ),
                 None => "lacks current verified evidence".into(),
             };
-            review.gaps.push(Gap::new(
-                format!("duty/{}/{phase}", seat.name),
-                format!("{} {phase} duty {problem}", seat.name),
-            ));
+            checks.push(DutyCheck {
+                gap: Gap::new(
+                    format!("duty/{}/{phase}", seat.name),
+                    format!("{} {phase} duty {problem}", seat.name),
+                ),
+                record,
+            });
         }
     }
-    Ok(())
+    Ok(checks)
 }
 
 /// The record left by retiring a seat that never joined. Retiring a seat that has joined, even
@@ -713,38 +739,33 @@ pub(in crate::app) fn duty_gaps(
     Ok(review.gaps.iter().map(describe).collect())
 }
 
+/// The closing duty records of a group, read at the revision `group` shows.
+pub(super) fn closing_duty_checks(group: &GroupSnapshot<'_>) -> Result<Vec<DutyCheck>, Error> {
+    let mut checks = duty_checks(group, &group.seats().list()?, false)?;
+    checks.retain(|check| check.gap.id == "duty-pin" || check.gap.id.ends_with("/closing"));
+    Ok(checks)
+}
+
 /// Closing duty gaps for a suspended group, counting verified evidence only while its retained
-/// bytes still verify for the suspending caller.
+/// bytes still verify for the suspending caller, who held `bound` when the group suspended.
 pub(super) fn closing_duty_gaps(
     store: &HomeStore,
     id: &formation_store::GroupId,
+    bound: Option<&GroupSeatState>,
     session: Option<&SessionId>,
-) -> Result<Vec<String>, Error> {
-    let snapshot = store.read()?;
-    let group = snapshot.group(id)?;
-    let bound = session
-        .map(|caller| snapshot.session_route(caller))
-        .transpose()?
-        .flatten();
-    let access = reader_access(id, bound.as_ref(), session);
-    let mut review = Review {
-        gaps: Vec::new(),
-        evidence: Vec::new(),
-        reports: Vec::new(),
-    };
-    duty_evidence(
-        &group,
-        &group.seats().list()?,
-        &mut review,
-        false,
-        &|record| verified_record(store, record, access).is_some(),
-    )?;
-    Ok(review
-        .gaps
-        .iter()
-        .filter(|gap| gap.id == "duty-pin" || gap.id.ends_with("/closing"))
-        .map(describe)
-        .collect())
+    checks: Vec<DutyCheck>,
+) -> Vec<String> {
+    let access = reader_access(id, bound, session);
+    checks
+        .into_iter()
+        .filter(|check| {
+            check
+                .record
+                .as_ref()
+                .is_none_or(|record| verified_record(store, record, access).is_none())
+        })
+        .map(|check| describe(&check.gap))
+        .collect()
 }
 
 fn reader_access<'a>(

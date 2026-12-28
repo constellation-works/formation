@@ -736,6 +736,16 @@ pub(super) fn apply(ctx: &Ctx<'_>, request: ApplyRequest) -> Result<PlanApplicat
 
 /// Change a group's title, or suspend or resume it.
 pub(super) fn update(ctx: &Ctx<'_>, request: UpdateRequest) -> Result<GroupChangeReport, Error> {
+    update_then(ctx, request, || {})
+}
+
+/// [`update`], running `committed` between the commit and the response, where a test orders a
+/// later writer.
+pub(super) fn update_then(
+    ctx: &Ctx<'_>,
+    request: UpdateRequest,
+    committed: impl FnOnce(),
+) -> Result<GroupChangeReport, Error> {
     let id = group_id(&request.group)?;
     let title = match &request.change {
         UpdateChange::Title(Some(title)) => Some(check_title(title)?),
@@ -764,7 +774,8 @@ pub(super) fn update(ctx: &Ctx<'_>, request: UpdateRequest) -> Result<GroupChang
         UpdateChange::Suspend(_) => "suspend",
         UpdateChange::Resume(_) => "resume",
     };
-    store.write(|tx| {
+    // The response describes this commit, so read it before another writer can move the group.
+    let (mut report, duties) = store.write(|tx| {
         let actor = authorize(
             session.as_ref(),
             |session| tx.session_route(session),
@@ -772,7 +783,7 @@ pub(super) fn update(ctx: &Ctx<'_>, request: UpdateRequest) -> Result<GroupChang
             &colonel,
         )?;
         let actor = Some(actor.as_str());
-        match &request.change {
+        let record = match &request.change {
             UpdateChange::Title(_) => tx.groups().update(
                 &id,
                 &GroupUpdate {
@@ -808,42 +819,56 @@ pub(super) fn update(ctx: &Ctx<'_>, request: UpdateRequest) -> Result<GroupChang
                     evidence_refs: &[],
                 },
             ),
-        }
+        }?;
+        let group = tx.group(&id)?;
+        let group = group.snapshot()?;
+        let (suspended_at, suspended_reason) = match &record.lifecycle {
+            GroupLifecycle::Suspended(suspension) => {
+                (rfc3339(suspension.at), suspension.reason.clone())
+            }
+            GroupLifecycle::Active | GroupLifecycle::Closed(_) => (None, None),
+        };
+        let joined_seats = group
+            .seats()
+            .list()?
+            .iter()
+            .filter(|seat| holds_session(seat))
+            .count();
+        // An unreadable duty record is reported as a gap; it does not undo the suspension.
+        let duties = (change == "suspend").then(|| {
+            let bound = session
+                .as_ref()
+                .map(|caller| tx.session_route(caller))
+                .transpose()?
+                .flatten();
+            Ok::<_, Error>((super::close::closing_duty_checks(&group)?, bound))
+        });
+        let report = GroupChangeReport {
+            group: record.id.to_string(),
+            change,
+            revision: record.revision,
+            status: GroupStatus::from_lifecycle(&record.lifecycle),
+            title: record.title,
+            suspended_at,
+            suspended_reason,
+            agent_seats: group.roster().seats()?.len(),
+            joined_seats,
+            closing_duty_gaps: Vec::new(),
+            grants_authority: false,
+            grants_routes: false,
+        };
+        Ok((report, duties))
     })?;
-    let snapshot = store.read()?;
-    let group = snapshot.group(&id)?;
-    let record = group.record();
-    let (suspended_at, suspended_reason) = match &record.lifecycle {
-        GroupLifecycle::Suspended(suspension) => {
-            (rfc3339(suspension.at), suspension.reason.clone())
+    committed();
+    // Retained bytes are hashed here, outside the write lock.
+    report.closing_duty_gaps = match duties {
+        None => Vec::new(),
+        Some(Ok((checks, bound))) => {
+            super::close::closing_duty_gaps(&store, &id, bound.as_ref(), session.as_ref(), checks)
         }
-        GroupLifecycle::Active | GroupLifecycle::Closed(_) => (None, None),
+        Some(Err(_)) => vec!["closing duty gaps unavailable".into()],
     };
-    let joined_seats = group
-        .seats()
-        .list()?
-        .iter()
-        .filter(|seat| holds_session(seat))
-        .count();
-    Ok(GroupChangeReport {
-        group: record.id.to_string(),
-        change,
-        revision: record.revision,
-        status: GroupStatus::from_lifecycle(&record.lifecycle),
-        title: record.title.clone(),
-        suspended_at,
-        suspended_reason,
-        agent_seats: group.roster().seats()?.len(),
-        joined_seats,
-        closing_duty_gaps: if change == "suspend" {
-            super::close::closing_duty_gaps(&store, &id, session.as_ref())
-                .unwrap_or_else(|_| vec!["closing duty gaps unavailable".into()])
-        } else {
-            Vec::new()
-        },
-        grants_authority: false,
-        grants_routes: false,
-    })
+    Ok(report)
 }
 
 /// Resume a recorded opening attempt when the request names the same identity and plan.
