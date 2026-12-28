@@ -1430,6 +1430,148 @@ fn update_convergence_refuses_writable_provider_directories_and_recovers() {
     }
 }
 
+/// A binary in a directory containing control characters, line separators, bidi marks, shell
+/// metacharacters, and a trailing newline keeps every line of human output escaped while the
+/// shown recovery command still installs into that exact directory.
+#[test]
+fn update_escapes_unusual_binary_directory_and_keeps_recovery_command_runnable() {
+    let unusual = "dir\u{1b}[31m\u{202e}\u{2028}\u{2029}\n0%s\\'end\n";
+    let root = TempRoot::new("FORMATION").unwrap();
+    let built = std::fs::read(env!("CARGO_BIN_EXE_formation")).unwrap();
+    let binary = root.path().join(unusual).join("formation");
+    executable(&binary, &built);
+
+    // Without curl on PATH: reproduces --check --version 9.9.9.
+    let run_no_curl = |extra: &[&str]| {
+        let mut cmd = root.command(&binary);
+        cmd.env("PATH", root.bin())
+            .arg("update")
+            .args(["--version", "9.9.9", "--check"])
+            .args(extra);
+        SpawnedChild::spawn(&mut cmd).wait_within(CHILD_DEADLINE)
+    };
+    let json_out = run_no_curl(&["--json"]);
+    assert!(json_out.status.success(), "{json_out:?}");
+    let report: Value = serde_json::from_slice(&json_out.stdout).unwrap();
+    let command = report["command"].as_str().unwrap();
+    assert_safe_recovery(command);
+    let human_out = run_no_curl(&[]);
+    assert!(human_out.status.success(), "{human_out:?}");
+    let text = String::from_utf8(human_out.stdout).unwrap();
+    let forbidden = ['\u{1b}', '\u{202e}', '\u{2028}', '\u{2029}', '\r', '\t'];
+    assert!(!text.contains(forbidden), "{text:?}");
+    assert_eq!(text.lines().count(), 4, "{text:?}");
+    assert!(text.contains(command), "{text:?}");
+    assert!(
+        text.contains(r"\u{1b}[31m\u{202e}\u{2028}\u{2029}\n0%s\'end\n"),
+        "{text:?}"
+    );
+    assert_eq!(std::fs::read(&binary).unwrap(), built);
+
+    // Unrecognized owner with fixture release: recovery command appears on both the action line
+    // and in `next`, stays escaped, and installs the verified target into the exact directory.
+    release_fixture(&root);
+    release(
+        &root.home(),
+        env!("CARGO_PKG_VERSION"),
+        &built,
+        &"0".repeat(64),
+    );
+    release(
+        &root.home(),
+        "9.9.9",
+        NEW_RELEASE.as_bytes(),
+        &sha256(NEW_RELEASE.as_bytes()),
+    );
+    let human_out = update(&root, &binary, &["--version", "9.9.9"]);
+    assert!(human_out.status.success(), "{human_out:?}");
+    let text = String::from_utf8(human_out.stdout).unwrap();
+    assert!(!text.contains(forbidden), "{text:?}");
+    assert!(text.contains(command), "{text:?}");
+    let shown_command = text
+        .lines()
+        .find_map(|line| line.split_once("left to you: `"))
+        .and_then(|(_, rest)| rest.strip_suffix('`'))
+        .unwrap();
+    assert_eq!(shown_command, command);
+    let mut install_cmd = root.command("sh");
+    install_cmd.args(["-c", shown_command]);
+    let install_out = SpawnedChild::spawn(&mut install_cmd).wait_within(CHILD_DEADLINE);
+    assert!(install_out.status.success(), "{install_out:?}");
+    assert_eq!(std::fs::read(&binary).unwrap(), NEW_RELEASE.as_bytes());
+    let entries: Vec<_> = std::fs::read_dir(binary.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(entries, ["formation"]);
+
+    // Unusual characters in FORMATION_HOME are escaped in `next` when init.json is unreadable.
+    let weird_home = root.path().join("home\u{1b}[31m\u{202e}\u{2028}");
+    std::fs::create_dir_all(&weird_home).unwrap();
+    std::fs::write(weird_home.join("init.json"), "not json").unwrap();
+    let (clean_root, clean_binary) = installed();
+    let converge_out = bounded(
+        clean_root
+            .command(&clean_binary)
+            .env("FORMATION_HOME", &weird_home)
+            .args(["update", "--version", env!("CARGO_PKG_VERSION")]),
+    );
+    assert!(converge_out.status.success(), "{converge_out:?}");
+    let text = String::from_utf8(converge_out.stdout).unwrap();
+    assert!(!text.contains(forbidden), "{text:?}");
+    assert!(text.contains(r"home\u{1b}[31m\u{202e}\u{2028}"), "{text:?}");
+}
+
+/// A non-UTF-8 binary directory path still produces a recovery command that installs into that
+/// exact directory without lossy replacement characters. macOS filesystems reject
+/// non-UTF-8 names (`EILSEQ` from `create_dir_all`), so the fixture cannot exist there; the
+/// byte-oriented filesystems on other Unix platforms allow it.
+#[cfg(all(unix, not(target_os = "macos")))]
+#[test]
+fn update_recovery_command_targets_a_non_utf8_directory() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let root = TempRoot::new("FORMATION").unwrap();
+    release_fixture(&root);
+    let built = std::fs::read(env!("CARGO_BIN_EXE_formation")).unwrap();
+    let dir = root.path().join(OsStr::from_bytes(b"raw-\xff-dir"));
+    let binary = dir.join("formation");
+    executable(&binary, &built);
+    release(
+        &root.home(),
+        env!("CARGO_PKG_VERSION"),
+        &built,
+        &"0".repeat(64),
+    );
+    release(
+        &root.home(),
+        "9.9.9",
+        NEW_RELEASE.as_bytes(),
+        &sha256(NEW_RELEASE.as_bytes()),
+    );
+    let human_out = update(&root, &binary, &["--version", "9.9.9"]);
+    assert!(human_out.status.success(), "{human_out:?}");
+    let text = String::from_utf8(human_out.stdout).unwrap();
+    let shown_command = text
+        .lines()
+        .find_map(|line| line.split_once("left to you: `"))
+        .and_then(|(_, rest)| rest.strip_suffix('`'))
+        .unwrap();
+    assert_safe_recovery(shown_command);
+    assert!(shown_command.contains(r"\0377"), "{shown_command}");
+    let mut install_cmd = root.command("sh");
+    install_cmd.args(["-c", shown_command]);
+    let install_out = SpawnedChild::spawn(&mut install_cmd).wait_within(CHILD_DEADLINE);
+    assert!(install_out.status.success(), "{install_out:?}");
+    assert_eq!(std::fs::read(&binary).unwrap(), NEW_RELEASE.as_bytes());
+    let entries: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(entries, ["formation"]);
+}
+
 /// A fork that is alive when the writer closes a fixture still holds the inode for writing, so
 /// executing it fails with `ExecutableFileBusy` until that child lets go. This pins the failure
 /// the fork lock exists to prevent. Linux refuses that exec; macOS runs it, so the control
