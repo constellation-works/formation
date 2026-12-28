@@ -4,7 +4,7 @@ summary: The one command to run before handoff, and what to run after a change t
 reader: a contributor who is about to hand off a change to Formation
 question: what must I run before handoff, and what else does my kind of change need?
 created_date: 2026-11-24
-updated_date: 2026-12-27
+updated_date: 2026-12-28
 last_validated: 2026-12-12
 ---
 
@@ -55,7 +55,7 @@ Install the two cargo tools with `cargo install cargo-nextest --locked` and `car
 | `fmt-check` | Rust formatting |
 | `structure` | Crate layering, source style and test hygiene. See the list below |
 | `standards-check` | The vendored standards in `docs/standards/` are unmodified |
-| `docs-check` | The README, the shipped skill, the routing table, the usage refusal table (`scripts/check-usage-contracts.py`), the feature board and the docs index |
+| `docs-check` | Project document dates, the README, the shipped skill, the routing table, the usage refusal table (`scripts/check-usage-contracts.py`), the feature board and the docs index |
 | `ci-lint` | Clippy with warnings denied, then the dependency policy in cargo-deny |
 | `test` | All unit and integration tests, including the CLI tests, and doctests |
 | `goldens` | Help and output match their stored copies |
@@ -103,11 +103,25 @@ Every Markdown file in `docs/` and at the repository root, apart from the root `
 
 | Edit | What to do |
 | --- | --- |
-| Edited a page | Set its `updated_date` to today. Never change `created_date` |
+| Edited a page | Set its `updated_date` to today in UTC. Never change `created_date` |
 | Added or edited a guide | Its frontmatter also carries `reader` and `question`, one line each. Its first sentence answers the question. A guide past 1,200 words has a contents list |
 | Changed a page's title or `summary`, or added or removed a page | Run `make docs-index`. It regenerates `docs/INDEX.md`; do not edit that file by hand |
 | Added a feature folder under `docs/design/`, or changed the `owner`, `next`, `stage` or `title` in a feature's `1_overview.md` | Run `make feature-board`. It regenerates `docs/design/FEATURES.md` |
 | Any change to docs | Run `make docs-check`. It fails when the index or the board is stale |
+
+`make docs-check` runs the date fixtures and `scripts/check-doc-frontmatter.py`.
+Project Markdown with frontmatter needs valid `created_date` and `updated_date`
+values in `YYYY-MM-DD` format. Remove legacy `created`, `updated` and `last_updated`
+keys. Only design templates under `docs/design/_templates/` may use literal
+`YYYY-MM-DD` placeholders. The release changelog, vendored standards and shipped
+skill manifest have separate checks.
+
+The checker compares the working tree with the merge base of `HEAD` and
+`origin/agent-main`, `agent-main` or `HEAD~1`, in that order. It rejects a changed
+creation date or a body edit with an unchanged update date, unless that update
+date is already today in UTC. Without history it checks fields only. To choose
+a base, run `FORMATION_DOC_BASE=<commit> make docs-check` or pass `--base <commit>`
+to the checker. An explicit base must resolve.
 
 Do not edit `docs/standards/`. It is a read-only copy; `make standards-check` fails when it changes.
 

@@ -196,6 +196,8 @@ standards-check:
 # that needs no build (STD-04 R12). Goldens need the binary, so they are
 # their own target. Handoff still needs `make ci` (see docs/development.md).
 docs-check:
+	python3 -B -I scripts/test-check-doc-frontmatter.py
+	python3 -B scripts/check-doc-frontmatter.py
 	python3 -B scripts/check-readme.py
 	python3 -B scripts/check-skill.py
 	python3 -B scripts/check-request-routing-docs.py
