@@ -30,7 +30,7 @@ use support::{bare_group, staffed};
 const LEASE_TEST_BUDGET: Duration = Duration::from_secs(100);
 
 /// How long a pause waits for the locks on the database, and then for the stop. The stop
-/// wait also covers a [`Reader`]'s cold start on a loaded runner.
+/// wait also covers a [`Peer`]'s cold start on a loaded runner.
 #[cfg(unix)]
 const PAUSE_DEADLINE: Duration = Duration::from_secs(30);
 
@@ -292,20 +292,43 @@ impl Drop for HookProcess {
     }
 }
 
-/// Another process inside a read transaction, as a polling waiter is for an instant.
+/// Another process inside a transaction.
 #[cfg(unix)]
-struct Reader(SpawnedChild);
+struct Peer(SpawnedChild);
 
 #[cfg(unix)]
-impl Reader {
-    /// Return once the process holds its snapshot of `group`'s database.
-    fn hold(group: &Group) -> Self {
-        let script = "import os, signal, sqlite3, sys; \
-                      conn = sqlite3.connect(sys.argv[1], isolation_level=None); \
-                      conn.execute('BEGIN'); \
-                      conn.execute('SELECT count(*) FROM group_hook_waiter').fetchone(); \
-                      os.kill(os.getpid(), signal.SIGSTOP); \
-                      conn.close()";
+impl Peer {
+    /// A reader that holds its snapshot of `group`'s database, as a polling waiter does for
+    /// an instant.
+    fn reading(group: &Group) -> Self {
+        Self::hold(
+            group,
+            "import os, signal, sqlite3, sys; \
+             conn = sqlite3.connect(sys.argv[1], isolation_level=None); \
+             conn.execute('BEGIN'); \
+             conn.execute('SELECT count(*) FROM group_hook_waiter').fetchone(); \
+             os.kill(os.getpid(), signal.SIGSTOP); \
+             conn.close()",
+        )
+    }
+
+    /// A newer build part way through its upgrade: it holds the write lock, readers still see
+    /// the old version, and [`Self::release`] commits the new one.
+    fn upgrading(group: &Group) -> Self {
+        Self::hold(
+            group,
+            "import os, signal, sqlite3, sys; \
+             conn = sqlite3.connect(sys.argv[1], isolation_level=None); \
+             conn.execute('BEGIN IMMEDIATE'); \
+             conn.execute('PRAGMA user_version = 999'); \
+             os.kill(os.getpid(), signal.SIGSTOP); \
+             conn.execute('COMMIT'); \
+             conn.close()",
+        )
+    }
+
+    /// Return once the process has stopped inside `script`'s transaction.
+    fn hold(group: &Group, script: &str) -> Self {
         let mut cmd = group.0.command("python3");
         cmd.args(["-c", script]).arg(group.db());
         let mut child = SpawnedChild::spawn(&mut cmd);
@@ -1989,11 +2012,14 @@ fn an_upgrade_under_a_live_waiter_wakes_the_session_once_its_lease_is_free() {
     let error: Value = serde_json::from_slice(&first_read.stderr).unwrap();
     assert_eq!(error["code"], "mail_database", "{error}");
 
-    // A session that closes meanwhile takes no turn.
+    // A session that closes meanwhile takes no turn. Its waiter saw the upgrade, so it makes
+    // no further write: it leaves its lease even where the database would take the release.
     std::thread::sleep(Duration::from_secs(1));
     assert!(closed.is_alive());
+    run_group_sql(&group, &format!("PRAGMA user_version = {version};"));
     closed.signal(libc::SIGTERM);
     silent(&closed.wait_within("other ends on SIGTERM", step("other ends on SIGTERM", 15)));
+    assert!(claimed("sergeant", 1, "other-receiver", closed_pid).is_some());
 
     let out = waiter.wait_within("wakes the session", step("wakes the session", 60));
     assert_eq!(
@@ -2003,7 +2029,6 @@ fn an_upgrade_under_a_live_waiter_wakes_the_session_once_its_lease_is_free() {
     );
 
     // The installed build reads the database: its hook waits at once and delivers.
-    run_group_sql(&group, &format!("PRAGMA user_version = {version};"));
     let mut next = HookProcess::spawn(&group, "claude", "stop", 30, &stop);
     let next_pid = next.pid();
     next.until("next hook claims", step("next hook claims", 15), || {
@@ -2012,6 +2037,38 @@ fn an_upgrade_under_a_live_waiter_wakes_the_session_once_its_lease_is_free() {
     group.send("after-update", "Sent after the update.");
     let out = next.wait_within("next hook delivers", step("next hook delivers", 15));
     assert!(rendered("claude", "stop", &out).contains("Sent after the update."));
+}
+
+/// A waiter that finds its seat gone releases its lease and ends. An upgrade that lands
+/// between that finding and the release must not turn the silent exit into a wake.
+#[cfg(unix)]
+#[test]
+fn an_upgrade_during_the_release_of_a_lost_seat_wakes_nobody() {
+    let started = Instant::now();
+    let group = Group::new();
+    let stop = fixture("stop", "receiver");
+    let step = |name, limit| lease_step_timeout(started, name, Duration::from_secs(limit));
+
+    let mut waiter = HookProcess::spawn(&group, "claude", "stop", 90, &stop);
+    let pid = waiter.pid();
+    waiter.until("claims the lease", step("claims the lease", 15), || {
+        (waiter_row(&group, "captain") == Some((1, Some("receiver".into()), Some(pid))))
+            .then_some(())
+    });
+    waiter.freeze(&group.db());
+    group.mail("receiver", &["leave"]);
+    let upgrade = Peer::upgrading(&group);
+    waiter.signal(libc::SIGCONT);
+    // Several polls, so the waiter reads the lost route and waits for the write lock.
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(
+        waiter.is_alive(),
+        "the release did not wait for the upgrade"
+    );
+    upgrade.release();
+
+    // The wait is for a wake that would start when the lease has run out.
+    silent(&waiter.wait_within("ends silently", step("ends silently", 60)));
 }
 
 #[cfg(unix)]
@@ -2028,7 +2085,7 @@ fn freezing_a_waiter_does_not_count_an_independent_readers_lock_as_the_waiters()
     });
 
     // A reader's lock delays the stop, and the waiter keeps running until it is gone.
-    let reader = Reader::hold(&group);
+    let reader = Peer::reading(&group);
     let mut contended = false;
     waiter.freeze_after(&db, PAUSE_DEADLINE, || {
         assert_eq!(pending_change(pid), None, "the waiter stopped or exited");
@@ -2038,7 +2095,7 @@ fn freezing_a_waiter_does_not_count_an_independent_readers_lock_as_the_waiters()
     assert!(contended, "the reader's lock did not delay the stop");
 
     // A reader that arrives later locks the database, and the stopped waiter does not.
-    let reader = Reader::hold(&group);
+    let reader = Peer::reading(&group);
     assert_eq!(lock_owner(&db), Some(reader.pid()));
     reader.release();
     assert_eq!(lock_owner(&db), None);
@@ -2077,7 +2134,7 @@ fn a_pause_that_cannot_complete_fails_at_its_deadline() {
 
     // A reader that exits before it stops reports how: this database has no table to read.
     let empty = Group(TempRoot::new("FORMATION").unwrap());
-    let text = failure(|| drop(Reader::hold(&empty)));
+    let text = failure(|| drop(Peer::reading(&empty)));
     assert!(
         text.contains("exited before it stopped: exit status: 1"),
         "{text}"
@@ -2094,7 +2151,7 @@ fn a_pause_that_cannot_complete_fails_at_its_deadline() {
 
     let group = Group::new();
     let db = group.db();
-    let reader = Reader::hold(&group);
+    let reader = Peer::reading(&group);
     // A child that never opens the database leaves the reader as its only lock holder.
     let mut cmd = group.0.command("sleep");
     cmd.arg("60");

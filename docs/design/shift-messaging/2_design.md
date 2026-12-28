@@ -66,6 +66,7 @@ Claude's Stop hook uses `asyncRewake` and exits with code 2 when mail arrives, w
 **A Formation update during a Claude wait.** The waiting process is the old build, and it cannot read a database that a newer build has upgraded. It ends the wait with exit code 2 and one line, which says that Formation was updated and mail may be waiting. The session takes one turn, and the hook at the end of that turn runs the installed build and delivers.
 
 - The old build can no longer release its waiter lease, and a later Stop exits silently while that lease is live. So the turn starts when the lease has run out, at most 45 seconds after its last renewal. A chat that closes in that time takes no turn.
+- A wait that had already found its seat or lease gone, and meets the upgrade only when it releases the lease, ends silently.
 - A hook whose first read meets the newer database exits 1 with `mail_database` and wakes nobody. An installed build that is still too old therefore cannot wake the session again and again.
 - The hook starts no other build and does not retry. Codex and Antigravity Stop hooks do not wait, so none of this applies to them.
 
