@@ -49,7 +49,7 @@ Record a durable design, policy or grant under the decision tag. Include who dec
 
 An issue stores the exact recurring fingerprint, what is known, owner and evidence. Append to the matching issue. An accepted issue stays active with its justification, lift condition and the accepted topic (`scribe entry update <id> --add-topic accepted`). Apply and cite it until that condition changes, and do not raise it again. For a fix, retire with the task or commit. For a decision, open an item pointing to the issue.
 
-Reach for group history with `scribe search --group <id> --kind message` for the general's words and `scribe ask --group <id>` for sourced synthesis.
+Search group history with `scribe search --group <id> --kind message <terms>`. Check the source message before quoting the general. Keep your summary separate from the quote and cite the messages you used.
 
 ## Held gates
 
