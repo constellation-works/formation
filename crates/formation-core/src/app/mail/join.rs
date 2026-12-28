@@ -11,6 +11,7 @@ use crate::composition::HomeJoinContext;
 pub trait Scribe {
     /// Read the group's identity before requesting membership. Scribe also accepts prefixes.
     fn show(&self, group: &str) -> Option<Vec<u8>>;
+
     /// Attempt one join, without opening a group or forcing a replacement.
     fn join(&self, request: ScribeJoin<'_>) -> bool;
 }

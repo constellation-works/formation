@@ -758,7 +758,10 @@ printf '%s\n' "$*" >> "$PATH/calls"
 [ -z "$UNRELATED_SETTING$ANTIGRAVITY_CONVERSATION_ID" ] || exit 8
 case "$*" in
   *"group show "*) printf '%s\n' '{{"id":"{id}","closed":null,"seats":[]}}' ;;
-  *"group join "*) [ -n "$CODEX_THREAD_ID" ] || exit 7; printf 'private diagnostic\n' >&2; exit {exit} ;;
+  *"group join "*)
+    [ -n "$CODEX_THREAD_ID" ] || exit 7
+    printf 'private diagnostic\n' >&2
+    exit {exit} ;;
   *) exit 9 ;;
 esac
 "#
