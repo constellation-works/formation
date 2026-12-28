@@ -7849,6 +7849,21 @@ fn close_with_port(
     )
 }
 
+/// Close as [`close_with_port`] does, under a live fence for a later suspended revision.
+fn close_at_revision(home: &Home, inventory: &str, revision: u64) -> Result<Value, Value> {
+    let observation = json!({
+        "id": "close-fence", "owner": "external-owner", "group": "g-23",
+        "revision": revision, "active": true, "valid_until": i64::MAX, "active_writers": []
+    });
+    run_close_port(
+        home,
+        json!({
+            "inventory": inventory, "incomplete": null, "owner": "external-owner",
+            "observation": observation, "installed": "trusted",
+        }),
+    )
+}
+
 /// Close as [`close_with_port`] does, on a host with no checker installed.
 fn close_without_checker(
     home: &Home,
@@ -7919,6 +7934,7 @@ fn close_port_fixture_entry() {
                     std::io::Error::other("checker failed"),
                 ));
             }
+            let observed: Value = serde_json::from_slice(&self.1).unwrap();
             assert_eq!(
                 args,
                 [
@@ -7926,7 +7942,7 @@ fn close_port_fixture_entry() {
                     "--group",
                     "g-23",
                     "--revision",
-                    "2",
+                    &observed["revision"].to_string(),
                     "--fence",
                     "close-fence"
                 ],
@@ -7939,7 +7955,7 @@ fn close_port_fixture_entry() {
     let fixture: Value = serde_json::from_str(&input).unwrap();
     let command = Command::CloseGroup(CloseRequest {
         group: "g-23".into(),
-        revision: 2,
+        revision: fixture["observation"]["revision"].as_u64().unwrap_or(2),
         inventory: fixture["inventory"].as_str().unwrap().into(),
         incomplete: fixture["incomplete"].as_str().map(str::to_owned),
         host: Box::new(ObservedPort(
@@ -9466,6 +9482,130 @@ fn group_list_keeps_last_seen_after_terminal_unbind_rebind_and_mail_leave() {
     assert!(quiet_left.status.success(), "{quiet_left:?}");
     assert_eq!(group_last_seen(&quiet_home), Value::Null);
     assert_eq!(group_table_last_seen(&quiet_home), None);
+}
+
+#[test]
+fn closing_duties_follow_seats_that_joined_and_skip_a_planned_retirement() {
+    for verified_before_release in [false, true] {
+        let home = Home::new();
+        home.write_duty(b"[duty.global]\n[duty.major]\nclosing=\"Finish work\"\n");
+        let plan = edited(|plan| {
+            plan["units"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|unit| matches!(unit["id"].as_str(), Some("hq" | "orbit")));
+            plan["advisors"] = json!(
+                ["never", "unbound", "retired"]
+                    .map(|id| json!({"id": id, "rank": "major", "subject": id}))
+            );
+        });
+        home.open("closing-participation", &plan);
+        home.join("0-colonel", OPENING);
+        home.join("orbit-lt", LIEUTENANT);
+        let evidence = home.root.path().join("closing-evidence.txt");
+        std::fs::write(&evidence, b"finished").unwrap();
+        for seat in ["0-maj-unbound", "0-maj-retired"] {
+            let session = format!("{seat}-session");
+            home.join(seat, &session);
+            if !verified_before_release {
+                continue;
+            }
+            let mut duty = vec![
+                "duty",
+                "report",
+                seat,
+                "--group",
+                "g-23",
+                "--phase",
+                "closing",
+                "--generation",
+                "1",
+                "--reason",
+                "finished",
+                "--json",
+            ];
+            duty.extend(["--evidence-file", evidence.to_str().unwrap()]);
+            home.ok_as(Some(&session), &duty, b"");
+            duty[1] = "verify";
+            duty.truncate(duty.len() - 2);
+            home.ok_as(Some(OPENING), &duty, b"");
+        }
+        let mut unbind = home.command(None);
+        unbind.args(["mail", "join", "0-maj-unbound", "--group", "g-23", "--json"]);
+        let unbound = support::on_terminal(unbind);
+        assert!(unbound.status.success(), "{}", unbound.stderr);
+        for seat in ["0-maj-never", "0-maj-retired"] {
+            home.ok(
+                &[
+                    "roster",
+                    "retire",
+                    seat,
+                    "--group",
+                    "g-23",
+                    "--confirm",
+                    "--json",
+                ],
+                b"",
+            );
+        }
+        write_report(&home, "orbit", LIEUTENANT, "0", None);
+        write_summary(&home, "0", &["orbit=1"]);
+
+        let revision = home.show("g-23")["revision"].as_u64().unwrap();
+        let suspended = home.ok(
+            &[
+                "group",
+                "update",
+                "g-23",
+                "--revision",
+                &revision.to_string(),
+                "--suspend",
+                "--json",
+            ],
+            b"",
+        );
+        let owed = ["0-maj-retired", "0-maj-unbound"];
+        let gaps = suspended["closing_duty_gaps"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let mut gaps = gaps
+            .iter()
+            .map(|gap| gap.as_str().unwrap().split(' ').next().unwrap())
+            .collect::<Vec<_>>();
+        gaps.sort_unstable();
+        let expected = owed.map(|seat| format!("duty/{seat}/closing"));
+        if verified_before_release {
+            assert!(gaps.is_empty(), "{suspended}");
+        } else {
+            assert_eq!(gaps, expected, "{suspended}");
+        }
+
+        let revision = revision + 1;
+        let receipt = json!({
+            "admission_fence": {"id": "close-fence", "owner": "external-owner"},
+            "reconciled": true, "active_writers": [], "evidence": [], "outstanding": [],
+        })
+        .to_string();
+        let inventory = save_close_fixture(
+            &home,
+            "participation-inventory",
+            OPENING,
+            revision,
+            receipt.as_bytes(),
+        );
+        let closed = close_at_revision(&home, inventory["artifact_id"].as_str().unwrap(), revision);
+        if verified_before_release {
+            assert_eq!(closed.unwrap()["closure"]["kind"], "verified");
+        } else {
+            let error = closed.unwrap_err();
+            let message = error["message"].as_str().unwrap();
+            for gap in &expected {
+                assert!(message.contains(gap), "{error}");
+            }
+            assert!(!message.contains("duty/0-maj-never"), "{error}");
+        }
+    }
 }
 
 #[test]

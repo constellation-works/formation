@@ -10,8 +10,8 @@ use formation_store::contract::roster::Rank;
 use formation_store::contract::{
     ArtifactAccess, ArtifactAttribution, ArtifactFileName, ArtifactId, ArtifactRecord,
     ArtifactSource, ArtifactVisibility, CloseGroup, GroupChangeKind, GroupCloseKind, GroupClosure,
-    GroupLifecycle, GroupSeatState, PrivateStatus, RequestState, SeatHistoryEvent, SeatStartState,
-    WatchState, bounded_identifier, rfc3339,
+    GroupLifecycle, GroupSeatState, PrivateStatus, RequestState, SeatHistoryEntry,
+    SeatHistoryEvent, SeatStartState, WatchState, bounded_identifier, rfc3339,
 };
 use formation_store::{GroupSnapshot, HomeStore, SessionId};
 use serde::{Deserialize, Serialize};
@@ -630,7 +630,11 @@ fn duty_evidence(
         if !include_unjoined
             && seat.session_id.is_none()
             && history.is_empty()
-            && group.seats().history(&seat.name)?.is_empty()
+            && group
+                .seats()
+                .history(&seat.name)?
+                .iter()
+                .all(planned_retirement)
         {
             continue;
         }
@@ -682,6 +686,12 @@ fn duty_evidence(
         }
     }
     Ok(())
+}
+
+/// The record left by retiring a seat that never joined. Retiring a seat that has joined, even
+/// after it is unbound, records a later generation.
+fn planned_retirement(event: &SeatHistoryEntry) -> bool {
+    event.event == SeatHistoryEvent::Retire && event.generation == 1
 }
 
 pub(in crate::app) fn duty_gaps(
