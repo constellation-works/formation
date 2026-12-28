@@ -55,7 +55,7 @@ Install the two cargo tools with `cargo install cargo-nextest --locked` and `car
 | `fmt-check` | Rust formatting |
 | `structure` | Crate layering, source style and test hygiene. See the list below |
 | `standards-check` | The vendored standards in `docs/standards/` are unmodified |
-| `docs-check` | Project document dates, the README, the shipped skill, the routing table, the usage refusal table (`scripts/check-usage-contracts.py`), the feature board and the docs index |
+| `docs-check` | Project document dates, the README, the shipped skill, the routing table, the usage refusal table (`scripts/check-usage-contracts.py`), the STD-09 prose ratchet, the feature board and the docs index |
 | `ci-lint` | Clippy with warnings denied, then the dependency policy in cargo-deny |
 | `test` | All unit and integration tests, including the CLI tests, and doctests |
 | `goldens` | Help and output match their stored copies |
@@ -122,6 +122,10 @@ creation date or a body edit with an unchanged update date, unless that update
 date is already today in UTC. Without history it checks fields only. To choose
 a base, run `FORMATION_DOC_BASE=<commit> make docs-check` or pass `--base <commit>`
 to the checker. An explicit base must resolve.
+
+`make docs-check` also runs `scripts/check-doc-prose.py`, a ratchet on the STD-09 word caps (§R39) and contents lists (§R36), with its fixtures. The vendored checker only warns; the ratchet fails on a new or longer block over its cap, and on a new or larger gap in a long page's contents list.
+
+`scripts/doc-prose-baseline.txt` records the debt the pages already had. Fix the page rather than add or raise a row. When the check reports an improvement, lower that page's rows. When you rename a page, move its rows.
 
 Do not edit `docs/standards/`. It is a read-only copy; `make standards-check` fails when it changes.
 

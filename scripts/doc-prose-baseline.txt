@@ -1,0 +1,76 @@
+# Baseline for scripts/check-doc-prose.py: the STD-09 debt the docs already had.
+# Rows are `<path> <kind> <number>`.
+# - paragraph, list-item, table-cell (§R39): one row per block over its cap,
+#   giving the words a reader sees. Two blocks of one length take two rows.
+# - contents (§R36): one row per long page, giving the sections its contents
+#   list leaves out.
+# A row above the page's present number may be lowered or removed; do so when
+# the gate reports an improvement. Do not add or raise a row to pass the gate:
+# shorten the block or complete the list. A renamed page takes its rows along.
+docs/architecture/formation-core.md contents 4
+docs/architecture/formation-core.md paragraph 100
+docs/architecture/formation-core.md table-cell 67
+docs/architecture/formation-core.md table-cell 53
+docs/architecture/formation-store.md paragraph 170
+docs/architecture/formation-store.md table-cell 87
+docs/architecture/formation.md paragraph 115
+docs/design/mail-log/2_design.md contents 5
+docs/design/platoon-command/4_decisions.md contents 10
+docs/design/rule-catalog/2_design.md contents 13
+docs/design/rule-catalog/4_decisions.md contents 6
+docs/design/rule-catalog/references/house-migration.md contents 9
+docs/design/setup/4_decisions.md contents 8
+docs/design/shift-messaging/2_design.md contents 6
+docs/design/terminal-output/2_design.md contents 12
+docs/design/terminal-output/4_decisions.md contents 7
+docs/design/watch/2_design.md contents 6
+docs/development.md list-item 61
+docs/development.md paragraph 87
+docs/development.md table-cell 63
+docs/usage.md list-item 101
+docs/usage.md list-item 97
+docs/usage.md list-item 82
+docs/usage.md list-item 75
+docs/usage.md list-item 75
+docs/usage.md list-item 68
+docs/usage.md list-item 66
+docs/usage.md paragraph 367
+docs/usage.md paragraph 313
+docs/usage.md paragraph 266
+docs/usage.md paragraph 199
+docs/usage.md paragraph 176
+docs/usage.md paragraph 175
+docs/usage.md paragraph 170
+docs/usage.md paragraph 168
+docs/usage.md paragraph 160
+docs/usage.md paragraph 150
+docs/usage.md paragraph 122
+docs/usage.md paragraph 119
+docs/usage.md paragraph 117
+docs/usage.md paragraph 113
+docs/usage.md paragraph 109
+docs/usage.md paragraph 107
+docs/usage.md paragraph 105
+docs/usage.md paragraph 104
+docs/usage.md paragraph 103
+docs/usage.md paragraph 101
+docs/usage.md paragraph 100
+docs/usage.md paragraph 100
+docs/usage.md paragraph 89
+docs/usage.md paragraph 89
+docs/usage.md paragraph 88
+docs/usage.md paragraph 88
+docs/usage.md paragraph 87
+docs/usage.md paragraph 86
+docs/usage.md paragraph 85
+docs/usage.md paragraph 82
+docs/usage.md paragraph 81
+docs/usage.md table-cell 55
+docs/usage.md table-cell 55
+docs/usage.md table-cell 53
+docs/usage.md table-cell 48
+docs/usage.md table-cell 47
+docs/usage.md table-cell 44
+docs/usage.md table-cell 42
+docs/usage.md table-cell 42
+docs/usage.md table-cell 42
