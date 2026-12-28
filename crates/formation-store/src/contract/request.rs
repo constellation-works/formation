@@ -65,6 +65,19 @@ pub struct RequestSettlement {
     /// Whether the admiral entered this settlement directly from a terminal.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub terminal: bool,
+    /// Seat that entered a reopen for the admiral or general, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reopened_by: Option<String>,
+    /// Whether the admiral or general reopened this settlement directly from a terminal.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reopened_terminal: bool,
+    /// When this settlement was reopened.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "time::serde::rfc3339::option"
+    )]
+    pub reopened_at: Option<OffsetDateTime>,
     /// When the choice was made.
     #[serde(with = "time::serde::rfc3339")]
     pub at: OffsetDateTime,
@@ -79,7 +92,7 @@ pub enum RequestState {
         holder: Option<String>,
     },
     /// A completed decision with its authority preserved.
-    Settled(RequestSettlement),
+    Settled(Box<RequestSettlement>),
 }
 
 /// A request stored in the room that holds it.

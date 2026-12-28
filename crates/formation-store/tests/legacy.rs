@@ -2426,9 +2426,17 @@ fn a_settlement_stored_before_workspace_authority_still_decodes_and_encodes_the_
     assert_eq!(old.grant_id, Some(3));
     assert_eq!(old.limit.as_deref(), Some("reversible"));
     assert!(old.workspaces.is_empty());
+    assert!(old.reopened_by.is_none());
+    assert!(!old.reopened_terminal);
+    assert!(old.reopened_at.is_none());
+    let encoded_old = serde_json::to_string(&old)?;
     assert!(
-        !serde_json::to_string(&old)?.contains("workspaces"),
+        !encoded_old.contains("workspaces"),
         "a single-workspace settlement keeps its stored shape"
+    );
+    assert!(
+        !encoded_old.contains("reopened_"),
+        "a settlement stored before reopen tracking keeps its stored shape"
     );
 
     let multi = RequestSettlement {

@@ -212,13 +212,22 @@ impl ListFilter {
     pub(super) fn matches_for(&self, version: GroupVersion, request: &Request) -> bool {
         let operator = version.operator();
         let by_ruling = self.settled_by.is_some() || self.relayed;
-        let ruled = |entry: &RequestSettlement| {
+        let settled_match = |entry: &RequestSettlement| {
             self.settled_by
                 .as_ref()
                 .is_none_or(|seat| seat == &entry.seat)
                 && (!self.relayed || relay(&request.asker, entry).is_some())
                 && self.since.is_none_or(|since| entry.at >= since)
         };
+        let reopened_match = |entry: &RequestSettlement| {
+            self.relayed
+                && self.settled_by.is_none()
+                && reopen_relay(&request.asker, entry).is_some()
+                && self
+                    .since
+                    .is_none_or(|since| entry.reopened_at.is_some_and(|at| at >= since))
+        };
+        let ruled = |entry: &RequestSettlement| settled_match(entry) || reopened_match(entry);
         let overturned = request.overturned.iter().any(ruled);
         match &request.state {
             RequestState::Open { holder } => {
@@ -267,6 +276,33 @@ pub fn relay<'a>(asker: &str, settlement: &'a RequestSettlement) -> Option<Relay
         by,
         self_entered: by == asker,
     })
+}
+
+/// The relay behind reopening `settlement`, or none when the operator reopened from a terminal
+/// or the record predates reopen tracking.
+pub fn reopen_relay<'a>(asker: &str, settlement: &'a RequestSettlement) -> Option<Relay<'a>> {
+    let by = settlement.reopened_by.as_deref()?;
+    (!settlement.reopened_terminal).then(|| Relay {
+        by,
+        self_entered: by == asker,
+    })
+}
+
+/// Who reopened an overturned settlement, in words, or none when the record predates reopen
+/// tracking.
+pub fn reopener(asker: &str, settlement: &RequestSettlement, operator: &str) -> Option<String> {
+    if let Some(relay) = reopen_relay(asker, settlement) {
+        let own = if relay.self_entered {
+            " (self-entered)"
+        } else {
+            ""
+        };
+        Some(format!("{operator}, relayed by {}{own}", relay.by))
+    } else if settlement.reopened_terminal {
+        Some(format!("{operator} (from a terminal)"))
+    } else {
+        None
+    }
 }
 
 /// Who decided, in words: a seat, the operator from a terminal, or the operator as a seat relayed

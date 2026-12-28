@@ -19,7 +19,7 @@ use crate::runtime::{App, AuditAction, Ctx, RoomAccess, Target};
 pub use formation_store::contract::{
     Request, RequestAdvice, RequestOption, RequestSettlement, RequestState, WorkspaceAuthority,
 };
-pub use rule::{Relay, decider, relay};
+pub use rule::{Relay, decider, relay, reopen_relay, reopener};
 
 /// Data supplied when opening a request.
 pub struct Open {

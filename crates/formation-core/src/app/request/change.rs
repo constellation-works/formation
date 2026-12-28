@@ -293,7 +293,7 @@ fn settle_request(
     } else {
         Vec::new()
     };
-    request.state = RequestState::Settled(RequestSettlement {
+    request.state = RequestState::Settled(Box::new(RequestSettlement {
         option,
         seat: actor.name.clone(),
         grant_id,
@@ -303,8 +303,11 @@ fn settle_request(
         source: None,
         entered_by: None,
         terminal: false,
+        reopened_by: None,
+        reopened_terminal: false,
+        reopened_at: None,
         at: now,
-    });
+    }));
     request.updated_at = now;
     Ok(())
 }
