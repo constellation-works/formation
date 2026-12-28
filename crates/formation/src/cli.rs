@@ -179,6 +179,7 @@ const GROUP_HELP: &[(&[&str], Option<&str>)] = &[
         &["roster", "list"],
         Some("Group [default: $FORMATION_GROUP, session's, or all]"),
     ),
+    (&["unit", "kinds"], Some(REFUSED)),
     (&["unit", "move"], Some(SEATED)),
     (&["duty", "report"], Some(SEATED)),
     (&["duty", "verify"], Some(SEATED)),
