@@ -2,7 +2,7 @@
 title: Formation — Watch set design
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-27
+updated_date: 2026-12-28
 status: Accepted
 feature: watch
 doc_role: design
@@ -83,7 +83,7 @@ A Claude chat that has ended its turn keeps a Stop hook waiting for mail, for up
 - **`watch run` stays the normal reader.** Started while a hook reads, it stands by and takes over when the hook ends.
 - **Mail comes first.** The hook ends when it has mail for its own chat, when its hold runs out, or when the chat closes. It then cancels its probes and gives the lease back. Another waiting hook looks within 15 seconds.
 - **It does not outlive its chat.** The app ends the hook when the chat closes. If it does not, the hook sees that the process that started it is gone, and ends itself. A killed hook's lease runs out after 45 seconds.
-- **It holds no seat back.** `mail leave` and `roster retire-seat` do not count the reader lease of the seat's own waiting hook, because nobody can stop that hook by hand. The hook ends when its seat does.
+- **It holds no seat back.** `mail leave` and `roster retire` do not count the reader lease of the seat's own waiting hook, because nobody can stop that hook by hand. The hook ends when its seat does.
 
 Reading pauses when nobody waits: every chat is in a turn, or idle for more than 55 minutes. Codex and Antigravity hooks do not wait, so they never read.
 
@@ -186,7 +186,6 @@ Each through the built executable, as the watch tests are today.
 | `check` hands nothing over | Run `check`, then the reader. The reader still mails the items |
 | A returning condition is mailed again | Present, absent for two reads, present: mailed twice. Absent for one read: mailed once. Failed reads between do not count |
 | `list` reads true | A golden for the table and one for `--json`, with a live reader, a standby and no reader |
-
 | A waiting hook reads when nobody else does | Two hooks wait and no reader runs: one reads, and each item is mailed once. Stop it, and the other reads. Kill that one, and a standing-by `watch run` reads. After `watch stop` no hook reads. A seat without a watch never does |
 | A reading hook ends with its seat and its chat | Leave the seat, and end the process that started the hook. Both times the hook and its leases are gone within seconds |
 
