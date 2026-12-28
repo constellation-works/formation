@@ -286,7 +286,7 @@ One shift of the operator's is the evidence for what the rules below would cost.
 
 ### Who writes the authority record
 
-The **keeper** of a group is the general, or the opening colonel acting for him. `grant revoke`, `house load` and `request carry` already ask for it. The **grant record** is what those commands and `grant add` and `grant withhold` write: the group's grants and withholds and the house catalog's entries and classes.
+The **keeper** of a group is the general, or the opening colonel acting for him. Two lists must not be read as one. The keeper check is asked today by `grant revoke`, `house load` and `request carry`. The **grant record** — the group's grants and withholds and the house catalog's entries and classes — is written today by `grant add`, `grant withhold`, `grant revoke` and `house load`. `request carry` asks the check but writes requests and mail only; it never writes the grant record. Under this proposal the keeper check is also asked by `grant add`, `grant withhold` and `request settle --general` on a request of class `grant`.
 
 **Recommendation: one keeper, who never writes for itself.**
 
@@ -306,11 +306,11 @@ The three rules are one rule for the whole record. A room entry, a revoke and a 
 | The opening colonel, for itself | No (`own_authority`) |
 | Any other seat | It writes nothing (`opening_colonel_required`) |
 
-**What source an entry needs.** `--source` stays required text that Formation does not read. Formation checks the writer and never the source. The only source it could verify is an act of the general at a terminal, and at a terminal he enters the grant himself. Fourteen of the 30 entries above cite a standing direction of an earlier day, so a rule that the source be a chat of the same day would have refused them.
+**What source an entry needs.** A seat must pass `--source`. The general at a terminal may leave it out and keeps the default: the stored source is his operator name. A supplied `--source` is validated only as text — non-empty once trimmed, within the length limit — and stored as given. Formation authenticates no source in either case: it checks the writer and never the source. The only source it could verify is an act of the general at a terminal, and at a terminal he enters the grant himself. Fourteen of the 30 entries above cite a standing direction of an earlier day, so a rule that the source be a chat of the same day would have refused them.
 
 **A seat the general tells directly.** A seat other than the colonel that is given authority in its own chat opens `request open --class grant`. The request goes up the [routing table](#request-routing-table) to the colonel, the general answers it once, and the colonel enters the grant with the request as its `--source`. Such a request opens and routes today.
 
-**The answer to a `grant` request is a write to the grant record.** Only the keeper records it: `request settle --general` on a request of class `grant` is refused for any other seat with `opening_colonel_required`. Without this the asking seat could relay the answer to its own request, and the colonel would read the settled request as the approval, as the [routing rules](#routing-rules) tell it to. The colonel's own `grant` request ends the same way as any grant for itself: the general enters it from a terminal.
+**The answer to a `grant` request is gated by the keeper check.** Only the keeper records it: `request settle --general` on a request of class `grant` is refused for any other seat with `opening_colonel_required`. Without this the asking seat could relay the answer to its own request, and the colonel would read the settled request as the approval, as the [routing rules](#routing-rules) tell it to. The colonel's own `grant` request ends the same way as any grant for itself: the general enters it from a terminal.
 
 **This narrows an approved point.** [Decided](#decided), point 2, lets a seat record a day grant for itself, marked `self-entered`. Under this proposal the colonel's entries for other seats still take effect at once, and an entry for the writer itself is refused. `self_entered` stays on stored records and in the JSON, and is false for every later grant.
 
