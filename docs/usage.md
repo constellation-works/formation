@@ -233,7 +233,7 @@ external owner keeps admission fenced until that time. An adapter that is incomp
 or fails, a mismatched owner, an expired lease or any live writer refuses both close outcomes.
 Formation never falls back to the confirmation then.
 
-During a shift, `formation status` names seats missing verified starting duty evidence. Suspending a group lists closing duty gaps for seats that have participated; the JSON response includes `closing_duty_gaps` when there are gaps. A close refusal reports duty gaps alongside live leases.
+During a shift, `formation status` names seats missing verified starting duty evidence. Suspending a group lists closing duty gaps for seats that have participated, including verified evidence whose stored file is missing or fails its integrity check; the JSON response includes `closing_duty_gaps` when there are gaps. A close refusal reports duty gaps alongside live leases.
 
 Use immutable `GROUP/ARTIFACT` references for required evidence. A close refuses live writers,
 pending host starts, wake reservations and live leases. For a verified close, every required

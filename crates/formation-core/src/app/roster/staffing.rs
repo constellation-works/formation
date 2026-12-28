@@ -836,15 +836,8 @@ pub(super) fn update(ctx: &Ctx<'_>, request: UpdateRequest) -> Result<GroupChang
         agent_seats: group.roster().seats()?.len(),
         joined_seats,
         closing_duty_gaps: if change == "suspend" {
-            super::close::duty_gaps(&group, false)
+            super::close::closing_duty_gaps(&store, &id, session.as_ref())
                 .unwrap_or_else(|_| vec!["closing duty gaps unavailable".into()])
-                .into_iter()
-                .filter(|gap| {
-                    gap.contains("/closing ")
-                        || gap.starts_with("duty-pin ")
-                        || gap == "closing duty gaps unavailable"
-                })
-                .collect()
         } else {
             Vec::new()
         },
