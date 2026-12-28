@@ -2,8 +2,8 @@
 
 use cw_cli::{Cell, Column, Sink, Table};
 use formation_core::app::grant::{
-    AuthorityGroup, AuthorityLine, AuthorityList, EffectiveEntry, EffectiveSeat, GrantEffect,
-    GrantOrigin, GrantView, GroupBy, Outcome,
+    Attribution, AuthorityGroup, AuthorityLine, AuthorityList, EffectiveEntry, EffectiveSeat,
+    GrantEffect, GrantOrigin, GrantView, GroupBy, HistoryEntry, Outcome,
 };
 use serde_json::{Value, json};
 use std::io::{self, Write};
@@ -117,6 +117,20 @@ pub(crate) fn write(out: &Outcome, mode: Mode) -> ExitCode {
     if let Outcome::Loaded(loaded) = out {
         return super::rule::house_load(loaded);
     }
+    if let Outcome::History(rows) = out {
+        if rows.is_empty() {
+            let _ = writeln!(io::stderr().lock(), "No grant history in this group.");
+        }
+        if mode == Mode::Json {
+            return super::common::json::write_json(&payload(out));
+        }
+        if rows.is_empty() {
+            return ExitCode::SUCCESS;
+        }
+        let mut sink = Sink::stdio(terminal::decide(Mode::Human));
+        let written = sink.emit(&(), |_| history_table(rows));
+        return terminal::finish(sink, written);
+    }
     if mode == Mode::Human {
         let text = match out {
             Outcome::Recorded { grant, .. } => Some(format!(
@@ -151,6 +165,7 @@ pub(crate) fn write(out: &Outcome, mode: Mode) -> ExitCode {
             Outcome::Loaded(_)
             | Outcome::CheckedHouse(_)
             | Outcome::RoomList(_)
+            | Outcome::History(_)
             | Outcome::SeatList(_)
             | Outcome::AuthorityList(_)
             | Outcome::RuleRoomList { .. }
@@ -257,6 +272,9 @@ fn payload(out: &Outcome) -> Value {
         Outcome::Loaded(loaded) => super::rule::loaded_payload(loaded),
         Outcome::CheckedHouse(checked) => super::rule::checked_house_payload(checked),
         Outcome::RoomList(grants) => room_list_payload(grants),
+        Outcome::History(rows) => json!({
+            "grants": rows.iter().map(history_payload).collect::<Vec<_>>()
+        }),
         Outcome::SeatList(effective) => seat_list_payload(effective),
         Outcome::AuthorityList(list) => authority_list_payload(list),
         Outcome::Checked { seat, role, entry } => json!({
@@ -303,6 +321,55 @@ fn grant_payload(grant: &GrantView) -> Value {
         "self_entered": grant.self_entered,
         "relayed_by": grant.relayed_by(),
     })
+}
+
+fn history_payload(row: &HistoryEntry) -> Value {
+    let mut entry = grant_payload(&row.grant);
+    entry["entered_via"] = json!(row.entered_via);
+    entry["revoked"] = json!(row.revoked_via.is_some());
+    entry["revoked_at"] = json!(row.revoked_at);
+    entry["revoked_by"] = json!(row.revoked_by);
+    entry["revoked_via"] = json!(row.revoked_via);
+    entry
+}
+
+fn history_table(rows: &[HistoryEntry]) -> Table {
+    let mut table = Table::new([
+        Column::new("ID").right(),
+        Column::new("EFFECT"),
+        Column::new("TO"),
+        Column::new("CLASS"),
+        Column::new("WORKSPACE"),
+        Column::new("FROM").optional(1),
+        Column::new("ENTERED BY"),
+        Column::new("REVOKED BY"),
+    ]);
+    for row in rows {
+        let entry = &row.grant;
+        table.push([
+            Cell::new(entry.id.to_string()),
+            Cell::new(entry.effect.as_str()),
+            Cell::new(entry.to.as_str()),
+            Cell::new(entry.class.as_str()),
+            Cell::new(entry.workspace.as_str()),
+            Cell::new(origin_cell(entry.origin)),
+            Cell::new(writer_cell(entry.entered_by.as_deref(), row.entered_via)),
+            Cell::from(
+                row.revoked_via
+                    .map(|via| writer_cell(row.revoked_by.as_deref(), via)),
+            ),
+        ]);
+    }
+    table
+}
+
+fn writer_cell(name: Option<&str>, via: Attribution) -> String {
+    match (via, name) {
+        (Attribution::Terminal, Some(name)) => format!("{name} (terminal)"),
+        (Attribution::Relay, Some(name)) => format!("{name} (relay)"),
+        (Attribution::Migration, _) => "migration".to_owned(),
+        _ => "unknown".to_owned(),
+    }
 }
 
 fn seat_list_payload(effective: &EffectiveSeat) -> Value {

@@ -42,6 +42,23 @@ impl GroupGrantRead<'_> {
             .map_err(error::sql)
     }
 
+    /// Every stored entry for this group, including replaced and revoked rows.
+    pub fn history(&self) -> Result<Vec<GrantRecord>, Error> {
+        if !self.available {
+            return Ok(Vec::new());
+        }
+        let mut stmt = self
+            .conn
+            .prepare(&format!(
+                "SELECT {SELECT_COLUMNS} FROM group_grant WHERE group_id = ?1 ORDER BY id ASC"
+            ))
+            .map_err(error::sql)?;
+        stmt.query_map([self.group_id.as_str()], map_row)
+            .map_err(error::sql)?
+            .collect::<Result<_, _>>()
+            .map_err(error::sql)
+    }
+
     /// Classes the house grants file added to this group, ordered by name.
     pub fn house_classes(&self) -> Result<Vec<HouseClass>, Error> {
         if !self.available {
@@ -99,15 +116,20 @@ impl GroupGrantMut<'_> {
         Ok(())
     }
 
-    /// Revoke every active house entry in this group and return how many were revoked.
-    pub fn revoke_house(&self, revoked_by: Option<&str>, revoked_at: i64) -> Result<usize, Error> {
-        self.conn
-            .execute(
+    /// Retire the house rows omitted from a replacement catalog.
+    pub fn retire_house_entries(&self, ids: &[i64], actor: &str, at: i64) -> Result<(), Error> {
+        let mut stmt = self
+            .conn
+            .prepare(
                 "UPDATE group_grant SET revoked_at = ?2, revoked_by = ?3
-                  WHERE group_id = ?1 AND origin = 'house_file' AND revoked_at IS NULL",
-                params![self.group_id.as_str(), revoked_at, revoked_by],
+             WHERE group_id = ?1 AND origin = 'house_file' AND revoked_at IS NULL AND id = ?4",
             )
-            .map_err(error::sql)
+            .map_err(error::sql)?;
+        for id in ids {
+            stmt.execute(params![self.group_id.as_str(), at, actor, id])
+                .map_err(error::sql)?;
+        }
+        Ok(())
     }
 
     /// Insert a new grant or withhold into this group with a per-group monotonic ID.

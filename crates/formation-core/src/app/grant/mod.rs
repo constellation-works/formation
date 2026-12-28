@@ -43,6 +43,7 @@ pub(super) use guard::{
 };
 pub use house::{CheckedHouse, MAX_RULE_WORKSPACES};
 pub use load::Loaded;
+pub use read::{Attribution, HistoryEntry};
 pub(super) use read::{
     active_rule_count, active_rule_count_group, check_authority_for, effective_seat,
     effective_seat_group, validate_class,
@@ -187,6 +188,8 @@ pub enum Outcome {
     CheckedHouse(CheckedHouse),
     /// Active grants and withholds in the room.
     RoomList(Vec<GrantView>),
+    /// All entries, including those that no longer confer authority.
+    History(Vec<HistoryEntry>),
     /// Effective authority for one seat.
     SeatList(EffectiveSeat),
     /// Who settles which class, grouped by one axis.
@@ -424,6 +427,7 @@ impl<'a> App for GrantApp<'a> {
             Outcome::Loaded(_)
             | Outcome::CheckedHouse(_)
             | Outcome::RoomList(_)
+            | Outcome::History(_)
             | Outcome::SeatList(_)
             | Outcome::AuthorityList(_)
             | Outcome::Checked { .. }

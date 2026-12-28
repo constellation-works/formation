@@ -86,6 +86,25 @@ fn grants_from_the_terminal_use_general_without_self_entered_and_sessions_cannot
     assert_eq!(revoked["revoked"], true);
     assert_eq!(revoked["revoked_by"], "general");
 
+    let history = json_of(&home.terminal_cmd(
+        None,
+        &["grant", "list", "--history", "--group", "trial", "--json"],
+    ));
+    let removed = &history["grants"][0];
+    assert_eq!(removed["id"], grant_id);
+    assert_eq!(removed["entered_by"], "general");
+    assert_eq!(removed["revoked_via"], "terminal");
+    assert_eq!(removed["revoked_by"], "general");
+    assert_eq!(history["grants"][1]["revoked_via"], json!(null));
+
+    terminal_refused(
+        &home.terminal_cmd(
+            Some("stranger"),
+            &["grant", "list", "--history", "--group", "trial", "--json"],
+        ),
+        "unauthorized_session",
+    );
+
     let events = home.audit();
     for command in ["grant add", "grant withhold", "grant revoke"] {
         let event = events
@@ -225,6 +244,43 @@ fn the_general_lists_the_grants_a_seat_recorded_and_the_holder_reads_who_relayed
             .any(|body| body.starts_with("general: ") && !body.contains("relayed by")),
         "{bodies:?}"
     );
+}
+
+#[test]
+fn history_preserves_unknown_writers_and_the_standing_grant_migration() {
+    let home = Home::new();
+    home.apply_roster("trial");
+    // No current CLI can issue a positive standing grant. Seed older records.
+    home.sql(
+        "INSERT INTO group_grant
+        (group_id,id,effect,target_kind,target,class,workspace,lifetime,
+         source,entered_at,origin,revoked_at,revoked_by)
+        VALUES ('trial',1,'grant','rank','lieutenant','land','all','standing',
+                'old',100,'house_file',200,'migration'),
+               ('trial',2,'grant','rank','lieutenant','ship','all','day',
+                'old',100,'room',200,NULL),
+               ('trial',3,'grant','rank','lieutenant','land','all','standing',
+                'old',100,'house_file',NULL,'orphan');
+         UPDATE group_grant SET entered_by = ' ', revoked_by = '' WHERE id = 2;",
+    );
+    let history = json_of(&home.terminal_cmd(
+        None,
+        &["grant", "list", "--history", "--group", "trial", "--json"],
+    ));
+    let rows = history["grants"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0]["entered_via"], "unknown");
+    assert_eq!(rows[0]["revoked_via"], "migration");
+    assert_eq!(rows[1]["entered_via"], "unknown");
+    assert_eq!(rows[1]["relayed_by"], json!(null));
+    assert_eq!(rows[1]["revoked"], true);
+    assert_eq!(rows[2]["revoked"], false);
+    assert_eq!(rows[2]["revoked_by"], json!(null));
+    assert_eq!(rows[2]["revoked_via"], json!(null));
+    assert_eq!(rows[1]["revoked_via"], "unknown");
+    let active =
+        json_of(&home.terminal_cmd(None, &["grant", "list", "--group", "trial", "--json"]));
+    assert_eq!(active["grants"], json!([]));
 }
 
 #[test]

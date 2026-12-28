@@ -90,7 +90,8 @@ pub(super) fn load_group(
         let before_grants = tx.grants().active()?;
         let before_subjects = tx.rules().subjects()?;
         let before_rules = tx.rules().active()?;
-        let (grants_unchanged, held_grants) = unchanged_grants(&file.entries, &before_grants);
+        let (removed, added) = changed_grants(&file.entries, &before_grants);
+        let grants_unchanged = removed.is_empty() && added.is_empty();
         let (rules_unchanged, held_rules) = unchanged_rules(&file.rules, &before_rules);
         let unstaffed = binding::unstaffed_workspaces(&roster, &file.rules);
         let mut loaded = Loaded {
@@ -99,7 +100,7 @@ pub(super) fn load_group(
             subjects: file.subjects.len(),
             grants: file.entries.len(),
             rules: file.rules.len(),
-            replaced: if grants_unchanged { 0 } else { held_grants },
+            replaced: removed.len(),
             rules_replaced: if rules_unchanged { 0 } else { held_rules },
             unchanged: false,
             notified: Vec::new(),
@@ -124,8 +125,8 @@ pub(super) fn load_group(
 
         if !grants_unchanged {
             tx.grants()
-                .revoke_house(Some(loaded_by.as_str()), now_sec)?;
-            for entry in &file.entries {
+                .retire_house_entries(&removed, &loaded_by, now_sec)?;
+            for entry in added {
                 tx.grants().insert(&NewGrant {
                     effect: entry.effect,
                     target_kind: entry.target_kind,
@@ -203,18 +204,21 @@ pub(super) fn load_group(
     })
 }
 
-/// Returns whether standing withholds match and the count of prior house grant entries.
-fn unchanged_grants(entries: &[Entry], active_grants: &[GrantRecord]) -> (bool, usize) {
-    let mut held_grants: Vec<_> = active_grants
+/// Match full entries once, keeping the original id, writer and precedence of each survivor.
+/// Insert new entries in file order. A duplicate old row cannot consume the same match twice.
+fn changed_grants<'a>(entries: &'a [Entry], active: &[GrantRecord]) -> (Vec<i64>, Vec<&'a Entry>) {
+    let mut wanted: HashSet<_> = entries.iter().map(grant_entry_key).collect();
+    let removed = active
         .iter()
-        .filter(|grant| grant.origin == GrantOrigin::HouseFile)
-        .map(grant_record_key)
+        .filter(|row| row.origin == GrantOrigin::HouseFile)
+        .filter(|row| !wanted.remove(&grant_record_key(row)))
+        .map(|row| row.id)
         .collect();
-    let held_count = held_grants.len();
-    let mut wanted_grants: Vec<_> = entries.iter().map(grant_entry_key).collect();
-    held_grants.sort();
-    wanted_grants.sort();
-    (held_grants == wanted_grants, held_count)
+    let added = entries
+        .iter()
+        .filter(|entry| wanted.remove(&grant_entry_key(entry)))
+        .collect();
+    (removed, added)
 }
 
 /// Returns whether standing house rules match and the count of prior house rules.

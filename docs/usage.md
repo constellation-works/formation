@@ -528,6 +528,7 @@ Every `grant list` form uses the flags below to ask either what is entered or wh
 | Command | What it shows |
 | --- | --- |
 | `formation grant list` | Every active day grant or **withhold** (an explicit removal of authority). A day grant ends when the group closes: a closed group still lists it, but it no longer authorizes |
+| `formation grant list --history` | All stored grants and withholds in ID order, including who recorded each entry and who removed it. Use this view alone, without other list filters |
 | `formation grant list --relayed` | The active entries a seat recorded for you, with that seat under `ENTERED BY` |
 | `formation grant list --seat <seat>` | Briefing view of what one seat settles and what is withheld |
 | `formation grant list --class <class>` | Every seat that settles or is withheld `<class>`, and under which entry |
@@ -567,13 +568,17 @@ In JSON mode an empty result is still a document. Every form writes the diagnost
 
 ### JSON fields for grant lists
 
-Every entry has `relayed_by`: the seat that recorded it for you, or `null` for your own entry and a catalog default.
+The `relayed_by` field names the seat that recorded an entry for you. It is `null` for a terminal entry, a catalog default or an unknown writer.
+
+Use `formation grant list --history --json` to audit a change. Each row in `grants` includes `entered_by`, `entered_at` and `entered_via` for the original entry, plus `revoked`, `revoked_by`, `revoked_at` and `revoked_via` for its removal.
+
+The two `via` fields distinguish `terminal` from `relay`. Missing actors on older records read `unknown`. A migration that retired an old standing grant reads `migration`. For an unrevoked row the removal fields are null and `revoked` is false. Use `grant check` to decide who can act now.
 
 A grant's **recorded** workspace is the one it was entered for (a catalog default has no entry, so it reads the workspace it applies in). Its **effective** workspace is the one the seat settles it in. The three forms put these in different JSON fields:
 
 | Form | Entries | Entry `workspace` | Other workspace fields |
 | --- | --- | --- | --- |
-| No option (`formation grant list`) | `grants` | Recorded | None |
+| No option or `--history` | `grants` | Recorded | None |
 | Seat only (`--seat <seat>`, with no other option) | `settles` and `withheld` | Effective | Top-level `workspace`: the seat's roster workspace |
 | Grouped (`--by`, or `--class`, `--workspace`, `--rank` or `--origin`, with or without `--seat`) | `groups[].entries` | Recorded | `applies_in`: effective; `seat_workspace`: the seat's roster workspace |
 
@@ -621,6 +626,8 @@ formation house check < catalog.toml
 formation house load --group <group> < catalog.toml
 formation rule list --seat 0-colonel
 ```
+
+A reload retains each unchanged withhold's ID, writer and time, even if the file reorders or repeats it. Changing its scope, source or limit retires the old entry and adds a new one. The `replaced` count covers only entries removed by this load. Use `grant list --history` to see both sides of the change.
 
 Loading into a closed group refuses with `group_state`.
 `formation house check` remains available because it only checks the catalog offline.

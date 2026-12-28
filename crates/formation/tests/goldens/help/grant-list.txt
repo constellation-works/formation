@@ -1,4 +1,4 @@
-List active group grants, what one seat settles now, or who settles each class
+List group grants, their history or effective authority
 
 Usage: formation grant list [OPTIONS]
 
@@ -11,12 +11,14 @@ Options:
       --rank <RANK>            Only seats of this rank
       --origin <ORIGIN>        Only this layer [possible values: catalog, room, house_file]
       --relayed                Only entries a seat recorded for the general
+      --history                Show who entered and removed grants and withholds
       --json                   Print JSON, whatever $FORMATION_FORMAT says
       --group <NAME|PATH>      Group [default: $FORMATION_GROUP, session's, or sole not closed]
   -h, --help                   Print help
 
 Without a view option, lists every active grant and withhold recorded in the group. `--relayed`
 keeps those a seat recorded for the general, which are that seat's report of the general's words.
+Use `--history` alone to include revoked and replaced entries and see who removed them.
 With `--seat` alone, lists what that seat settles now and where each line came from. The
 colonel settles in `all`.
 With `--by` or a filter (`--class`, `--workspace`, `--rank`, `--origin`), lists what each seat
@@ -31,6 +33,7 @@ settles, with their default holder, unless another filter narrows the view.
 
 Examples:
   formation grant list
+  formation grant list --history
   formation grant list --relayed
   formation grant list --seat 0-colonel --json
   formation grant list --class land

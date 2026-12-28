@@ -336,6 +336,113 @@ fn loading_the_same_file_twice_leaves_one_copy_and_a_changed_file_replaces_house
 }
 
 #[test]
+fn empty_history_only_writes_a_document_in_json_mode() {
+    let (root, group) = setup_group();
+    let args = ["grant", "list", "--history", "--group", &group];
+    let mut json_args = args.to_vec();
+    json_args.push("--json");
+    for (format, output) in [
+        ("auto", run(&root, &args, None)),
+        (
+            "human",
+            run_env(&root, &args, None, &[("FORMATION_FORMAT", "human")]),
+        ),
+        ("json", run(&root, &json_args, None)),
+    ] {
+        assert!(output.status.success(), "{format}: {output:?}");
+        assert_eq!(output.stderr, b"No grant history in this group.\n");
+        if format == "json" {
+            let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(doc, json!({"grants": []}));
+        } else {
+            assert!(output.stdout.is_empty(), "{format}: {output:?}");
+        }
+    }
+}
+
+/// A changed catalog is a diff. A later loader must not take credit for a carried row.
+#[cfg(unix)]
+#[test]
+fn history_distinguishes_a_terminal_writer_from_the_seat_removing_a_withhold() {
+    let (root, group) = setup_group();
+    let terminal_load = || {
+        let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+        command
+            .env("FORMATION_HOME", home(&root))
+            .args(["house", "load", "--group", &group]);
+        let loaded = support::on_terminal_with_input(
+            command,
+            root.path(),
+            &serde_json::to_vec(&file()).unwrap(),
+        );
+        assert!(loaded.status.success(), "{}", loaded.stderr);
+    };
+    terminal_load();
+    let before = grants(&root, &group);
+    assert_eq!(before[0]["entered_by"], "general");
+
+    let mut changed = file();
+    changed["grants"][1]["workspace"] = json!("orbit");
+    let carried = changed["grants"][0].clone();
+    changed["grants"].as_array_mut().unwrap().push(carried);
+    let result = load_ok(&root, &group, &changed);
+    assert_eq!(result["replaced"], 1);
+    assert!(
+        !result["notified"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("0-colonel"))
+    );
+    let active = grants(&root, &group);
+    assert_eq!(active.len(), 2);
+    assert_eq!(active[0], before[0]);
+    assert_eq!(active[1]["entered_by"], "0-colonel");
+    assert_eq!(active[1]["workspace"], "orbit");
+    let history = ok_json(
+        &root,
+        &["grant", "list", "--history", "--group", &group, "--json"],
+    );
+    let rows = history["grants"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0]["revoked"], false);
+    assert_eq!(rows[1]["id"], before[1]["id"]);
+    assert_eq!(rows[1]["workspace"], "site");
+    assert_eq!(rows[1]["entered_by"], "general");
+    assert_eq!(rows[1]["entered_via"], "terminal");
+    assert_eq!(rows[1]["revoked_by"], "0-colonel");
+    assert_eq!(rows[1]["revoked_via"], "relay");
+    assert!(rows[1]["revoked_at"].is_string());
+    assert_eq!(rows[2]["id"], active[1]["id"]);
+    assert_eq!(rows[2]["entered_via"], "relay");
+    let text = ok_text(&root, &["grant", "list", "--history", "--group", &group]);
+    assert!(
+        text.contains("ENTERED BY") && text.contains("REVOKED BY"),
+        "{text}"
+    );
+    assert!(
+        text.lines().any(
+            |line| ["site", "land", "general (terminal)", "0-colonel (relay)"]
+                .iter()
+                .all(|part| line.contains(part))
+        ),
+        "{text}"
+    );
+
+    terminal_load();
+    let restored = ok_json(
+        &root,
+        &["grant", "list", "--history", "--group", &group, "--json"],
+    );
+    let rows = restored["grants"].as_array().unwrap();
+    assert_eq!(rows.len(), 4);
+    assert_eq!(rows[0]["revoked"], false);
+    assert_eq!(rows[2]["entered_by"], "0-colonel");
+    assert_eq!(rows[2]["revoked_by"], "general");
+    assert_eq!(rows[2]["revoked_via"], "terminal");
+    assert_eq!(rows[3]["entered_via"], "terminal");
+}
+
+#[test]
 fn a_file_the_rules_refuse_changes_nothing() {
     let (root, group) = setup_group();
     load_ok(&root, &group, &file());

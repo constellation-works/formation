@@ -7,11 +7,12 @@ use std::process::ExitCode;
 
 use crate::output;
 
-/// List active group grants, what one seat settles now, or who settles each class.
+/// List group grants, their history or effective authority.
 #[derive(Args)]
 #[command(after_help = "\
 Without a view option, lists every active grant and withhold recorded in the group. `--relayed`
 keeps those a seat recorded for the general, which are that seat's report of the general's words.
+Use `--history` alone to include revoked and replaced entries and see who removed them.
 With `--seat` alone, lists what that seat settles now and where each line came from. The
 colonel settles in `all`.
 With `--by` or a filter (`--class`, `--workspace`, `--rank`, `--origin`), lists what each seat
@@ -26,6 +27,7 @@ settles, with their default holder, unless another filter narrows the view.
 
 Examples:
   formation grant list
+  formation grant list --history
   formation grant list --relayed
   formation grant list --seat 0-colonel --json
   formation grant list --class land
@@ -54,6 +56,12 @@ pub(super) struct List {
     /// Only entries a seat recorded for the general.
     #[arg(long, conflicts_with_all = ["seat", "by", "class", "workspace", "rank", "origin"])]
     relayed: bool,
+    /// Show who entered and removed grants and withholds.
+    #[arg(
+        long,
+        conflicts_with_all = ["seat", "by", "class", "workspace", "rank", "origin", "relayed"]
+    )]
+    history: bool,
     /// Print JSON, whatever $FORMATION_FORMAT says.
     #[arg(long)]
     pub(super) json: bool,
@@ -109,6 +117,7 @@ pub(super) fn run(env: &Env, args: List, mode: output::Mode) -> ExitCode {
         rank: args.rank,
         origin: args.origin.map(GrantOrigin::from),
         relayed: args.relayed,
+        history: args.history,
     };
     grant::exec(env, grant::Command::List { query }, |result| match result {
         Ok(grant::Outcome::RoomList(grants)) => output::grant_group_list(&grants, mode),
