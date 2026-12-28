@@ -269,15 +269,7 @@ pub(super) fn run(ctx: &Ctx<'_>, request: CloseRequest) -> Result<ClosedGroup, E
         .map(|caller| snapshot.session_route(caller))
         .transpose()?
         .flatten();
-    let access = match bound.as_ref() {
-        None => ArtifactAccess::Operator,
-        Some(seat) => ArtifactAccess::VerifiedSeat {
-            group_id: &id,
-            seat_id: &seat.name,
-            occupant_generation: seat.generation,
-            session_id: session.as_ref(),
-        },
-    };
+    let access = reader_access(&id, bound.as_ref(), session.as_ref());
     let colonels = group
         .roster()
         .seats()?
@@ -593,7 +585,8 @@ fn local_review(group: &GroupSnapshot<'_>, actor: &str, now: i64) -> Result<Revi
     for gap in handoff::coverage(group, &units, &review.reports, true)? {
         review.gaps.push(Gap::new(gap.id, gap.message));
     }
-    duty_evidence(group, &seats, &mut review, false)?;
+    // Close verifies the bytes of every collected record itself.
+    duty_evidence(group, &seats, &mut review, false, &|_| true)?;
     Ok(review)
 }
 
@@ -602,6 +595,7 @@ fn duty_evidence(
     seats: &[formation_store::contract::GroupSeatState],
     review: &mut Review,
     include_unjoined: bool,
+    retained: &dyn Fn(&ArtifactRecord) -> bool,
 ) -> Result<(), Error> {
     let Some(pin) = group.pinned_duty()? else {
         review
@@ -666,16 +660,25 @@ fn duty_evidence(
             let verified = latest
                 .filter(|event| event.action == Action::Verify)
                 .and_then(|event| event.artifact.as_deref());
-            if let Some(key) = verified
-                && let Some(record) = group.artifacts().get(&artifact_id(key)?)?
-            {
-                review.evidence.push(record);
-            } else {
-                review.gaps.push(Gap::new(
-                    format!("duty/{}/{phase}", seat.name),
-                    format!("{} {phase} duty lacks current verified evidence", seat.name),
-                ));
-            }
+            let record = match verified {
+                Some(key) => group.artifacts().get(&artifact_id(key)?)?,
+                None => None,
+            };
+            let problem = match record {
+                Some(record) if retained(&record) => {
+                    review.evidence.push(record);
+                    continue;
+                }
+                Some(record) => format!(
+                    "evidence {}/{} is unavailable or failed integrity checks",
+                    record.group_id, record.artifact_id
+                ),
+                None => "lacks current verified evidence".into(),
+            };
+            review.gaps.push(Gap::new(
+                format!("duty/{}/{phase}", seat.name),
+                format!("{} {phase} duty {problem}", seat.name),
+            ));
         }
     }
     Ok(())
@@ -690,12 +693,81 @@ pub(in crate::app) fn duty_gaps(
         evidence: Vec::new(),
         reports: Vec::new(),
     };
-    duty_evidence(group, &group.seats().list()?, &mut review, include_unjoined)?;
+    duty_evidence(
+        group,
+        &group.seats().list()?,
+        &mut review,
+        include_unjoined,
+        &|_| true,
+    )?;
+    Ok(review.gaps.iter().map(describe).collect())
+}
+
+/// Closing duty gaps for a suspended group, counting verified evidence only while its retained
+/// bytes still verify for the suspending caller.
+pub(super) fn closing_duty_gaps(
+    store: &HomeStore,
+    id: &formation_store::GroupId,
+    session: Option<&SessionId>,
+) -> Result<Vec<String>, Error> {
+    let snapshot = store.read()?;
+    let group = snapshot.group(id)?;
+    let bound = session
+        .map(|caller| snapshot.session_route(caller))
+        .transpose()?
+        .flatten();
+    let access = reader_access(id, bound.as_ref(), session);
+    let mut review = Review {
+        gaps: Vec::new(),
+        evidence: Vec::new(),
+        reports: Vec::new(),
+    };
+    duty_evidence(
+        &group,
+        &group.seats().list()?,
+        &mut review,
+        false,
+        &|record| verified_record(store, record, access).is_some(),
+    )?;
     Ok(review
         .gaps
-        .into_iter()
-        .map(|gap| format!("{} ({})", gap.id, gap.message))
+        .iter()
+        .filter(|gap| gap.id == "duty-pin" || gap.id.ends_with("/closing"))
+        .map(describe)
         .collect())
+}
+
+fn reader_access<'a>(
+    id: &'a formation_store::GroupId,
+    bound: Option<&'a GroupSeatState>,
+    session: Option<&'a SessionId>,
+) -> ArtifactAccess<'a> {
+    match bound {
+        None => ArtifactAccess::Operator,
+        Some(seat) => ArtifactAccess::VerifiedSeat {
+            group_id: id,
+            seat_id: &seat.name,
+            occupant_generation: seat.generation,
+            session_id: session,
+        },
+    }
+}
+
+/// The stored record, when its retained bytes still verify as `record` describes them.
+fn verified_record(
+    store: &HomeStore,
+    record: &ArtifactRecord,
+    access: ArtifactAccess<'_>,
+) -> Option<ArtifactRecord> {
+    store
+        .verify_artifact(&record.group_id, &record.artifact_id, access)
+        .ok()
+        .filter(|result| result.record == *record && result.verified_sha256.is_some())
+        .map(|result| result.record)
+}
+
+fn describe(gap: &Gap) -> String {
+    format!("{} ({})", gap.id, gap.message)
 }
 
 /// Who confirmed that outside writers are quiet, when and for which revision, from the stored
@@ -780,11 +852,9 @@ fn verify_evidence(
         if !seen.insert((record.group_id.to_string(), record.artifact_id.to_string())) {
             continue;
         }
-        match store.verify_artifact(&record.group_id, &record.artifact_id, access) {
-            Ok(result) if result.record == *record && result.verified_sha256.is_some() => {
-                verified.push(result.record);
-            }
-            _ => gaps.push(Gap::new(
+        match verified_record(store, record, access) {
+            Some(record) => verified.push(record),
+            None => gaps.push(Gap::new(
                 format!("evidence/{}/{}", record.group_id, record.artifact_id),
                 "required duty evidence is unavailable or failed integrity checks",
             )),
@@ -861,7 +931,6 @@ fn close_reason(
     gaps: &[Gap],
     handoffs: &[Handoff],
 ) -> Result<String, Error> {
-    let describe = |gap: &Gap| format!("{} ({})", gap.id, gap.message);
     if let Some(reason) = incomplete {
         if reason.trim().is_empty() || reason.len() > 2048 || handoffs.is_empty() {
             return Err(refusal(

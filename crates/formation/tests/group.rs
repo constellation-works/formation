@@ -9608,3 +9608,92 @@ fn duty_gaps_are_visible_before_and_during_close() {
         );
     }
 }
+
+#[test]
+fn suspend_checks_retained_closing_duty_bytes() {
+    let home = Home::new();
+    home.write_duty(b"[duty.global]\n[duty.lieutenant]\nclosing=\"Finish work\"\n");
+    home.open("duty-closing-bytes", PLAN);
+    home.join("0-colonel", OPENING);
+    home.join("orbit-lt", LIEUTENANT);
+    let proof = home.root.path().join("closing-evidence.txt");
+    std::fs::write(&proof, b"finished").unwrap();
+    let mut duty = vec![
+        "duty",
+        "report",
+        "orbit-lt",
+        "--group",
+        "g-23",
+        "--phase",
+        "closing",
+        "--generation",
+        "1",
+        "--reason",
+        "finished",
+        "--json",
+    ];
+    duty.extend(["--evidence-file", proof.to_str().unwrap()]);
+    let report = home.ok_as(Some(LIEUTENANT), &duty, b"");
+    duty[1] = "verify";
+    duty.truncate(duty.len() - 2);
+    home.ok_as(Some(OPENING), &duty, b"");
+
+    let artifact = report["artifact"].as_str().unwrap();
+    let stored = home
+        .path()
+        .join("groups/g-23/artifacts")
+        .join(artifact)
+        .join("closing-evidence.txt");
+    let gap = format!(
+        "duty/orbit-lt/closing (orbit-lt closing duty evidence g-23/{artifact} is unavailable \
+         or failed integrity checks)"
+    );
+    let suspend = |session, revision: &str, json: bool| {
+        let mut args = vec![
+            "group",
+            "update",
+            "g-23",
+            "--revision",
+            revision,
+            "--suspend",
+        ];
+        if json {
+            args.push("--json");
+        }
+        let out = home.run_as(session, &args, b"");
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let resume = |revision: &str| {
+        home.ok(
+            &[
+                "group",
+                "update",
+                "g-23",
+                "--revision",
+                revision,
+                "--resume",
+                "--json",
+            ],
+            b"",
+        );
+    };
+
+    let intact: Value = serde_json::from_str(&suspend(Some(OPENING), "1", true)).unwrap();
+    assert!(intact.get("closing_duty_gaps").is_none(), "{intact}");
+    resume("2");
+
+    std::fs::remove_file(&stored).unwrap();
+    let missing: Value = serde_json::from_str(&suspend(Some(OPENING), "3", true)).unwrap();
+    assert_eq!(missing["closing_duty_gaps"], json!([gap]));
+    assert_eq!(missing["status"], "suspended");
+    resume("4");
+    let text = suspend(None, "5", false);
+    assert!(text.contains(&format!("closing gap  {gap}\n")), "{text}");
+    resume("6");
+
+    std::fs::write(&stored, b"tampered").unwrap();
+    std::fs::set_permissions(&stored, std::fs::Permissions::from_mode(0o400)).unwrap();
+    let tampered: Value = serde_json::from_str(&suspend(None, "7", true)).unwrap();
+    assert_eq!(tampered["closing_duty_gaps"], json!([gap]));
+}
