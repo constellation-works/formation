@@ -80,7 +80,11 @@ Who repairs a red or conflicting pull request depends on who opened it.
 
 - You hold `ship` and `land` for your repository by default. [Check](authority.md#check-before-you-settle) before you use them, since the general may have limited them.
 - Read the whole diff. Confirm it weakens no check and that required checks passed on the exact commit.
-- In a landing request, name the held files the pull request touches from a comparison, never from memory: run `git diff --name-only <base> <head>`, intersect the result with the hold's path list, and name every held file in the intersection (or say the intersection is empty). Name the exact `<base>` and `<head>` you compared.
+- In a landing request, name the held files the pull request touches from a comparison, never from memory. Let `<base>` be the target branch commit and `<head>` the exact pull request head. Compare the merge base of those commits with the pull request head:
+  ```sh
+  git diff --no-renames --name-only "$(git merge-base <base> <head>)" <head>
+  ```
+  This lists pull request changes since the branch point, including both old and new paths for renamed or moved files. It does not count changes made only on the target branch after the branch point. Intersect the result with the hold's path list and name every held file in the intersection (or say the intersection is empty). Name the exact `<base>` and `<head>` commit IDs you compared.
 - A review names the exact head it read. A later commit needs a new look.
 - After a re-merge onto a moved base, a reviewer compares against the merge commit's actual base parent, not a base named in mail or in an earlier request, which may be older than that parent. Use `git show --remerge-diff <merge>` to see hand-made resolutions, and `git patch-id --stable` per file to confirm work the merge left unchanged carries the same patch as before the merge.
 - Never review your own change. Ask the colonel for a major when the risk is high or the house rules call for a review.
