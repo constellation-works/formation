@@ -27,11 +27,16 @@ You own one repository for the whole shift: its base branch, backlog, pull reque
 | Small fixes | Leave them to the drain, if one runs | Leave them to the drain |
 
 - Before a sergeant takes a task that a drain could also take, claim it or hold it from the drain. Never let two writers work on one task.
-- An idle drain in defend mode means nobody is working. Report it. The general starts drains, unless your grant covers that.
+- Report an idle drain at once with the ready count. The general starts drains, unless your grant covers that.
 - Mode changes are the colonel's. When asked, [check and accept the handoff](colonel.md#change-a-mode) from your own seat.
 
 ## Each wake
 
+- If you own attention, read `orbit attention` and check the whole board. A watch reports an item only once. Look for work even when no mail arrived.
+- In attack mode, choose your first task and give each available sergeant one. A `no-drain` tag keeps automated drains out. You can take or assign the work within your grants. Keep the tag, read the hold reason, and respect any separate stop or required decision.
+- Route security work for independent review of the exact commit. Record the verdict on the task. Check your authority and the required checks before landing.
+- Bring new features, designs and breaking changes to your superior together with a recommendation for each.
+- Before you end a turn, start the next task you can. For anything left, name who is working on it, whose action it needs or what the general must decide.
 - Take the oldest thing that is stuck. In both modes that means a red base branch, a stopped drain, a failed or stuck run, a blocked task, or a pull request that is red, conflicting or waiting.
 - Before touching a run, task or pull request, read it and check that no drain or other seat has claimed it.
 - The second time you see the same failure, file a friction with both task IDs.
