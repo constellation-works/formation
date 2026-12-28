@@ -264,7 +264,13 @@ impl<'a> LeasedWait<'a> {
 
     fn turn(&mut self) -> Result<Turn, Error> {
         let Some(check) = self.check()? else {
-            self.guard.release()?;
+            // The wait has already ended. An upgrade during release leaves the lease
+            // to expire, but must not wake a session that no longer holds it.
+            if let Err(error) = self.guard.release()
+                && error.kind() != Kind::Incompatible
+            {
+                return Err(error);
+            }
             return Ok(Turn::Finish(None));
         };
         if check.pending || check.expiring {
@@ -420,6 +426,8 @@ fn wait_leased(
             Some(Ok(outcome)) => return Ok(outcome),
             // The claim read this database, so only a newer build can have made it unreadable.
             Some(Err(error)) if error.kind() == Kind::Incompatible => {
+                // The old build cannot release this lease, including on drop.
+                wait.guard.disarm();
                 return Ok(wait.finish_updated());
             }
             Some(Err(error)) => return Err(error),
