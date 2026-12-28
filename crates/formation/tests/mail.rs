@@ -844,12 +844,13 @@ fn join_resolves_scribe_seats_and_refuses_missing_or_ambiguous_results() {
         cmd
     };
     fixture(
-        r#"{"items":[{"id":"closed","closed":"yesterday","seats":[{"name":"old","transcripts":["session-one"]}]},{"id":"shift","closed":null,"seats":[{"name":"captain","transcripts":["session-one"]}]}]}"#,
+        r#"{"items":[{"id":"trial","closed":"yesterday","seats":[{"name":"old","transcripts":["session-one"]}]},{"id":"shift","closed":null,"seats":[{"name":"captain","transcripts":["session-one"]}]}]}"#,
     );
     assert_eq!(run_ok(&mut join())["seat"], "captain");
     assert!(in_group(&home, "shift", "captain"));
+    assert!(!in_group(&home, "trial", "old"));
     fixture(
-        r#"{"items":[{"id":"closed","closed":"yesterday","seats":[{"name":"old","transcripts":["session-one"]}]}]}"#,
+        r#"{"items":[{"id":"shift","closed":"yesterday","seats":[{"name":"old","transcripts":["session-one"]}]}]}"#,
     );
     expect_refusal(
         &join().output().unwrap(),
@@ -902,7 +903,7 @@ fn join_resolves_scribe_seats_and_refuses_missing_or_ambiguous_results() {
 fn unnamed_join_resolves_only_eligible_scribe_memberships() {
     use std::os::unix::fs::PermissionsExt;
 
-    for (selected, multiple) in [(true, false), (false, false), (false, true)] {
+    for (selected, multiple) in [(true, false), (true, true), (false, false), (false, true)] {
         let root = TempRoot::new("FORMATION").unwrap();
         let home = root.path().join("formation-home");
         bare_group::linked(&home, "trial");
@@ -924,7 +925,7 @@ fn unnamed_join_resolves_only_eligible_scribe_memberships() {
             join.args(["--group", "trial"]);
         }
         let output = SpawnedChild::spawn(&mut join).wait_within(support::CHILD_DEADLINE);
-        if multiple {
+        if multiple && !selected {
             expect_refusal(&output, "ambiguous_scribe_seat", Some("trial/chief"));
             expect_refusal(&output, "ambiguous_scribe_seat", Some("shift/captain"));
             assert!(!in_group(&home, "trial", "chief"));
@@ -934,6 +935,7 @@ fn unnamed_join_resolves_only_eligible_scribe_memberships() {
             assert_eq!(result["group"], "trial");
             assert_eq!(result["seat"], "chief");
             assert!(in_group(&home, "trial", "chief"));
+            assert!(!in_group(&home, "shift", "captain"));
         }
     }
 }
