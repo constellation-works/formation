@@ -43,7 +43,8 @@ pub(crate) fn legacy_unit_list(
     if code == ExitCode::SUCCESS {
         let _ = writeln!(
             io::stderr().lock(),
-            "warning: unit list will change in a later release. Use unit kinds for definitions \
+            "warning: only after this warning ships in a published release can the general \
+             separately approve a unit list default cutover. Use unit kinds for definitions \
              or unit list --deployed for group instances."
         );
     }

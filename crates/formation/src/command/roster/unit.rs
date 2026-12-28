@@ -179,7 +179,9 @@ struct Kinds {
 #[derive(Args)]
 #[command(after_help = "\
 Use unit kinds for offline definitions. Bare unit list still prints definitions but warns
-on stderr because a later release will switch it to deployed units.
+on stderr. Only after this warning ships in a published release can the general separately
+approve a default cutover. --group applies only to unit list --deployed; bare unit list
+rejects it.
 
 Example:
   formation unit list --deployed --group g-23 --json")]
