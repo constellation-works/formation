@@ -821,6 +821,187 @@ esac
     assert!(in_group(&home, "g-5", "captain"));
 }
 
+/// The negotiated wire form and the number of Scribe calls are both observable.
+#[cfg(unix)]
+#[test]
+fn linked_join_negotiates_once_and_never_replays_a_write() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.path().join("formation-home");
+    bare_group::linked(&home, "trial");
+    let chief = formation_store::RosterSeat {
+        name: "chief".to_owned(),
+        role: "colonel".to_owned(),
+        model: Some("astra".to_owned()),
+        workspace: None,
+        workspaces: Vec::new(),
+        reports_to: None,
+        effort: None,
+        record: None,
+    };
+    formation_store::HomeStore::open(&home)
+        .unwrap()
+        .write_group(&formation_store::GroupId::try_new("trial").unwrap(), |tx| {
+            tx.roster()
+                .apply_seats(&[chief], 2, Some("chief"), Some(2))?;
+            Ok(())
+        })
+        .unwrap();
+    let bin = root.path().join("scribe-bin");
+    std::fs::create_dir(&bin).unwrap();
+    let script = bin.join("scribe");
+    std::fs::write(
+        &script,
+        r#"#!/bin/sh
+printf '%s|%s\n' "$CODEX_THREAD_ID" "$*" >> "$PATH/calls"
+[ -z "$UNRELATED_SETTING$ANTIGRAVITY_CONVERSATION_ID" ] || exit 8
+case "$*" in
+  "group show --json -- trial") IFS= read -r reply < "$PATH/show"; printf '%s\n' "$reply" ;;
+  *"group join "*)
+    [ "$CODEX_THREAD_ID" != "refused" ] || exit 1
+    printf '%s\n' "$CODEX_THREAD_ID" >> "$PATH/writes" ;;
+  *) exit 9 ;;
+esac
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let join = |session: &str| {
+        let output = SpawnedChild::spawn(
+            formation_with_home(&root, &home)
+                .env("PATH", &bin)
+                .env("CODEX_THREAD_ID", session)
+                .env("ANTIGRAVITY_CONVERSATION_ID", "other")
+                .env("UNRELATED_SETTING", "fixture")
+                .args(["mail", "join", "chief", "--group", "trial"]),
+        )
+        .wait_within(support::CHILD_DEADLINE);
+        ok(&output)
+    };
+    let legacy = "--as=chief --author=astra --role=colonel";
+    let short = "--author=astra";
+    let cases = [
+        ("legacy", r#""seats":[]"#, "joined", Some(legacy)),
+        (
+            "false",
+            r#""seatless_join":false,"seats":[]"#,
+            "joined",
+            Some(legacy),
+        ),
+        (
+            "short",
+            r#""seatless_join":true,"seats":[]"#,
+            "joined",
+            Some(short),
+        ),
+        (
+            "refused",
+            r#""seatless_join":true,"seats":[]"#,
+            "unconfirmed",
+            Some(short),
+        ),
+        (
+            "legacy-held",
+            r#""seats":[{"name":"chief","transcripts":["legacy-held"]}]"#,
+            "unchanged",
+            None,
+        ),
+        (
+            "active",
+            r#""seatless_join":true,"seats":[],"memberships":[{"session":"active","active":true,"label":"placeholder"}]"#,
+            "unchanged",
+            None,
+        ),
+        (
+            "ended",
+            r#""seatless_join":true,"seats":[{"name":"chief","transcripts":["ended"]}],"memberships":[{"session":"ended","active":false}]"#,
+            "joined",
+            Some(short),
+        ),
+        (
+            "empty",
+            r#""seatless_join":true,"seats":[{"name":"chief","transcripts":["empty"]}],"memberships":[]"#,
+            "joined",
+            Some(short),
+        ),
+        (
+            "other",
+            r#""seatless_join":true,"seats":[],"memberships":[{"session":"other-long","active":true}]"#,
+            "joined",
+            Some(short),
+        ),
+        (
+            "current",
+            r#""seatless_join":true,"seats":[{"name":"placeholder","transcripts":["past","current"]}]"#,
+            "unchanged",
+            None,
+        ),
+        (
+            "prior",
+            r#""seatless_join":true,"seats":[{"name":"chief","transcripts":["prior","later"]}]"#,
+            "joined",
+            Some(short),
+        ),
+    ];
+    let calls = bin.join("calls");
+    for (session, fields, status, flags) in cases {
+        let show = format!(r#"{{"id":"trial","closed":null,{fields}}}"#);
+        std::fs::write(bin.join("show"), show).unwrap();
+        std::fs::write(&calls, "").unwrap();
+        let first = join(session);
+        assert_eq!(first["scribe"], status, "{session}: {first}");
+        assert_eq!(first["seat"], "chief");
+        let mut expected = "|group show --json -- trial\n".to_owned();
+        if let Some(flags) = flags {
+            expected.push_str(&format!(
+                "{session}|--provider codex group join {flags} -- trial\n"
+            ));
+        }
+        assert_eq!(
+            std::fs::read_to_string(&calls).unwrap(),
+            expected,
+            "{session}"
+        );
+        if matches!(session, "short" | "refused" | "active") {
+            let writes = std::fs::read(bin.join("writes")).unwrap();
+            let repeat = join(session);
+            assert_eq!(repeat["generation"], first["generation"]);
+            assert_eq!(repeat["scribe"], "unchanged");
+            assert_eq!(std::fs::read_to_string(&calls).unwrap(), expected);
+            assert_eq!(std::fs::read(bin.join("writes")).unwrap(), writes);
+        }
+    }
+    for (index, show) in [
+        "not json",
+        r#"["trial",null,[],true]"#,
+        r#"{"id":"trial","closed":null,"seats":[["name",["prior"]]],"seatless_join":true}"#,
+        r#"{"id":"trial","closed":null,"seats":[],"seatless_join":true,"memberships":[["a",true]]}"#,
+        r#"{"id":"trial-long","closed":null,"seats":[],"seatless_join":true}"#,
+        r#"{"id":"trial","closed":"yesterday","seats":[],"seatless_join":true}"#,
+        r#"{"id":"trial","seats":[],"seatless_join":true}"#,
+        r#"{"id":"trial","closed":null,"seatless_join":true}"#,
+        r#"{"id":"trial","closed":null,"seats":[],"seatless_join":null}"#,
+        r#"{"id":"trial","closed":null,"seats":[],"seatless_join":"true"}"#,
+        r#"{"id":"trial","closed":null,"seats":[],"seatless_join":1}"#,
+        r#"{"id":"trial","closed":null,"seats":[],"seatless_join":true,"memberships":null}"#,
+        r#"{"id":"trial","closed":null,"seats":[],"seatless_join":true,"memberships":[{"session":"","active":true}]}"#,
+        r#"{"id":"trial","closed":null,"seats":[],"seatless_join":true,"memberships":[{"session":"a","active":"true"}]}"#,
+        r#"{"id":"trial","closed":null,"seats":[],"seatless_join":true,"memberships":[{"active":true}]}"#,
+        r#"{"id":"trial","closed":null,"seats":[{"name":"label","transcripts":[""]}],"seatless_join":true}"#,
+        r#"{"id":"trial","closed":null,"seats":[],"seatless_join":true,"memberships":[{"session":"a"}]}"#,
+        r#"{"id":"trial","closed":null,"seats":[],"seatless_join":true,"memberships":[{"session":null,"active":true}]}"#,
+        r#"{"id":"trial","closed":null,"seats":[],"seatless_join":true,"seatless_join":false}"#,
+    ].iter().enumerate() {
+        std::fs::write(bin.join("show"), show).unwrap();
+        std::fs::write(&calls, "").unwrap();
+        let result = join(&format!("bad-{index}"));
+        assert_eq!(result["scribe"], "unconfirmed", "{show}");
+        assert_eq!(std::fs::read_to_string(&calls).unwrap(), "|group show --json -- trial\n");
+        assert!(in_group(&home, "trial", "chief"));
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn join_resolves_scribe_seats_and_refuses_missing_or_ambiguous_results() {
@@ -841,28 +1022,42 @@ fn join_resolves_scribe_seats_and_refuses_missing_or_ambiguous_results() {
         cmd.env("PATH", &bin)
             .env("CLAUDE_CODE_SESSION_ID", "session-one")
             .args(["mail", "join"]);
-        cmd
+        SpawnedChild::spawn(&mut cmd).wait_within(support::CHILD_DEADLINE)
     };
+    let placeholder = r#"{"id":"trial","closed":null,"seatless_join":true,
+        "memberships":[{"label":"chief","session":"session-one","active":true}],
+        "seats":[{"name":"placeholder","transcripts":["session-one"]}]}"#;
+    fixture(r#"{"items":[["trial",null,[{"name":"chief","transcripts":["session-one"]}]]]}"#);
+    expect_refusal(&join(), "scribe_unavailable", None);
+    fixture(&format!(r#"{{"items":[{placeholder}]}}"#));
+    expect_refusal(&join(), "no_scribe_seat", None);
+    assert!(!in_group(&home, "trial", "placeholder"));
+    assert!(!in_group(&home, "trial", "chief"));
+    fixture(&format!(
+        r#"{{"items":[{}]}}"#,
+        placeholder.replacen("true", "null", 1)
+    ));
+    expect_refusal(&join(), "scribe_unavailable", None);
+    let named = r#"{"id":"shift","closed":null,"seatless_join":false,
+        "seats":[{"name":"captain","transcripts":["session-one"]}]}"#;
+    fixture(&format!(r#"{{"items":[{placeholder},{named}]}}"#));
+    assert_eq!(ok(&join())["seat"], "captain");
     fixture(
         r#"{"items":[{"id":"trial","closed":"yesterday","seats":[{"name":"old","transcripts":["session-one"]}]},{"id":"shift","closed":null,"seats":[{"name":"captain","transcripts":["session-one"]}]}]}"#,
     );
-    assert_eq!(run_ok(&mut join())["seat"], "captain");
+    assert_eq!(ok(&join())["seat"], "captain");
     assert!(in_group(&home, "shift", "captain"));
     assert!(!in_group(&home, "trial", "old"));
     fixture(
         r#"{"items":[{"id":"shift","closed":"yesterday","seats":[{"name":"old","transcripts":["session-one"]}]}]}"#,
     );
-    expect_refusal(
-        &join().output().unwrap(),
-        "no_scribe_seat",
-        Some("pass the seat"),
-    );
+    expect_refusal(&join(), "no_scribe_seat", Some("pass the seat"));
     fixture(
         r#"{"items":[{"id":"one","closed":null,"seats":[{"name":"chief","transcripts":["session-one"]}]},{"id":"two","closed":null,"seats":[{"name":"captain","transcripts":["session-one"]}]}]}"#,
     );
-    expect_refusal(&join().output().unwrap(), "no_scribe_seat", None);
+    expect_refusal(&join(), "no_scribe_seat", None);
     std::fs::write(&scribe, "#!/bin/sh\nprintf 'failed\\nmore' >&2\nexit 1\n").unwrap();
-    let failed = join().output().unwrap();
+    let failed = join();
     expect_refusal(
         &failed,
         "scribe_unavailable",
@@ -871,9 +1066,9 @@ fn join_resolves_scribe_seats_and_refuses_missing_or_ambiguous_results() {
     let message = refusal_message(&failed, "scribe_unavailable");
     assert!(message.contains("failed"), "{message}");
     fixture("not json");
-    expect_refusal(&join().output().unwrap(), "scribe_unavailable", None);
+    expect_refusal(&join(), "scribe_unavailable", None);
     std::fs::remove_file(&scribe).unwrap();
-    let missing = join().output().unwrap();
+    let missing = join();
     expect_refusal(
         &missing,
         "scribe_unavailable",

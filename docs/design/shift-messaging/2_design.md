@@ -46,7 +46,28 @@ Mail is kept in the home database, by group. `mail join` opens the caller's mail
 
 `formation mail join <seat> --group <group>` records the session ID and occupant generation. Later calls and hooks find the seat by session ID alone. The opening record's `id_origin` decides whether Scribe is linked. A local group never triggers a Scribe call. An unnamed join can discover the session's existing seat only in a linked group.
 
-For a linked group, a named join commits its Formation binding before any Scribe call. For an eligible join, Formation checks the returned group ID because Scribe accepts prefixes, then checks whether Scribe already has the bound session. If membership is absent, it requests it once with the session's provider, the seat, its rank if known and its model (or provider when unspecified). A host-started join can be eligible to check existing membership. An ordinary repeat by the already-bound session returns `unchanged` without contacting Scribe when the host start is absent or planned. A missing or refusing Scribe leaves the committed Formation binding in place. The result reports the Scribe outcome without printing child diagnostics. Joining lets Scribe save typed messages from the chat. It grants no delivery route.
+A named join commits its Formation binding before contacting Scribe. An ordinary
+repeat by the same session returns `unchanged` without contacting Scribe when
+the host start is absent or planned. A host-started join can still check
+membership. Joining lets Scribe save typed messages from the chat. Formation
+alone assigns seats and ranks. Membership grants no delivery route.
+
+For an eligible join, read `scribe group show --json -- <full-id>` once. Require
+the exact `id`, `closed: null` and a `seats` array. Scribe accepts prefixes on
+reads. A mismatch, closed group or malformed response stops the request.
+
+| Signal on the group | When the session already belongs | Labels sent on join |
+| --- | --- | --- |
+| `seatless_join` absent or false | The Formation seat's transcript chain contains this session | Seat and rank if known |
+| `seatless_join: true` with `memberships` | An exact session match has `active: true`. An empty array means none | None |
+| `seatless_join: true` without `memberships` | The session is last in any current transcript chain, regardless of name | None |
+
+Only literal booleans count. A null membership list is malformed. For a missing
+membership, make one join with the selected provider, bound caller, author
+(roster model or provider) and full group ID. Never retry, replace a session
+or fall back to a named call after failure. Failure leaves the Formation binding
+intact and child diagnostics private. Unnamed discovery ignores groups advertising
+seatless joins because their session labels can be placeholders.
 
 - **Checked on 2026-11-25:** in the chief's Claude desktop session, `CLAUDE_CODE_SESSION_ID` held the id that scribe lists for the `0-chief` seat. Hook input carries a `session_id` on both providers; trials 1 and 2 confirm it is the same id.
 - **The name is a label, not proof.** Any process under the account can pass `--as`. A message stays a request and never approval ([session network](../_archived/0-formation/references/network.md#rules), rules 1 and 2).
