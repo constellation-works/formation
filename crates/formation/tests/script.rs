@@ -284,53 +284,99 @@ fn check_dependency_direction_catches_grouped_std_net_import() {
     );
 }
 
-#[test]
-fn check_dependency_direction_catches_a_direct_grant_to_mail_import() {
+/// Runs `scripts/check-dependency-direction.sh` over a throwaway workspace that passes the whole
+/// gate, with `grant` written beside the grant app's entry module.
+fn dependency_direction_over_grant(grant: &[(&str, &str)]) -> std::process::Output {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let script = copy_script("check-dependency-direction.sh", root);
+    let write = |name: &str, text: &str| {
+        let path = root.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
 
-    let grant = root.join("crates/formation-core/src/app/grant");
-    fs::create_dir_all(&grant).unwrap();
-    fs::write(grant.join("mod.rs"), "use crate::app::mail::read_only;\n").unwrap();
+    write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"crates/*\"]\nresolver = \"2\"\n",
+    );
+    let mut lock = String::from("version = 4\n");
+    for name in ["formation", "formation-core", "formation-store"] {
+        lock.push_str(&format!(
+            "\n[[package]]\nname = \"{name}\"\nversion = \"0.1.0\"\n"
+        ));
+        write(
+            &format!("crates/{name}/Cargo.toml"),
+            &format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"),
+        );
+        write(&format!("crates/{name}/src/lib.rs"), "");
+    }
+    write("Cargo.lock", &lock);
 
-    let out = run_script(&script);
-    assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("grant must not import mail"));
+    for module in [
+        "formation-core/src/composition.rs",
+        "formation-core/src/runtime/exec.rs",
+        "formation/src/cli.rs",
+        "formation/src/command/mod.rs",
+        "formation-store/src/store.rs",
+        "formation-store/src/repository/mod.rs",
+        "formation-store/src/contract/mod.rs",
+        "formation-store/src/driver/sqlite/schema/mod.rs",
+    ] {
+        write(&format!("crates/{module}"), "");
+    }
+    for app in ["grant", "mail", "roster"] {
+        write(
+            &format!("crates/formation-core/src/app/{app}/mod.rs"),
+            "fn exec() { crate::runtime::exec::<App>() }\n",
+        );
+    }
+    for (name, text) in grant {
+        write(&format!("crates/formation-core/src/app/grant/{name}"), text);
+    }
+    run_script(&script)
 }
 
 #[test]
-fn check_dependency_direction_catches_a_grouped_grant_to_mail_import() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    let script = copy_script("check-dependency-direction.sh", root);
+fn check_dependency_direction_catches_each_form_of_a_grant_to_mail_import() {
+    let forms = [
+        ("direct.rs", "use crate::app::mail::read_only;\n"),
+        ("grouped.rs", "use crate::app::{mail::SeatStatus};\n"),
+        ("nested.rs", "use crate::{app::{mail::SeatStatus}};\n"),
+        (
+            "multiline.rs",
+            "pub(crate) use crate::{\n    app::{\n        duty, mail as post,\n    },\n};\n",
+        ),
+        ("relative.rs", "use super::{super::{mail::{self}}};\n"),
+    ];
 
-    let grant = root.join("crates/formation-core/src/app/grant");
-    fs::create_dir_all(&grant).unwrap();
-    fs::write(grant.join("mod.rs"), "use crate::app::{mail::read_only};\n").unwrap();
-
-    let out = run_script(&script);
+    let out = dependency_direction_over_grant(&forms);
     assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("grant must not import mail"));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("grant must not import mail"), "{stderr}");
+    for (name, _) in forms {
+        assert!(
+            stderr.contains(&format!("app/grant/{name}:")),
+            "{name} was accepted: {stderr}"
+        );
+    }
 }
 
 #[test]
 fn check_dependency_direction_accepts_the_grant_runtime_legacy_refusal() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    let script = copy_script("check-dependency-direction.sh", root);
-
-    let grant = root.join("crates/formation-core/src/app/grant");
-    fs::create_dir_all(&grant).unwrap();
-    fs::write(
-        grant.join("mod.rs"),
-        "use crate::runtime::legacy_read_only;\n",
-    )
-    .unwrap();
-
-    let out = run_script(&script);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(!stderr.contains("grant must not import mail"), "{stderr}");
+    let out = dependency_direction_over_grant(&[
+        ("plain.rs", "use crate::runtime::legacy_read_only;\n"),
+        // Neither a longer module name nor a rename to `mail` is the mail app.
+        (
+            "nested.rs",
+            "use crate::{\n    app::mail_log,\n    runtime::{legacy_read_only as mail},\n};\n",
+        ),
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 #[test]

@@ -149,8 +149,9 @@ ban() {
 }
 
 # ban_import <path> <prefix> <members_regex> <message>: fail if a grouped
-# `use <prefix>::{ ... }` (single- or multi-line) imports any direct member
-# matching <members_regex> in non-test, non-comment Rust sources.
+# `use` tree (single- or multi-line, nested to any depth) imports a path that
+# starts `<prefix>::<member>`, with <member> matching <members_regex>, in
+# non-test, non-comment Rust sources. Ungrouped paths are `ban`'s.
 ban_import() {
   local target="$1" prefix="$2" members="$3" msg="$4"
   local files=() hits
@@ -158,66 +159,59 @@ ban_import() {
     [[ -n "$f" ]] && files+=("$f")
   done < <(find "$target" -name '*.rs' -not -path '*/tests/*' 2>/dev/null | sort)
   [[ ${#files[@]} -eq 0 ]] && return 0
-  hits=$(awk -v prefix="$prefix" -v members="$members" '
-    FNR == 1 { in_use = 0; depth = 0; skip_next = 0; skip_rest = 0 }
+  hits=$(awk -v banned="^(::)?($prefix)::($members)(::|\$)" '
+    # Add the word just read to the path, unless it renames it (`as x`).
+    function take() {
+      if (word == "as") {
+        renamed = 1
+      } else if (word != "" && !renamed) {
+        path = path word
+        pending = 1
+      }
+      word = ""
+    }
+    # A `,`, `}` or `;` ends a path: test each one once.
+    function leaf() {
+      take()
+      if (grouped && pending && path ~ banned) printf "%s:%d:%s\n", FILENAME, FNR, $0
+      pending = 0
+      renamed = 0
+    }
+    FNR == 1 { in_use = 0 }
     {
       line = $0
       sub(/\/\/.*/, "", line)
       if (!in_use) {
-        if (line ~ "^[[:space:]]*(pub(\\([^)]*\\))?[[:space:]]+)?use[[:space:]]+(::)?" prefix "::\\{") {
-          in_use = 1
-          depth = 0
-          skip_next = 0
-          skip_rest = 0
-          sub("^[[:space:]]*(pub(\\([^)]*\\))?[[:space:]]+)?use[[:space:]]+(::)?" prefix "::", "", line)
-        } else {
-          next
-        }
+        if (!sub(/^[[:space:]]*(pub(\([^)]*\))?[[:space:]]+)?use[[:space:]]+/, "", line)) next
+        in_use = 1
+        grouped = depth = pending = renamed = 0
+        path = word = stem[0] = ""
       }
-      token = ""
-      n = length(line)
-      for (i = 1; i <= n; i++) {
+      line = line " "
+      for (i = 1; i <= length(line); i++) {
         c = substr(line, i, 1)
-        if (c == "{") {
-          if (depth == 1 && token != "" && !skip_next && !skip_rest && token ~ "^(" members ")$") {
-            printf "%s:%d:%s\n", FILENAME, FNR, $0
-          }
-          token = ""
-          depth++
+        if (c ~ /[A-Za-z0-9_]/) {
+          word = word c
+        } else if (c == "{") {
+          take()
+          stem[++depth] = path
+          grouped = 1
+          pending = 0
+        } else if (c == ",") {
+          leaf()
+          path = stem[depth]
         } else if (c == "}") {
-          if (depth == 1 && token != "" && !skip_next && !skip_rest && token ~ "^(" members ")$") {
-            printf "%s:%d:%s\n", FILENAME, FNR, $0
-          }
-          token = ""
+          leaf()
+          path = ""
           depth--
-          if (depth <= 0) {
-            in_use = 0
-            break
-          }
-        } else if (depth == 1 && !skip_rest && c ~ /[A-Za-z0-9_]/) {
-          token = token c
+        } else if (c == ";") {
+          leaf()
+          in_use = 0
+          break
         } else {
-          if (depth == 1 && token != "") {
-            if (!skip_next && !skip_rest && token ~ "^(" members ")$") {
-              printf "%s:%d:%s\n", FILENAME, FNR, $0
-            }
-            if (token == "as") {
-              skip_next = 1
-            } else {
-              skip_next = 0
-            }
-            token = ""
-          }
-          if (depth == 1 && c == ":") {
-            skip_rest = 1
-          } else if (depth == 1 && c == ",") {
-            skip_rest = 0
-            skip_next = 0
-          }
+          take()
+          if (c == ":") path = path c
         }
-      }
-      if (in_use && depth == 1 && token != "" && !skip_next && !skip_rest && token ~ "^(" members ")$") {
-        printf "%s:%d:%s\n", FILENAME, FNR, $0
       }
     }
   ' "${files[@]}" || true)
