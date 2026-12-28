@@ -736,6 +736,30 @@ pub(super) fn apply(ctx: &Ctx<'_>, request: ApplyRequest) -> Result<PlanApplicat
 
 /// Change a group's title, or suspend or resume it.
 pub(super) fn update(ctx: &Ctx<'_>, request: UpdateRequest) -> Result<GroupChangeReport, Error> {
+    update_with(ctx, request, super::close::verify_closing_duties)
+}
+
+#[cfg(test)]
+pub(super) fn update_with_hooks(
+    ctx: &Ctx<'_>,
+    request: UpdateRequest,
+    before_verify: &mut dyn FnMut(&formation_store::contract::ArtifactRecord),
+) -> Result<GroupChangeReport, Error> {
+    update_with(ctx, request, |store, id, session, duties| {
+        super::close::verify_closing_duties_with_hooks(store, id, session, duties, before_verify)
+    })
+}
+
+fn update_with(
+    ctx: &Ctx<'_>,
+    request: UpdateRequest,
+    mut verify_closing: impl FnMut(
+        &HomeStore,
+        &GroupId,
+        Option<&SessionId>,
+        super::close::ClosingDuties,
+    ) -> Vec<String>,
+) -> Result<GroupChangeReport, Error> {
     let id = group_id(&request.group)?;
     let title = match &request.change {
         UpdateChange::Title(Some(title)) => Some(check_title(title)?),
@@ -810,40 +834,44 @@ pub(super) fn update(ctx: &Ctx<'_>, request: UpdateRequest) -> Result<GroupChang
             ),
         }
     })?;
-    let snapshot = store.read()?;
-    let group = snapshot.group(&id)?;
-    let record = group.record();
-    let (suspended_at, suspended_reason) = match &record.lifecycle {
-        GroupLifecycle::Suspended(suspension) => {
-            (rfc3339(suspension.at), suspension.reason.clone())
-        }
-        GroupLifecycle::Active | GroupLifecycle::Closed(_) => (None, None),
+    let (mut report, closing_duties) = {
+        let snapshot = store.read()?;
+        let group = snapshot.group(&id)?;
+        let record = group.record();
+        let (suspended_at, suspended_reason) = match &record.lifecycle {
+            GroupLifecycle::Suspended(suspension) => {
+                (rfc3339(suspension.at), suspension.reason.clone())
+            }
+            GroupLifecycle::Active | GroupLifecycle::Closed(_) => (None, None),
+        };
+        let seats = group.seats().list()?;
+        let joined_seats = seats.iter().filter(|seat| holds_session(seat)).count();
+        let closing_duties = (change == "suspend").then(|| {
+            super::close::select_closing_duties(&snapshot, &group, &seats, session.as_ref())
+        });
+        let report = GroupChangeReport {
+            group: record.id.to_string(),
+            change,
+            revision: record.revision,
+            status: GroupStatus::from_lifecycle(&record.lifecycle),
+            title: record.title.clone(),
+            suspended_at,
+            suspended_reason,
+            agent_seats: group.roster().seats()?.len(),
+            joined_seats,
+            closing_duty_gaps: Vec::new(),
+            grants_authority: false,
+            grants_routes: false,
+        };
+        (report, closing_duties)
     };
-    let joined_seats = group
-        .seats()
-        .list()?
-        .iter()
-        .filter(|seat| holds_session(seat))
-        .count();
-    Ok(GroupChangeReport {
-        group: record.id.to_string(),
-        change,
-        revision: record.revision,
-        status: GroupStatus::from_lifecycle(&record.lifecycle),
-        title: record.title.clone(),
-        suspended_at,
-        suspended_reason,
-        agent_seats: group.roster().seats()?.len(),
-        joined_seats,
-        closing_duty_gaps: if change == "suspend" {
-            super::close::closing_duty_gaps(&store, &id, session.as_ref())
-                .unwrap_or_else(|_| vec!["closing duty gaps unavailable".into()])
-        } else {
-            Vec::new()
-        },
-        grants_authority: false,
-        grants_routes: false,
-    })
+    if let Some(closing_duties) = closing_duties {
+        report.closing_duty_gaps = match closing_duties {
+            Ok(duties) => verify_closing(&store, &id, session.as_ref(), duties),
+            Err(_) => vec!["closing duty gaps unavailable".into()],
+        };
+    }
+    Ok(report)
 }
 
 /// Resume a recorded opening attempt when the request names the same identity and plan.
