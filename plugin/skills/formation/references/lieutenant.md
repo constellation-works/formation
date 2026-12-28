@@ -80,6 +80,9 @@ Who repairs a red or conflicting pull request depends on who opened it.
 
 - You hold `ship` and `land` for your repository by default. [Check](authority.md#check-before-you-settle) before you use them, since the general may have limited them.
 - Read the whole diff. Confirm it weakens no check and that required checks passed on the exact commit.
+- In a landing request, name the held files the pull request touches from a comparison, never from memory: run `git diff --name-only <base> <head>`, intersect the result with the hold's path list, and name every held file in the intersection (or say the intersection is empty). Name the exact `<base>` and `<head>` you compared.
+- A review names the exact head it read. A later commit needs a new look.
+- After a re-merge onto a moved base, a reviewer compares against the merge commit's actual base parent, not a base named in mail or in an earlier request, which may be older than that parent. Use `git show --remerge-diff <merge>` to see hand-made resolutions, and `git patch-id --stable` per file to confirm work the merge left unchanged carries the same patch as before the merge.
 - Never review your own change. Ask the colonel for a major when the risk is high or the house rules call for a review.
 - Do not turn on automatic merging unless your authority and the repository's rules allow it.
 - Report a finished set, not each merge.
