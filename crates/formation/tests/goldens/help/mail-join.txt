@@ -13,4 +13,5 @@ Options:
 
 With --scribe-id at opening, a join also requests Scribe membership.
 Scribe can then save typed messages. A failed request leaves the Formation seat joined.
-Without a seat name, look up this session in an open linked Scribe group.
+Omitting the seat is deprecated. Use formation mail join <seat> --group <group>.
+Legacy lookup still works for linked Scribe groups with named seats.

@@ -46,7 +46,7 @@ pub(crate) use hook::{
     prompt as hook_prompt, stop as hook_stop,
 };
 pub(crate) use init::write as init;
-pub(crate) use mail::{failure as mail_failure, result as mail_result};
+pub(crate) use mail::{failure as mail_failure, result as mail_result, unnamed_join};
 pub(crate) use request::write as request;
 pub(crate) use roster::{legacy_unit_list, result as roster_result};
 pub(crate) use rule::{

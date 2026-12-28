@@ -29,7 +29,8 @@ pub(crate) const SCRIBE_ENV: &[&str] = &[
 #[command(
     after_help = "With --scribe-id at opening, a join also requests Scribe membership.\n\
 Scribe can then save typed messages. A failed request leaves the Formation seat joined.\n\
-Without a seat name, look up this session in an open linked Scribe group."
+Omitting the seat is deprecated. Use formation mail join <seat> --group <group>.\n\
+Legacy lookup still works for linked Scribe groups with named seats."
 )]
 pub(super) struct Join {
     /// Seat name to register or rebind.
@@ -85,15 +86,20 @@ impl mail::Scribe for ScribeProcess<'_> {
 
 pub(super) fn run(env: Env, args: Join, mode: Mode, paths: &[(&str, OsString)]) -> ExitCode {
     let port = ScribeProcess(paths);
+    let unnamed = args.name.is_none();
     let (env, name, scribe) = match args.name {
         Some(name) => (env, name, Some(&port as &dyn mail::Scribe)),
         None => match env.scribe_join(|| port.list()) {
             Ok((env, name)) => (env, name, None),
-            Err(error) => return output::mail_failure(&error, mode),
+            Err(error) => return output::unnamed_join(Err(error), mode),
         },
     };
     mail::exec(&env, Command::Join { name, scribe }, |result| {
-        output::mail_result(result, mode)
+        if unnamed {
+            output::unnamed_join(result, mode)
+        } else {
+            output::mail_result(result, mode)
+        }
     })
 }
 

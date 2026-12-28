@@ -30,6 +30,30 @@ struct ThreadView<'a> {
     messages: &'a [LogMessage],
 }
 
+/// Keep a failed lookup's warning inside its single error diagnostic.
+pub(crate) fn unnamed_join(
+    outcome: Result<Outcome, formation_core::Error>,
+    mode: Mode,
+) -> ExitCode {
+    const WARNING: &str = "warning: unnamed mail join is deprecated.";
+    const COMMAND: &str = "formation mail join <seat> --group <group>";
+    match outcome {
+        Ok(joined) => {
+            let _ = writeln!(io::stderr().lock(), "{WARNING} Use {COMMAND}.");
+            result(Ok(joined), mode)
+        }
+        Err(error) => {
+            let message = super::common::error::message(&error);
+            let diagnostic = if message.contains(COMMAND) {
+                format!("{message}. {WARNING}")
+            } else {
+                format!("{message}. {WARNING} Use {COMMAND}.")
+            };
+            super::common::error::input_failure(error.code(), &diagnostic, mode)
+        }
+    }
+}
+
 /// Render one mail result in the resolved mode.
 pub(crate) fn result(result: Result<Outcome, formation_core::Error>, mode: Mode) -> ExitCode {
     match result {
