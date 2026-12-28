@@ -8,11 +8,10 @@ use formation_store::{RosterSeat, SessionId};
 use super::operator;
 use super::rule::{self, Failure};
 use crate::app::grant;
-use crate::app::mail;
 use crate::app::roster::catalog::GroupVersion;
 use crate::app::roster::{self, keeper};
 use crate::composition::{self, Caller, HomeGroupContext};
-use crate::runtime::{Ctx, Target};
+use crate::runtime::{Ctx, Target, legacy_read_only};
 
 /// The command name room/group-authority refusals give for carry-over.
 const CARRY: &str = "request carry";
@@ -22,7 +21,7 @@ pub(super) fn run(ctx: &Ctx<'_>, from: &str) -> Result<Vec<Request>, Error> {
         return Err(Failure::CarryEndpointsRequired.into());
     }
     match ctx.target()? {
-        Target::Legacy(_) => Err(mail::read_only()),
+        Target::Legacy(_) => Err(legacy_read_only()),
         Target::Home(home_group) => carry_group(ctx, home_group, from),
     }
 }
