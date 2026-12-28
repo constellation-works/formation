@@ -78,7 +78,7 @@ formation group check < plan.json
 
 ## 5. Open the group and take your seat
 
-Where Scribe is configured, open its group first with the general's typed line, and pass the ID it returns as `--scribe-id`. Without Scribe, leave the flag out.
+Where Scribe is configured, open its group first with the general's typed line. Pass the full ID as `--scribe-id` to let `mail join` add each session to Scribe, which can save its typed messages. For a local group, omit the Scribe command and flag.
 
 ```sh
 scribe group open --kind formation --project "$project" --title "$title" --quote "$typed_line"

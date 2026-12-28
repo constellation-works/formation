@@ -44,7 +44,9 @@ Mail is kept in the home database, by group. `mail join` opens the caller's mail
 
 ### Address
 
-`formation mail join <seat> --group <group>` names both and does not use Scribe. With no seat name, it asks Scribe which seat the calling session holds in its open group. The join records the session's ID and the seat's occupant generation in the database. Later calls from that session, and its hooks, find the seat from the session ID alone. Scribe is asked only during an unnamed join.
+`formation mail join <seat> --group <group>` records the session ID and occupant generation. Later calls and hooks find the seat by session ID alone. The opening record's `id_origin` decides whether Scribe is linked. A local group never triggers a Scribe call. An unnamed join can discover the session's existing seat only in a linked group.
+
+For a linked group, a named join commits the binding before reading Scribe. Formation checks the returned group ID because Scribe accepts prefixes. It requests membership once with the bound session's provider, the seat, its rank if known and its model (or provider when unspecified). A host can bind a session before its first join, so Formation checks existing membership in that case. An ordinary repeat skips the request. A missing or refusing Scribe leaves the Formation binding in place. The result reports the Scribe outcome without printing child diagnostics. Joining lets Scribe save typed messages from the chat. It grants no delivery route.
 
 - **Checked on 2026-11-25:** in the chief's Claude desktop session, `CLAUDE_CODE_SESSION_ID` held the id that scribe lists for the `0-chief` seat. Hook input carries a `session_id` on both providers; trials 1 and 2 confirm it is the same id.
 - **The name is a label, not proof.** Any process under the account can pass `--as`. A message stays a request and never approval ([session network](../_archived/0-formation/references/network.md#rules), rules 1 and 2).

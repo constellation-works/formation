@@ -2,15 +2,23 @@ use formation_store::HomeStore;
 use formation_store::contract::{GroupSeatState, HookProvider};
 
 use crate::app::mail::{Outcome, Reach, SeatRef, ack, join, reach, send, who};
-use crate::composition::open_group;
+use crate::composition::{HomeJoinContext, open_group};
 
 #[test]
 fn absence_holds_new_mail_and_preserves_replays() -> Result<(), Box<dyn std::error::Error>> {
     let root = cw_testkit::TempRoot::new("FORMATION")?;
     let group = open_group(root.path(), "g-1");
-    let store = HomeStore::open(root.path())?;
-    join::run(&store, &group, None, "colonel".into(), 0)?;
-    join::run(&store, &group, None, "captain".into(), 0)?;
+    let ctx = HomeJoinContext {
+        group,
+        home: HomeStore::open(root.path())?,
+        session: None,
+    };
+    for seat in ["colonel", "captain"] {
+        join::run(&ctx, &crate::Env::default(), seat.into(), None, 0)?;
+    }
+    let HomeJoinContext {
+        home: store, group, ..
+    } = ctx;
     let colonel = SeatRef::Name("colonel");
     let captain = SeatRef::Name("captain");
     let send = |now, id: &str, body| {

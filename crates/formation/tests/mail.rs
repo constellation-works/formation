@@ -699,7 +699,7 @@ fn scribe_python_fixture_resolves_a_relative_host_path_entry() {
     assert!(python.to_string_lossy().contains(' '));
 
     let home = root.path().join("formation-home");
-    bare_group::open(&home, "trial");
+    bare_group::linked(&home, "trial");
     let bin = root.path().join("scribe-bin");
     std::fs::create_dir(&bin).unwrap();
     let scribe = bin.join("scribe");
@@ -726,14 +726,105 @@ print(json.dumps({'items': [{'id': 'trial', 'closed': None, 'seats': [
     assert_eq!(ok(&joined)["seat"], "captain");
 }
 
+/// Scribe membership can enable capture. Only a committed join to an explicitly linked
+/// group may ask for it, even when a local group has the shape of a Scribe id.
+#[cfg(unix)]
+#[test]
+fn linked_join_is_optional_and_uses_only_the_bound_session() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.path().join("formation-home");
+    let bin = root.path().join("scribe-bin");
+    std::fs::create_dir(&bin).unwrap();
+    let script = bin.join("scribe");
+    let calls = bin.join("calls");
+    let command = |group: &str, session: &str| {
+        let mut cmd = formation_with_home(&root, &home);
+        cmd.env("PATH", &bin)
+            .env("CODEX_THREAD_ID", session)
+            .env("ANTIGRAVITY_CONVERSATION_ID", "other-session")
+            .env("UNRELATED_SETTING", "private")
+            .args(["mail", "join", "--group", group]);
+        cmd
+    };
+    let run = |cmd: &mut Command| SpawnedChild::spawn(cmd).wait_within(support::CHILD_DEADLINE);
+    let join = |group: &str, session: &str| ok(&run(command(group, session).arg("captain")));
+    bare_group::open(&home, "g-4");
+    bare_group::linked(&home, "g-5");
+    let scribe = |exit: u8, id: &str| {
+        let body = format!(
+            r#"#!/bin/sh
+printf '%s\n' "$*" >> "$PATH/calls"
+[ -z "$UNRELATED_SETTING$ANTIGRAVITY_CONVERSATION_ID" ] || exit 8
+case "$*" in
+  *"group show "*) printf '%s\n' '{{"id":"{id}","closed":null,"seats":[]}}' ;;
+  *"group join "*)
+    [ -n "$CODEX_THREAD_ID" ] || exit 7
+    printf 'private diagnostic\n' >&2
+    exit {exit} ;;
+  *) exit 9 ;;
+esac
+"#
+        );
+        std::fs::write(&script, body).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    scribe(0, "g-5");
+    let local = join("g-4", "local");
+    assert_eq!(local["scribe"], "not_linked");
+    let unnamed = run(&mut command("g-4", "local"));
+    expect_refusal(&unnamed, "no_scribe_seat", Some("pass the seat"));
+    let other_group = run(command("g-5", "local").arg("captain"));
+    assert!(!other_group.status.success());
+    let mut headless = formation_with_home(&root, &home);
+    headless
+        .env("PATH", &bin)
+        .args(["mail", "join", "worker", "--group", "g-5"]);
+    assert_eq!(ok(&run(&mut headless))["scribe"], "no_session");
+    assert!(!calls.exists());
+    let first = join("g-5", "current");
+    assert_eq!(first["scribe"], "joined");
+    let repeat = join("g-5", "current");
+    assert_eq!(repeat["generation"], first["generation"]);
+    assert_eq!(repeat["scribe"], "unchanged");
+    let log = std::fs::read_to_string(&calls).unwrap();
+    assert_eq!(log.lines().count(), 2, "{log}");
+    assert!(
+        log.contains("--provider codex group join --as=captain --author=codex -- g-5"),
+        "{log}"
+    );
+
+    scribe(0, "g-51");
+    assert_eq!(join("g-5", "wrong-id")["scribe"], "unconfirmed");
+    assert_eq!(std::fs::read_to_string(&calls).unwrap().lines().count(), 3);
+    scribe(1, "g-5");
+    let mut refused = command("g-5", "refused");
+    refused.arg("captain");
+    let result = support::on_terminal(refused);
+    assert!(result.status.success());
+    assert!(result.stdout.contains("Scribe did not confirm"));
+    assert_eq!(result.stdout.lines().count(), 1);
+    assert!(!result.stdout.contains("private") && !result.stderr.contains("private"));
+    assert!(in_group(&home, "g-5", "captain"));
+    let refused_calls = std::fs::read_to_string(&calls).unwrap();
+    assert_eq!(refused_calls.lines().count(), 5);
+    assert_eq!(join("g-5", "refused")["scribe"], "unchanged");
+    assert_eq!(std::fs::read_to_string(&calls).unwrap(), refused_calls);
+    std::fs::remove_file(script).unwrap();
+    let missing = join("g-5", "missing");
+    assert_eq!(missing["scribe"], "unavailable");
+    assert_eq!(missing["replaced_session"], "refused");
+    assert!(in_group(&home, "g-5", "captain"));
+}
+
 #[cfg(unix)]
 #[test]
 fn join_resolves_scribe_seats_and_refuses_missing_or_ambiguous_results() {
     use std::os::unix::fs::PermissionsExt;
     let root = TempRoot::new("FORMATION").unwrap();
     let home = root.path().join("formation-home");
-    bare_group::open(&home, "trial");
-    bare_group::open(&home, "shift");
+    bare_group::linked(&home, "trial");
+    bare_group::linked(&home, "shift");
     let bin = root.path().join("scribe-bin");
     std::fs::create_dir(&bin).unwrap();
     let scribe = bin.join("scribe");
@@ -759,7 +850,7 @@ fn join_resolves_scribe_seats_and_refuses_missing_or_ambiguous_results() {
     expect_refusal(
         &join().output().unwrap(),
         "no_scribe_seat",
-        Some("join the scribe group"),
+        Some("pass the seat"),
     );
     fixture(
         r#"{"items":[{"id":"one","closed":null,"seats":[{"name":"chief","transcripts":["session-one"]}]},{"id":"two","closed":null,"seats":[{"name":"captain","transcripts":["session-one"]}]}]}"#,
@@ -810,7 +901,7 @@ fn interrupted_scribe_lookup_reaps_the_group_without_joining() {
     for signal in [libc::SIGINT, libc::SIGTERM] {
         let root = TempRoot::new("FORMATION").unwrap();
         let home = root.path().join("formation-home");
-        bare_group::open(&home, "shift");
+        bare_group::linked(&home, "shift");
         let bin = root.path().join("scribe-bin");
         let ready = root.path().join("ready");
         let stopped = root.path().join("stopped");
@@ -885,7 +976,7 @@ fn scribe_capture_refuses_overflow_and_sweeps_pipe_holders() {
     const DEADLINE: Duration = Duration::from_secs(5);
     let root = TempRoot::new("FORMATION").unwrap();
     let home = root.path().join("formation-home");
-    bare_group::open(&home, "shift");
+    bare_group::linked(&home, "shift");
     let bin = root.path().join("scribe-bin");
     let python = python3_in_space(root.path());
     std::fs::create_dir(&bin).unwrap();
@@ -1065,7 +1156,7 @@ fn scribe_fixture_records_identity_without_proc_or_the_ambient_path() {
     use support::process_guard::ProcessGuard;
     let root = TempRoot::new("FORMATION").unwrap();
     let home = root.path().join("formation-home");
-    bare_group::open(&home, "shift");
+    bare_group::linked(&home, "shift");
     let bin = root.path().join("scribe-bin");
     // An absolute interpreter, so a current-directory `python3` still runs under the fixture PATH.
     let python = python3_in_space(root.path());
@@ -1159,7 +1250,10 @@ fn a_terminal_gets_human_output_for_every_verb_and_json_overrides_a_human_prefer
     let group = Group::new();
     let join = on_terminal(&group, "chief", None, &["join", "chief"]);
     assert!(join.status.success(), "{}", join.stderr);
-    assert_eq!(join.stdout, "Joined group trial as chief\n");
+    assert_eq!(
+        join.stdout,
+        "Joined group trial as chief. No Scribe link.\n"
+    );
     assert!(join.stderr.is_empty());
     group.ok("captain", &["join", "captain"]);
 
@@ -1505,7 +1599,7 @@ fn a_join_returns_its_group_and_seat_and_writes_only_the_database() {
     assert!(rebound_human.status.success(), "{}", rebound_human.stderr);
     assert_eq!(
         rebound_human.stdout,
-        "Rebound seat chief in group g-23 (replaced session sess-1)\n"
+        "Rebound seat chief in group g-23 (replaced session sess-1). No Scribe link.\n"
     );
     assert!(!rebound_human.stdout.contains("Seat folder:"));
 

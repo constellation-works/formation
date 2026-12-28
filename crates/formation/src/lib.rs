@@ -72,6 +72,7 @@ pub fn run(env: formation_core::Env) -> ExitCode {
     let queue = |session: &str| codex_wake::queue(session, &codex_env);
     let update_env = snapshot(command::update::CHILD_ENV);
     let host_env = snapshot(command::common::host::CHILD_ENV);
+    let scribe_env = snapshot(command::mail::SCRIBE_ENV);
     command::dispatch(
         args.command,
         global,
@@ -80,6 +81,7 @@ pub fn run(env: formation_core::Env) -> ExitCode {
         command::ChildEnv {
             update: &update_env,
             host: &host_env,
+            scribe: &scribe_env,
         },
         std::env::current_exe().ok(),
     )

@@ -90,7 +90,7 @@ formation group close <group> --revision <suspended revision> --inventory <artif
 3. The first `close` saves the inventory and prints its artifact ID. The second closes the group for good. The seat that closes must save the file. If the general closes from a terminal, you save it.
 
    Some hosts have a fence checker. There the checker decides, and the confirmation is not enough. If `close` asks for an `admission_fence`, follow the [usage guide](https://github.com/constellation-works/formation/blob/agent-main/docs/usage.md#closing-a-version-2-group).
-4. Then close the Scribe group with `scribe group close <group>`, run the Scribe pass for your own session if you opted in, and retire the chats as your [host reference](start.md#host-references) says.
+4. If you opened a linked Scribe group, close it with `scribe group close <group>`. Run the Scribe pass for your own session if you opted in, then retire the chats as your [host reference](start.md#host-references) says.
 
 ## Overnight residents
 
