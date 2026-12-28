@@ -660,6 +660,104 @@ fn seat_reopening_a_terminal_settlement_names_the_seat_and_is_listed_as_relayed(
 }
 
 #[test]
+fn a_reopen_in_the_list_names_the_choice_it_overturned_after_a_new_settlement() {
+    let home = Home::new();
+    home.apply_roster("trial");
+    let open = |reference: &str| {
+        let mut args = OPEN_REQUEST.to_vec();
+        let at = args.iter().position(|arg| *arg == "--record").unwrap() + 1;
+        args[at] = reference;
+        let opened = home.request_ok(LIEUTENANT, &args);
+        opened["id"].as_str().unwrap().to_owned()
+    };
+    let terminal =
+        |args: &[&str]| home.terminal_cmd(None, &[&["request", "--group", "trial"], args].concat());
+    let settle_terminal = |id: &str, option: &str| {
+        json_of(&terminal(&["--json", "settle", id, "--option", option]));
+    };
+    let ids = |args: &[&str]| -> Vec<String> {
+        let listed = json_of(&terminal(&[&["--json", "list"], args].concat()));
+        listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|request| request["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let list_texts = || {
+        let args = ["request", "--group", "trial", "list", "--relayed"];
+        let piped = support::SpawnedChild::spawn(home.command(Some(COLONEL)).args(args))
+            .wait_within(std::time::Duration::from_secs(10));
+        assert!(piped.status.success(), "{piped:?}");
+        let mut wide = home.command(None);
+        wide.args(args);
+        let table = support::on_terminal_sized(wide, 400);
+        [String::from_utf8(piped.stdout).unwrap(), table.stdout]
+    };
+    let piped_row = |text: &str, id: &str| -> Vec<String> {
+        text.lines()
+            .find(|line| line.contains(id))
+            .unwrap()
+            .split('\t')
+            .map(str::to_owned)
+            .collect()
+    };
+
+    // One overturned choice: `a` reopened by the colonel, then `b` settled.
+    let one = open("ref-reopened-then-settled");
+    settle_terminal(&one, "a");
+    home.request_ok(COLONEL, &["reopen", &one, "--general"]);
+    settle_terminal(&one, "b");
+
+    // Two overturned choices: `a` by the colonel, then `b` by the asker, then `a` again.
+    let two = open("ref-twice-reopened");
+    settle_terminal(&two, "a");
+    home.request_ok(COLONEL, &["reopen", &two, "--general"]);
+    settle_terminal(&two, "b");
+    home.request_ok(LIEUTENANT, &["reopen", &two, "--general"]);
+    settle_terminal(&two, "a");
+
+    // A relayed reopen still matches after a later settlement, for both requests.
+    let relayed = ids(&["--relayed"]);
+    assert!(relayed.contains(&one), "{relayed:?}");
+    assert!(relayed.contains(&two), "{relayed:?}");
+
+    let texts = list_texts();
+    let row = piped_row(&texts[0], &one);
+    assert_eq!(
+        row[7], "general, reopened by general, relayed by colonel (a)",
+        "{row:?}"
+    );
+    assert_eq!(row[8], "b", "{row:?}");
+    let row = piped_row(&texts[0], &two);
+    assert_eq!(
+        row[7],
+        "general, reopened by general, relayed by lieutenant (self-entered) (b), \
+         reopened by general, relayed by colonel (a)",
+        "{row:?}"
+    );
+    assert_eq!(row[8], "a", "{row:?}");
+
+    // The terminal table pairs each reopen with its own choice as well.
+    for (id, attribution) in [
+        (&one, "reopened by general, relayed by colonel (a)"),
+        (
+            &two,
+            "reopened by general, relayed by lieutenant (self-entered) (b)",
+        ),
+        (&two, "reopened by general, relayed by colonel (a)"),
+    ] {
+        assert!(
+            texts[1]
+                .lines()
+                .any(|line| line.contains(id) && line.contains(attribution)),
+            "{}",
+            texts[1]
+        );
+    }
+}
+
+#[test]
 fn terminal_reopen_overturns_a_seats_settlement_and_mails_both_seats() {
     let home = Home::new();
     home.apply_roster("trial");
