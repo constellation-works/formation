@@ -148,73 +148,91 @@ ban() {
   fi
 }
 
-# ban_import <path> <prefix> <members_regex> <message>: fail if a grouped
-# `use` tree (single- or multi-line, nested to any depth) imports a path that
-# starts `<prefix>::<member>`, with <member> matching <members_regex>, in
-# non-test, non-comment Rust sources. Ungrouped paths are `ban`'s.
-ban_import() {
-  local target="$1" prefix="$2" members="$3" msg="$4"
-  local files=() hits
+# use_leaves <path>: print each path imported by a `use` tree (single- or
+# multi-line, nested to any depth) in non-test, non-comment Rust sources, as
+# tab-separated <file>:<line>, 1 if grouped else 0, path, the `as` name if any,
+# and the source line.
+use_leaves() {
+  local files=() f
   while IFS= read -r f; do
     [[ -n "$f" ]] && files+=("$f")
-  done < <(find "$target" -name '*.rs' -not -path '*/tests/*' 2>/dev/null | sort)
+  done < <(find "$1" -name '*.rs' -not -path '*/tests/*' 2>/dev/null | sort)
   [[ ${#files[@]} -eq 0 ]] && return 0
-  hits=$(awk -v banned="^(::)?($prefix)::($members)(::|\$)" '
+  awk '
     # Add the word just read to the path, unless it renames it (`as x`).
     function take() {
       if (word == "as") {
         renamed = 1
-      } else if (word != "" && !renamed) {
+      } else if (word != "" && renamed) {
+        alias = word
+      } else if (word != "") {
         path = path word
         pending = 1
       }
       word = ""
     }
-    # A `,`, `}` or `;` ends a path: test each one once.
+    # A `,`, `}` or `;` ends a path: print each one once.
     function leaf() {
       take()
-      if (grouped && pending && path ~ banned) printf "%s:%d:%s\n", FILENAME, FNR, $0
-      pending = 0
-      renamed = 0
+      if (pending) printf "%s:%d\t%d\t%s\t%s\t%s\n", FILENAME, FNR, grouped, path, alias, $0
+      pending = renamed = 0
+      alias = ""
     }
     FNR == 1 { in_use = 0 }
     {
       line = $0
       sub(/\/\/.*/, "", line)
-      if (!in_use) {
-        if (!sub(/^[[:space:]]*(pub(\([^)]*\))?[[:space:]]+)?use[[:space:]]+/, "", line)) next
-        in_use = 1
-        grouped = depth = pending = renamed = 0
-        path = word = stem[0] = ""
-      }
       line = line " "
-      for (i = 1; i <= length(line); i++) {
-        c = substr(line, i, 1)
-        if (c ~ /[A-Za-z0-9_]/) {
-          word = word c
-        } else if (c == "{") {
-          take()
-          stem[++depth] = path
-          grouped = 1
-          pending = 0
-        } else if (c == ",") {
-          leaf()
-          path = stem[depth]
-        } else if (c == "}") {
-          leaf()
-          path = ""
-          depth--
-        } else if (c == ";") {
-          leaf()
-          in_use = 0
-          break
-        } else {
-          take()
-          if (c == ":") path = path c
+      # One pass per statement: a line may hold several.
+      while (line != "") {
+        if (!in_use) {
+          if (!match(line, /(^|[];{}])[[:space:]]*(pub(\([^)]*\))?[[:space:]]+)?use[[:space:]]+/)) break
+          line = substr(line, RSTART + RLENGTH)
+          in_use = 1
+          grouped = depth = pending = renamed = 0
+          path = word = alias = stem[0] = ""
         }
+        for (i = 1; i <= length(line); i++) {
+          c = substr(line, i, 1)
+          if (c ~ /[A-Za-z0-9_]/) {
+            word = word c
+          } else if (c == "{") {
+            take()
+            stem[++depth] = path
+            grouped = 1
+            pending = 0
+          } else if (c == ",") {
+            leaf()
+            path = stem[depth]
+          } else if (c == "}") {
+            leaf()
+            path = ""
+            depth--
+          } else if (c == ";") {
+            leaf()
+            in_use = 0
+            break
+          } else {
+            take()
+            if (c == ":") path = path c
+          }
+        }
+        # Keep the `;`: the next `use` is anchored on it.
+        line = in_use ? "" : substr(line, i)
       }
     }
-  ' "${files[@]}" || true)
+  ' "${files[@]}"
+}
+
+# ban_import <path> <prefix> <members_regex> <message>: fail if a grouped
+# `use` tree imports a path that starts `<prefix>::<member>`, with <member>
+# matching <members_regex>. Ungrouped paths are `ban`'s.
+ban_import() {
+  local target="$1" prefix="$2" members="$3" msg="$4"
+  local hits
+  hits=$(use_leaves "$target" \
+    | awk -F'\t' -v banned="^(::)?($prefix)::($members)(::|\$)" \
+        '$2 == 1 && $3 ~ banned { print $1 ":" $5 }')
   if [[ -n "$hits" ]]; then
     echo "$hits" >&2
     err "$msg"
@@ -222,14 +240,34 @@ ban_import() {
 }
 
 # app_names <dir>: print `app` and each name a non-test source under <dir>
-# binds it to (`app as x`, `app::{self as x}`), as a regex alternation.
+# binds it to, directly (`app as x`, `app::{self as x}`) or through another
+# such name (`x as y`), as a regex alternation.
 app_names() {
-  local aliases
-  aliases=$(find "$1" -name '*.rs' -not -path '*/tests/*' -exec sed 's://.*::' {} + 2>/dev/null \
-    | tr '\n' ' ' \
-    | grep -oE '\bapp(::[[:space:]]*\{[^{}]*\bself)?[[:space:]]+as[[:space:]]+[A-Za-z0-9_]+' \
-    | awk '{ print $NF }' | sort -u | tr '\n' '|') || true
-  printf 'app%s' "${aliases:+|${aliases%|}}"
+  use_leaves "$1" | awk -F'\t' '
+    $4 != "" {
+      path = $3
+      sub(/::self$/, "", path)
+      last = split(path, segment, "::")
+      source[++count] = segment[last]
+      name[count] = $4
+    }
+    # Repeat until no new name: a chain may be declared in any order.
+    END {
+      names = "app"
+      known["app"] = 1
+      do {
+        grew = 0
+        for (i = 1; i <= count; i++) {
+          if ((source[i] in known) && !(name[i] in known)) {
+            known[name[i]] = 1
+            names = names "|" name[i]
+            grew = 1
+          }
+        }
+      } while (grew)
+      print names
+    }
+  '
 }
 
 STORE=crates/formation-store/src

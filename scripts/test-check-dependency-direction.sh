@@ -78,12 +78,22 @@ for source in \
   'use super::super::app::{mail};' \
   $'use crate::app as apps;\nuse apps::mail;' \
   $'use crate::{app as apps};\nuse apps::{mail};' \
-  $'use crate::app::{self as apps};\nuse apps::{mail};'; do
+  $'use crate::app::{self as apps};\nuse apps::{mail};' \
+  $'use crate::app::{artifact::{self}, self as apps};\nuse apps::mail;' \
+  $'use crate::app::{artifact::{self}, self as apps};\nuse apps::{mail};' \
+  $'use crate::app as a;\nuse a as b;\nuse b::mail;' \
+  $'use crate::app as a;\nuse a::{self as b};\nuse b::{mail};' \
+  $'use b::{mail};\nuse a as b;\nuse crate::app as a;' \
+  'use crate::app as a; use a as b; use b::mail;' \
+  'use crate::app as a; use a::{self as b}; use b::{mail};'; do
   check reject "$source"
 done
 check accept 'use formation_store::contract::{audit, message};'
 check accept $'use formation_store::contract;\nuse contract::{message as mail};'
 check accept $'use crate::app;\nuse app::{artifact};'
 check accept $'use crate::app as apps;\nuse apps::{artifact};'
+check accept $'use crate::app::{artifact::{self as other}, self as apps};\nuse other::{mail};'
+check accept $'use formation_store::contract as a;\nuse a as b;\nuse b::{audit, message as mail};'
+check accept 'use crate::app as a; use a as b; use b::{artifact};'
 [[ "$failures" -eq 0 ]] || exit 1
 printf '%s\n' 'dependency-direction self-test: passed'
