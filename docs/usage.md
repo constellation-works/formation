@@ -473,7 +473,7 @@ To open a follow-up anyway, repeat `open` with `--after <request>`, naming the e
 
 ### Filtering and carrying requests
 
-`formation request list` puts `--blocking` requests (those holding up the asker's work) first, newest first within each group. Filter with `--waiting <seat|general>`, `--settled-by <seat>`, `--relayed` and `--since <time>`, an RFC 3339 time. `--since` goes by a request's last activity, or by its ruling when you also pass `--settled-by` or `--relayed`. A name the group does not know refuses with `unknown_seat`, so an empty list means that nothing matched.
+`formation request list` puts `--blocking` requests (those holding up the asker's work) first, newest first within each group. Filter with `--waiting <seat|general>`, `--settled-by <seat>`, `--relayed` and `--since <time>`, an RFC 3339 time. `--relayed` lists requests a seat settled with the general's answer and requests a seat reopened for him; a settlement or reopen made from a terminal is not listed. `--since` goes by a request's last activity, or by its ruling when you pass `--settled-by`. With `--relayed` it checks the ruling of a relayed answer or the time of a relayed reopen, whichever is at or after the time, so a request ruled before the time and reopened by a seat after it is listed. A name the group does not know refuses with `unknown_seat`, so an empty list means that nothing matched.
 
 `formation request carry --from <source> --group <destination>` copies open requests from an earlier group into the new one, keeping each ID and history. Name both groups: an omitted destination refuses with `carry_endpoints_required` and the same group twice with `invalid_transfer`. The source can be a closed legacy group, which stays unchanged.
 
