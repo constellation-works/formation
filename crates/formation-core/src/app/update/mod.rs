@@ -302,7 +302,9 @@ fn installer_command(dir: &Path, target: Version, asset: &str) -> String {
         _ => (
             format!(
                 concat!(
-                    "case \"$d\" in /*) ;; *) d=\"$(pwd -P)/$d\";; esac ",
+                    // Keep the trailing newline(s) of a physical cwd when resolving a relative $d.
+                    "case \"$d\" in /*) ;; *) p=$(pwd -P && printf X) ",
+                    "&& p=${{p%X}} && p=${{p%?}} && d=\"${{p%/}}/$d\";; esac ",
                     "&& t=$(printf '%b' '{}X') && t=${{t%X}} && cd -- \"$t\" && "
                 ),
                 encode_printf_bytes(path_bytes(dir))
