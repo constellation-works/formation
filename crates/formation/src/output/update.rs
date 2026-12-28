@@ -32,25 +32,20 @@ fn human(report: &Report) -> ExitCode {
         Owner::Unrecognized => "not a published release",
         Owner::Unchecked => "not checked",
     };
+    let current = cw_cli::escape(&report.current);
+    let target = cw_cli::escape(&report.target);
     let action = match report.action {
-        Action::Current => format!("already at {}", report.current),
-        Action::WouldReplace => format!(
-            "{} -> {}: would download, verify and replace",
-            report.current, report.target
-        ),
-        Action::TargetUnverified => format!(
-            "{} -> {}: target availability unverified",
-            report.current, report.target
-        ),
-        Action::Replaced => format!(
-            "{} -> {}: replaced with the verified release",
-            report.current, report.target
-        ),
+        Action::Current => format!("already at {current}"),
+        Action::WouldReplace => {
+            format!("{current} -> {target}: would download, verify and replace")
+        }
+        Action::TargetUnverified => {
+            format!("{current} -> {target}: target availability unverified")
+        }
+        Action::Replaced => format!("{current} -> {target}: replaced with the verified release"),
         Action::Report => format!(
-            "{} -> {}: left to you: `{}`",
-            report.current,
-            report.target,
-            report.command.as_deref().unwrap_or_default()
+            "{current} -> {target}: left to you: `{}`",
+            cw_cli::escape(report.command.as_deref().unwrap_or_default())
         ),
     };
     let result = (|| -> io::Result<()> {
@@ -109,7 +104,7 @@ fn human(report: &Report) -> ExitCode {
         if !report.next.is_empty() {
             writeln!(out, "next:")?;
             for step in &report.next {
-                writeln!(out, "  {step}")?;
+                writeln!(out, "  {}", cw_cli::escape(step))?;
             }
         }
         Ok(())
