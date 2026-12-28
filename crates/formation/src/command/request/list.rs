@@ -16,10 +16,10 @@ pub(super) struct List {
     /// Show only decisions made by this seat.
     #[arg(long, value_name = "SEAT")]
     settled_by: Option<String>,
-    /// Show only answers of the general that a seat recorded.
+    /// Show only answers and reopens of the general that a seat recorded.
     #[arg(long, conflicts_with = "settled_by")]
     relayed: bool,
-    /// RFC 3339 time: by ruling for --settled-by/--relayed, else activity.
+    /// RFC 3339 time: by ruling, or by reopen with --relayed, else activity.
     #[arg(long, value_name = "TIME")]
     since: Option<String>,
 }

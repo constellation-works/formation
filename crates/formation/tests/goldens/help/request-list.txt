@@ -7,7 +7,7 @@ Options:
       --waiting <SEAT|general>  Open requests this seat or the general holds [default: any state]
       --json                    Print machine-readable JSON
       --settled-by <SEAT>       Show only decisions made by this seat
-      --relayed                 Show only answers of the general that a seat recorded
-      --since <TIME>            RFC 3339 time: by ruling for --settled-by/--relayed, else activity
+      --relayed                 Show only answers and reopens of the general that a seat recorded
+      --since <TIME>            RFC 3339 time: by ruling, or by reopen with --relayed, else activity
       --group <NAME|PATH>       Group [default: $FORMATION_GROUP, session's, or sole not closed]
   -h, --help                    Print help
