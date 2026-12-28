@@ -18,8 +18,9 @@ Keep the template architecture: the CLI maps arguments and outcomes, core apps o
 
 ## Gates
 
-- Complete the four [test evidence fields](.github/pull_request_template.md) in the PR body, or in the change record for direct commits. CI checks the fields on ready PRs. Reviewers check the substance.
-- Start at the public boundary. Extend an existing table for another input to the same invariant. Justify a unit test under STD-04 §R23. Keep sole security and incident guards under §R25. Compare test times on like runners and use no count ceiling.
+- Complete the four [test evidence fields](.github/pull_request_template.md) in the PR body, or the change record for direct commits. CI checks ready PRs. Reviewers check the substance.
+- No task edits `CHANGELOG.md` (STD-09 R20).
+- Start at the public boundary. Extend a table for another input to the same invariant. Justify a unit test under STD-04 §R23. Keep sole security and incident guards under §R25. Compare test times on like runners; use no count ceiling.
 
 - Run the [development gates](docs/development.md) before handoff.
 
