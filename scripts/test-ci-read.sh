@@ -6,6 +6,11 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$root/.orbit/tmp"
 scratch=$(mktemp -d "$root/.orbit/tmp/ci-read-test.XXXXXXXX")
 trap 'rm -rf "$scratch"' EXIT
+# The outer run points this at a file in its own scratch so the nested
+# empty-matrix check below can verify cleanup of this exact directory.
+if [[ "${CI_READ_TEST_EMPTY_IDENTITY_MATRIX:-0}" == 1 && -n "${CI_READ_TEST_SCRATCH_PATH_FILE:-}" ]]; then
+  printf '%s\n' "$scratch" > "$CI_READ_TEST_SCRATCH_PATH_FILE"
+fi
 cat > "$scratch/gh" <<'GH'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -119,28 +124,53 @@ CI_READ_WORKFLOWS='{"total_count":0,"workflows":[]}'
 # PENDING, EXPECTED, or an empty-string conclusion/state) takes no part in the grouping:
 # it neither supersedes a finished entry nor counts as an origin.
 if [[ "${CI_READ_TEST_EMPTY_IDENTITY_MATRIX:-0}" != 1 ]]; then
-  scratch_before=0
-  for existing in "$root/.orbit/tmp"/ci-read-test.*; do
-    [[ -e "$existing" ]] || continue
-    scratch_before=$((scratch_before + 1))
-  done
+  # Scope the cleanup check to the nested invocation's own scratch, reported
+  # through CI_READ_TEST_SCRATCH_PATH_FILE, never to every ci-read-test.*
+  # entry in the checkout: a concurrent invocation may create or remove its
+  # entry during the check, and matching counts cannot prove identity.
+  # The two unrelated fixtures simulate that concurrency deterministically:
+  # one entry exists before the nested run and is gone after it, and another
+  # appears after the nested run returns but before the assertion.
+  unrelated_before_scratch=$(mktemp -d "$root/.orbit/tmp/ci-read-test.XXXXXXXX")
+  nested_scratch_file="$scratch/nested-scratch"
   status=0
-  empty_output=$(CI_READ_TEST_EMPTY_IDENTITY_MATRIX=1 bash "$0" 2>&1) || status=$?
+  empty_output=$(CI_READ_TEST_EMPTY_IDENTITY_MATRIX=1 \
+    CI_READ_TEST_SCRATCH_PATH_FILE="$nested_scratch_file" bash "$0" 2>&1) || status=$?
   if [[ "$status" -ne 1 || "$empty_output" != 'identity matrix is empty' ]]; then
     printf 'empty identity matrix: expected exit 1 and the empty-matrix diagnostic, got exit %s and output %q\n' \
       "$status" "$empty_output" >&2
+    rm -rf "$unrelated_before_scratch"
     exit 1
   fi
-  scratch_after=0
-  for existing in "$root/.orbit/tmp"/ci-read-test.*; do
-    [[ -e "$existing" ]] || continue
-    scratch_after=$((scratch_after + 1))
-  done
-  if [[ "$scratch_after" -ne "$scratch_before" ]]; then
-    printf 'empty identity matrix: expected nested scratch cleanup, got %s directories before and %s after\n' \
-      "$scratch_before" "$scratch_after" >&2
+  if [[ ! -s "$nested_scratch_file" ]]; then
+    printf '%s\n' 'empty identity matrix: nested invocation did not report its scratch directory' >&2
+    rm -rf "$unrelated_before_scratch"
     exit 1
   fi
+  nested_scratch=$(cat "$nested_scratch_file")
+  case "$nested_scratch" in
+    "$root/.orbit/tmp/ci-read-test."*) ;;
+    *)
+      printf 'empty identity matrix: nested invocation reported an unexpected scratch path %q\n' \
+        "$nested_scratch" >&2
+      rm -rf "$unrelated_before_scratch"
+      exit 1
+      ;;
+  esac
+  unrelated_during_scratch=$(mktemp -d "$root/.orbit/tmp/ci-read-test.XXXXXXXX")
+  rm -rf "$unrelated_before_scratch"
+  if [[ -e "$nested_scratch" ]]; then
+    printf 'empty identity matrix: expected nested scratch cleanup, but scratch %s remains\n' \
+      "$nested_scratch" >&2
+    rm -rf "$unrelated_during_scratch"
+    exit 1
+  fi
+  if [[ ! -e "$unrelated_during_scratch" ]]; then
+    printf 'empty identity matrix: unrelated scratch %s was removed during the check\n' \
+      "$unrelated_during_scratch" >&2
+    exit 1
+  fi
+  rm -rf "$unrelated_during_scratch"
 fi
 if [[ "${CI_READ_TEST_EMPTY_IDENTITY_MATRIX:-0}" == 1 ]]; then
   : > "$scratch/identity-matrix"
