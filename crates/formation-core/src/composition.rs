@@ -221,10 +221,11 @@ impl Env {
             }
             return Err(ComposeError::NoScribeSeat.into());
         }
-        let (group, seat) = lookup_scribe_seat(session.as_str(), run)?;
-        if !linked.any(|record| record.id.as_str() == group) {
-            return Err(ComposeError::NoScribeSeat.into());
-        }
+        let (group, seat) = lookup_scribe_seat(
+            session.as_str(),
+            |id| linked.clone().any(|record| record.id.as_str() == id),
+            run,
+        )?;
         self.explicit_group = Some(group.into());
         Ok((self, seat))
     }
@@ -1019,6 +1020,7 @@ fn validate_identifier(value: &str, error: ComposeError) -> Result<(), Error> {
 
 fn lookup_scribe_seat(
     session: &str,
+    eligible: impl Fn(&str) -> bool,
     run: impl FnOnce() -> Result<Vec<u8>, String>,
 ) -> Result<(String, String), Error> {
     #[derive(serde::Deserialize)]
@@ -1050,7 +1052,7 @@ fn lookup_scribe_seat(
     for group in list
         .items
         .into_iter()
-        .filter(|group| group.closed.is_none())
+        .filter(|group| group.closed.is_none() && eligible(&group.id))
     {
         for seat in group.seats {
             if seat.transcripts.iter().any(|id| id == session) {

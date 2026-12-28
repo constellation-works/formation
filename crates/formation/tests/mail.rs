@@ -859,9 +859,7 @@ fn join_resolves_scribe_seats_and_refuses_missing_or_ambiguous_results() {
     fixture(
         r#"{"items":[{"id":"one","closed":null,"seats":[{"name":"chief","transcripts":["session-one"]}]},{"id":"two","closed":null,"seats":[{"name":"captain","transcripts":["session-one"]}]}]}"#,
     );
-    let ambiguous = join().output().unwrap();
-    expect_refusal(&ambiguous, "ambiguous_scribe_seat", Some("one/chief"));
-    expect_refusal(&ambiguous, "ambiguous_scribe_seat", Some("two/captain"));
+    expect_refusal(&join().output().unwrap(), "no_scribe_seat", None);
     std::fs::write(&scribe, "#!/bin/sh\nprintf 'failed\\nmore' >&2\nexit 1\n").unwrap();
     let failed = join().output().unwrap();
     expect_refusal(
@@ -897,6 +895,47 @@ fn join_resolves_scribe_seats_and_refuses_missing_or_ambiguous_results() {
         )["seat"],
         "captain"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn unnamed_join_resolves_only_eligible_scribe_memberships() {
+    use std::os::unix::fs::PermissionsExt;
+
+    for (selected, multiple) in [(true, false), (false, false), (false, true)] {
+        let root = TempRoot::new("FORMATION").unwrap();
+        let home = root.path().join("formation-home");
+        bare_group::linked(&home, "trial");
+        bare_group::linked(&home, "shift");
+        let bin = root.path().join("scribe-bin");
+        std::fs::create_dir(&bin).unwrap();
+        let scribe = bin.join("scribe");
+        let other = if multiple { "shift" } else { "unrelated" };
+        let body = format!(
+            r#"{{"items":[{{"id":"trial","closed":null,"seats":[{{"name":"chief","transcripts":["session-one"]}}]}},{{"id":"{other}","closed":null,"seats":[{{"name":"captain","transcripts":["session-one"]}}]}}]}}"#
+        );
+        std::fs::write(&scribe, format!("#!/bin/sh\nprintf '%s' '{body}'\n")).unwrap();
+        std::fs::set_permissions(&scribe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut join = formation_with_home(&root, &home);
+        join.env("PATH", &bin)
+            .env("CLAUDE_CODE_SESSION_ID", "session-one")
+            .args(["mail", "join"]);
+        if selected {
+            join.args(["--group", "trial"]);
+        }
+        let output = SpawnedChild::spawn(&mut join).wait_within(support::CHILD_DEADLINE);
+        if multiple {
+            expect_refusal(&output, "ambiguous_scribe_seat", Some("trial/chief"));
+            expect_refusal(&output, "ambiguous_scribe_seat", Some("shift/captain"));
+            assert!(!in_group(&home, "trial", "chief"));
+            assert!(!in_group(&home, "shift", "captain"));
+        } else {
+            let result = ok(&output);
+            assert_eq!(result["group"], "trial");
+            assert_eq!(result["seat"], "chief");
+            assert!(in_group(&home, "trial", "chief"));
+        }
+    }
 }
 
 #[cfg(unix)]
