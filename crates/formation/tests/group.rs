@@ -9750,6 +9750,74 @@ fn duty_gaps_are_visible_before_and_during_close() {
 }
 
 #[test]
+fn starting_duty_reminders_skip_retired_and_keep_current_seats() {
+    let home = Home::new();
+    home.write_duty(
+        concat!(
+            "[duty.global]\n[duty.lieutenant]\nstarting=\"Start work\"\n",
+            "closing=\"Finish work\"\n[duty.sergeant]\nstarting=\"Start work\"\n",
+            "closing=\"Finish work\"\n"
+        )
+        .as_bytes(),
+    );
+    home.open("starting-duty-current-seats", PLAN);
+    home.join("0-colonel", OPENING);
+    // Unverified incumbent: joined, with no verified starting evidence.
+    home.join("orbit-lt", LIEUTENANT);
+    // Active unjoined: its session moved to another seat in the group, so a seat row
+    // remains without a session.
+    home.join("formation-lt", "formation-lt-session");
+    home.join("0-maj-architecture", "formation-lt-session");
+    // Retired after joining.
+    home.join("orbit-sgt-1", "orbit-sgt-session");
+    home.ok(
+        &[
+            "roster",
+            "retire",
+            "orbit-sgt-1",
+            "--group",
+            "g-23",
+            "--confirm",
+            "--json",
+        ],
+        b"",
+    );
+    // Retired while still planned, with no session.
+    home.ok(
+        &[
+            "roster",
+            "retire",
+            "scribe-lt",
+            "--group",
+            "g-23",
+            "--confirm",
+            "--json",
+        ],
+        b"",
+    );
+    // `canon-lt` stays planned and assignable, with no seat row.
+
+    let status = home.ok_as(Some(OPENING), &["status", "--group", "g-23", "--json"], b"");
+    let gaps = status["gaps"].to_string();
+    for kept in [
+        "duty/orbit-lt/starting",
+        "duty/formation-lt/starting",
+        "duty/canon-lt/starting",
+    ] {
+        assert!(gaps.contains(kept), "missing {kept}: {status}");
+    }
+    for retired in ["duty/orbit-sgt-1/starting", "duty/scribe-lt/starting"] {
+        assert!(!gaps.contains(retired), "retired {retired}: {status}");
+    }
+    let text = home.run_as(Some(OPENING), &["status", "--group", "g-23"], b"");
+    assert!(text.status.success(), "{text:?}");
+    let stdout = String::from_utf8_lossy(&text.stdout);
+    assert!(stdout.contains("duty/orbit-lt/starting"), "{stdout}");
+    assert!(!stdout.contains("duty/scribe-lt/starting"), "{stdout}");
+    assert!(!stdout.contains("duty/orbit-sgt-1/starting"), "{stdout}");
+}
+
+#[test]
 fn suspend_checks_retained_closing_duty_bytes() {
     let home = Home::new();
     home.write_duty(b"[duty.global]\n[duty.lieutenant]\nclosing=\"Finish work\"\n");

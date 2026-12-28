@@ -211,7 +211,10 @@ pub(super) fn run(
         .source("requests", || group.requests().list())
         .map(|all| open_requests(all, visible.as_deref(), now))
         .map_or((None, None), |(open, overdue)| (Some(open), Some(overdue)));
-    match crate::app::roster::duty_gaps(&group, true) {
+    match crate::app::roster::duty_gaps(
+        &group,
+        crate::app::roster::DutyParticipants::StartingCurrentSeats,
+    ) {
         Ok(duty_gaps) => gaps.extend(
             duty_gaps
                 .into_iter()

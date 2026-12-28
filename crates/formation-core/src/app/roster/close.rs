@@ -158,6 +158,15 @@ struct Review {
     reports: Vec<HandoffDraft>,
 }
 
+/// Which seats duty evidence covers.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) enum DutyParticipants {
+    /// Planned seats and seat rows that have not retired, for starting reminders.
+    StartingCurrentSeats,
+    /// Seats that have participated, for the close review.
+    CloseReview,
+}
+
 pub(super) fn save_evidence(
     ctx: &Ctx<'_>,
     request: CloseEvidenceRequest,
@@ -511,7 +520,7 @@ fn local_review(group: &GroupSnapshot<'_>, actor: &str, now: i64) -> Result<Revi
         || !leases.standbys.is_empty()
         || group.hook_waiter().has_live_waiter(now)?
     {
-        let detail = match duty_gaps(group, false) {
+        let detail = match duty_gaps(group, DutyParticipants::CloseReview) {
             Ok(gaps) => gaps.join("; "),
             Err(_) => "duty gaps unavailable".to_owned(),
         };
@@ -586,7 +595,13 @@ fn local_review(group: &GroupSnapshot<'_>, actor: &str, now: i64) -> Result<Revi
         review.gaps.push(Gap::new(gap.id, gap.message));
     }
     // Close verifies the bytes of every collected record itself.
-    duty_evidence(group, &seats, &mut review, false, &|_| true)?;
+    duty_evidence(
+        group,
+        &seats,
+        &mut review,
+        DutyParticipants::CloseReview,
+        &|_| true,
+    )?;
     Ok(review)
 }
 
@@ -594,7 +609,7 @@ fn duty_evidence(
     group: &GroupSnapshot<'_>,
     seats: &[formation_store::contract::GroupSeatState],
     review: &mut Review,
-    include_unjoined: bool,
+    participants: DutyParticipants,
     retained: &dyn Fn(&ArtifactRecord) -> bool,
 ) -> Result<(), Error> {
     let Some(pin) = group.pinned_duty()? else {
@@ -609,7 +624,7 @@ fn duty_evidence(
     let duties = duty::parse(&pin.text).map_err(|_| refusal("pinned duties are unreadable"))?;
     for member in group.roster().seats()? {
         let Some(seat) = seats.iter().find(|seat| seat.name == member.name) else {
-            if include_unjoined {
+            if participants == DutyParticipants::StartingCurrentSeats {
                 let scope =
                     duty::Scope::parse(&member.role).ok_or_else(|| refusal("unknown duty rank"))?;
                 for _assignment in duties.assigned(scope).iter().filter(|duty| {
@@ -626,8 +641,11 @@ fn duty_evidence(
             }
             continue;
         };
+        if participants == DutyParticipants::StartingCurrentSeats && seat.retired_at.is_some() {
+            continue;
+        }
         let history = group.duty_history(&seat.name)?;
-        if !include_unjoined
+        if participants == DutyParticipants::CloseReview
             && seat.session_id.is_none()
             && history.is_empty()
             && group
@@ -696,7 +714,7 @@ fn planned_retirement(event: &SeatHistoryEntry) -> bool {
 
 pub(in crate::app) fn duty_gaps(
     group: &GroupSnapshot<'_>,
-    include_unjoined: bool,
+    participants: DutyParticipants,
 ) -> Result<Vec<String>, Error> {
     let mut review = Review {
         gaps: Vec::new(),
@@ -707,7 +725,7 @@ pub(in crate::app) fn duty_gaps(
         group,
         &group.seats().list()?,
         &mut review,
-        include_unjoined,
+        participants,
         &|_| true,
     )?;
     Ok(review.gaps.iter().map(describe).collect())
@@ -736,7 +754,7 @@ pub(super) fn closing_duty_gaps(
         &group,
         &group.seats().list()?,
         &mut review,
-        false,
+        DutyParticipants::CloseReview,
         &|record| verified_record(store, record, access).is_some(),
     )?;
     Ok(review
