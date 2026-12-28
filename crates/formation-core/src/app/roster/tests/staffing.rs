@@ -12,8 +12,10 @@ use formation_store::contract::{
 };
 use formation_store::{GroupId, HomeStore, SessionId};
 use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 use std::time::Duration;
 
+use crate::Env;
 use crate::app::roster::group::GroupStatus;
 use crate::app::roster::staffing::{self, OpenRequest, UpdateChange, UpdateRequest};
 use crate::composition::test_env;
@@ -91,24 +93,9 @@ fn verify_duty(
         .unwrap();
 }
 
-#[test]
-fn suspend_releases_report_snapshots_and_verifies_closing_evidence_only() {
-    let root = TempRoot::new("FORMATION").unwrap();
-    let home = root.home().join(".formation");
-    std::fs::create_dir_all(&home).unwrap();
-    std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let duty_path = home.join("duty.toml");
-    std::fs::write(&duty_path, DUTY).unwrap();
-    std::fs::set_permissions(&duty_path, std::fs::Permissions::from_mode(0o600)).unwrap();
-
-    let colonel_session = SessionId::try_new("colonel-session").unwrap();
-    let orbit_session = SessionId::try_new("orbit-lt-session").unwrap();
-    let formation_session = SessionId::try_new("formation-lt-session").unwrap();
-    let group_id = GroupId::try_new("g-23").unwrap();
-
-    let env = test_env(&home, None, None, Some("colonel-session"), false);
-    let ctx = Ctx {
-        env: &env,
+fn test_ctx(env: &Env) -> Ctx<'_> {
+    Ctx {
+        env,
         mail: None,
         home_group: None,
         home_join: None,
@@ -116,11 +103,20 @@ fn suspend_releases_report_snapshots_and_verifies_closing_evidence_only() {
         actor: None,
         cwd: None,
         clock: || time::OffsetDateTime::from_unix_timestamp(100).unwrap(),
-    };
+    }
+}
+
+/// Open group `g-23` in a new home with lieutenant closing duties.
+fn open_group(ctx: &Ctx<'_>, home: &Path, attempt: &str) {
+    std::fs::create_dir_all(home).unwrap();
+    std::fs::set_permissions(home, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let duty_path = home.join("duty.toml");
+    std::fs::write(&duty_path, DUTY).unwrap();
+    std::fs::set_permissions(&duty_path, std::fs::Permissions::from_mode(0o600)).unwrap();
     staffing::open(
-        &ctx,
+        ctx,
         OpenRequest {
-            attempt: "snapshot-boundary".into(),
+            attempt: attempt.into(),
             scribe_id: Some("g-23".into()),
             title: None,
             from: None,
@@ -128,6 +124,21 @@ fn suspend_releases_report_snapshots_and_verifies_closing_evidence_only() {
         },
     )
     .unwrap();
+}
+
+#[test]
+fn suspend_releases_report_snapshots_and_verifies_closing_evidence_only() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home().join(".formation");
+
+    let colonel_session = SessionId::try_new("colonel-session").unwrap();
+    let orbit_session = SessionId::try_new("orbit-lt-session").unwrap();
+    let formation_session = SessionId::try_new("formation-lt-session").unwrap();
+    let group_id = GroupId::try_new("g-23").unwrap();
+
+    let env = test_env(&home, None, None, Some("colonel-session"), false);
+    let ctx = test_ctx(&env);
+    open_group(&ctx, &home, "snapshot-boundary");
 
     let store = HomeStore::open(&home).unwrap();
     let pin_digest = store
@@ -232,6 +243,7 @@ fn suspend_releases_report_snapshots_and_verifies_closing_evidence_only() {
             revision: 2,
             change: UpdateChange::Suspend(Some("pause".into())),
         },
+        || {},
         &mut |record| {
             verified_ids.push(record.artifact_id.to_string());
             if !concurrent_update_ran {
@@ -318,4 +330,70 @@ fn suspend_releases_report_snapshots_and_verifies_closing_evidence_only() {
         "intact closing artifact must not report a gap: {:?}",
         report.closing_duty_gaps
     );
+}
+
+// STD-04 R23: no public boundary can order a second writer between a commit and its response.
+#[test]
+fn group_update_reports_its_own_transition_when_a_resume_precedes_the_response() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home().join(".formation");
+    let env = test_env(&home, None, None, Some("colonel-session"), false);
+    let ctx = test_ctx(&env);
+    open_group(&ctx, &home, "commit-to-response");
+    let store = HomeStore::open(&home).unwrap();
+    let group_id = GroupId::try_new("g-23").unwrap();
+    let join = |seat: &str, session: &str| {
+        let session = SessionId::try_new(session).unwrap();
+        store
+            .write_group(&group_id, |tx| {
+                tx.seats().bind(seat, Some(&session))?;
+                Ok(())
+            })
+            .unwrap();
+    };
+    join("0-colonel", "colonel-session");
+    join("formation-lt", "formation-lt-session");
+
+    let mut resumed = None;
+    let suspended = staffing::update_with_hooks(
+        &ctx,
+        UpdateRequest {
+            group: "g-23".into(),
+            revision: 1,
+            change: UpdateChange::Suspend(Some("pause".into())),
+        },
+        || {
+            let report = staffing::update(
+                &ctx,
+                UpdateRequest {
+                    group: "g-23".into(),
+                    revision: 2,
+                    change: UpdateChange::Resume(None),
+                },
+            );
+            resumed = Some(report.unwrap());
+            join("orbit-lt", "orbit-lt-session");
+        },
+        &mut |_| {},
+    )
+    .unwrap();
+    let resumed = resumed.unwrap();
+
+    assert_eq!(suspended.revision, 2);
+    assert_eq!(suspended.status, GroupStatus::Suspended);
+    assert!(suspended.suspended_at.is_some());
+    assert_eq!(suspended.suspended_reason.as_deref(), Some("pause"));
+    assert_eq!(suspended.joined_seats, 2);
+    assert_eq!(
+        suspended.closing_duty_gaps,
+        [
+            "duty/formation-lt/closing (formation-lt closing duty lacks current verified \
+             evidence)"
+        ],
+        "a lieutenant who joined after the suspension owes it nothing"
+    );
+    assert_eq!(resumed.revision, 3);
+    assert_eq!(resumed.status, GroupStatus::Active);
+    assert_eq!(resumed.suspended_at, None);
+    assert_eq!(resumed.suspended_reason, None);
 }
