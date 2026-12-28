@@ -28,7 +28,6 @@ docs/development.md list-item 61
 docs/development.md paragraph 87
 docs/development.md table-cell 63
 docs/usage.md list-item 101
-docs/usage.md list-item 97
 docs/usage.md list-item 82
 docs/usage.md list-item 75
 docs/usage.md list-item 75
@@ -60,7 +59,6 @@ docs/usage.md paragraph 89
 docs/usage.md paragraph 89
 docs/usage.md paragraph 88
 docs/usage.md paragraph 88
-docs/usage.md paragraph 87
 docs/usage.md paragraph 86
 docs/usage.md paragraph 85
 docs/usage.md paragraph 82
@@ -68,7 +66,6 @@ docs/usage.md paragraph 81
 docs/usage.md table-cell 55
 docs/usage.md table-cell 55
 docs/usage.md table-cell 53
-docs/usage.md table-cell 48
 docs/usage.md table-cell 47
 docs/usage.md table-cell 44
 docs/usage.md table-cell 42
