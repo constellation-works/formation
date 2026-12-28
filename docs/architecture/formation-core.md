@@ -23,7 +23,7 @@ It implements every command workflow, pure subject rule, environment lookup and 
 | --- | --- |
 | `app/` | Owns Formation application entry points and may import `composition`, `runtime`, `formation-store`, `cw-base`, `time`, `tracing`, `serde`, `serde_json`, `sha2`, `thiserror` and `toml`. |
 | `composition.rs` | Owns the process environment captured once and composed per invocation and may import `formation-store`, `cw-base`, `thiserror`, `serde` and `serde_json`. |
-| `runtime/` | Owns the shared execution context and mailbox presence and may import `composition`, `formation-store`, `cw-base`, `time`, `tracing` and `serde`. |
+| `runtime/` | Owns the shared execution context, mailbox presence and the legacy-target write refusal and may import `composition`, `formation-store`, `cw-base`, `time`, `tracing` and `serde`. |
 
 ```
 app/
@@ -57,7 +57,7 @@ Each subject under `app/` keeps its command and outcome types beside its workflo
 
 ### Shared runtime
 
-`runtime/` supplies the uniform execution boundary (`App` trait, `RoomAccess`, `Ctx` and `exec`), UTC clock, audit helpers (`AuditAction`, fail-open `AuditGuard` for home-database groups only, on the existing-group and join paths that carry a `HomeStore` and `GroupId` — legacy rooms are read-only and are never guarded — and transactional `record_delivery` and `record_group_transaction` with its `AuditCaller`, which append through the caller's home-database `GroupTx` and likewise never apply to legacy rooms), envelope id reservation (`reserve_envelope_id`) and shared occupant eligibility (`holds_session`, in `occupant.rs`).
+`runtime/` supplies the uniform execution boundary (`App` trait, `RoomAccess`, `Ctx` and `exec`), UTC clock, audit helpers (`AuditAction`, fail-open `AuditGuard` for home-database groups only, on the existing-group and join paths that carry a `HomeStore` and `GroupId` — legacy rooms are read-only and are never guarded — and transactional `record_delivery` and `record_group_transaction` with its `AuditCaller`, which append through the caller's home-database `GroupTx` and likewise never apply to legacy rooms), envelope id reservation (`reserve_envelope_id`) and shared occupant eligibility (`holds_session`, in `occupant.rs`) and the legacy-target write refusal (`legacy_read_only`), which an app returns when a write meets a legacy target so no app needs another app's diagnostic.
 
 `runtime/presence.rs` owns the shared presence window (`held`), last-seen formatting and projection of mailbox records into `SeatStatus`. Roster uses the projection for its group and legacy views and applies its presentation rules there. Mail combines the projection with recipient reach in `who` and re-exports `SeatStatus` at `app::mail::SeatStatus` for compatibility.
 
@@ -78,6 +78,7 @@ Each subject under `app/` keeps its command and outcome types beside its workflo
 | Runtime direction | `runtime/` never imports `app/` |
 | Duty direction | `app/duty/` never imports `app/roster/` |
 | Roster direction | `app/roster/` never imports `app/mail/` |
+| Grant direction | `app/grant/` never imports `app/mail/` |
 | Single chokepoint | Every app's `exec` forwards to `runtime::exec`; apps never start the runtime or `AuditGuard` directly |
 | Pure rules | `rule.rs` modules stay pure functions without `HomeStore`, `HomeSnapshot`, `HomeTx`, `GroupSnapshot`, `GroupTx`, `Store`, `Snapshot`, `runtime/` or `composition.rs` |
 | Store access | Core reaches storage through `HomeStore`, `HomeSnapshot`, `HomeTx`, `GroupSnapshot`, `GroupTx`, read-only legacy `Store` and `Snapshot`, and `formation_store::scaffold`, never naming `formation_store::repository` |

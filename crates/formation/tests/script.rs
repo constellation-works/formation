@@ -285,6 +285,55 @@ fn check_dependency_direction_catches_grouped_std_net_import() {
 }
 
 #[test]
+fn check_dependency_direction_catches_a_direct_grant_to_mail_import() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let script = copy_script("check-dependency-direction.sh", root);
+
+    let grant = root.join("crates/formation-core/src/app/grant");
+    fs::create_dir_all(&grant).unwrap();
+    fs::write(grant.join("mod.rs"), "use crate::app::mail::read_only;\n").unwrap();
+
+    let out = run_script(&script);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("grant must not import mail"));
+}
+
+#[test]
+fn check_dependency_direction_catches_a_grouped_grant_to_mail_import() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let script = copy_script("check-dependency-direction.sh", root);
+
+    let grant = root.join("crates/formation-core/src/app/grant");
+    fs::create_dir_all(&grant).unwrap();
+    fs::write(grant.join("mod.rs"), "use crate::app::{mail::read_only};\n").unwrap();
+
+    let out = run_script(&script);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("grant must not import mail"));
+}
+
+#[test]
+fn check_dependency_direction_accepts_the_grant_runtime_legacy_refusal() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let script = copy_script("check-dependency-direction.sh", root);
+
+    let grant = root.join("crates/formation-core/src/app/grant");
+    fs::create_dir_all(&grant).unwrap();
+    fs::write(
+        grant.join("mod.rs"),
+        "use crate::runtime::legacy_read_only;\n",
+    )
+    .unwrap();
+
+    let out = run_script(&script);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!stderr.contains("grant must not import mail"), "{stderr}");
+}
+
+#[test]
 fn check_dependency_direction_leaves_clippys_file_and_environment_bans_to_clippy() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

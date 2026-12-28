@@ -294,7 +294,7 @@ impl<'a> App for Mail<'a> {
         match ctx.target()? {
             Target::Legacy(mail) => {
                 if matches!(cmd, Command::Leave | Command::Send { .. } | Command::Ack(_)) {
-                    return Err(read_only());
+                    return Err(runtime::legacy_read_only());
                 }
                 let seat = caller_to_seat_ref(&mail.caller)?;
                 let snapshot = mail.store.read_compat()?;
@@ -377,14 +377,6 @@ impl<'a> App for Mail<'a> {
 /// Run one mail operation and hand its typed outcome to the surface.
 pub fn exec<R>(env: &Env, cmd: Command<'_>, finish: impl FnOnce(Result<Outcome, Error>) -> R) -> R {
     runtime::exec::<Mail<'_>, R>(env, cmd, finish)
-}
-
-/// A write to a legacy room, which is only read.
-pub(in crate::app) fn read_only() -> Error {
-    refused(
-        "legacy_read_only",
-        "this is a legacy group and read-only; `group show`, `roster show` and `mail log` read it",
-    )
 }
 
 fn missing_context() -> Error {

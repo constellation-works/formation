@@ -1,9 +1,11 @@
-//! Owns the shared execution context and mailbox presence and may import
-//! composition, formation-store, cw-base, time, tracing and serde.
+//! Owns the shared execution context, mailbox presence and the legacy-target
+//! write refusal and may import composition, formation-store, cw-base, time,
+//! tracing and serde.
 
 mod audit;
 mod envelope;
 mod exec;
+mod legacy;
 mod occupant;
 pub(crate) mod presence;
 #[cfg(test)]
@@ -14,6 +16,7 @@ use crate::composition::{HomeGroupContext, HomeHookContext, HomeJoinContext, Mai
 pub(crate) use audit::{AuditAction, AuditCaller, record_delivery, record_group_transaction};
 pub(crate) use envelope::reserve_envelope_id;
 pub(crate) use exec::{App, RoomAccess, exec};
+pub(crate) use legacy::legacy_read_only;
 pub(crate) use occupant::holds_session;
 pub(crate) use presence::held;
 

@@ -16,7 +16,6 @@ use cw_base::Error;
 use formation_store::contract::{AuditInput, GrantOrigin as Origin};
 
 use crate::Env;
-use crate::app::mail::read_only;
 use crate::runtime;
 use crate::runtime::{App, AuditAction, Ctx, RoomAccess, Target};
 use guard::require_joined_caller_group_tx;
@@ -294,7 +293,7 @@ impl<'a> App for GrantApp<'a> {
                 let store = &mail.store;
                 match cmd {
                     Command::Set { .. } | Command::Revoke { .. } | Command::Load { .. } => {
-                        Err(read_only())
+                        Err(runtime::legacy_read_only())
                     }
                     Command::CheckHouse { .. } => unreachable!(),
                     Command::List { query } => list_grants(store, &mail.caller, query),

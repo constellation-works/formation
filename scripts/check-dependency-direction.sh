@@ -292,6 +292,11 @@ ban_import "$CORE/app/duty" 'super' 'roster'                                "dut
 ban "$CORE/app/roster" '\b(app|super)::mail\b'                            "roster must not import mail"
 ban_import "$CORE/app/roster" 'crate::app' 'mail'                          "roster must not import mail"
 ban_import "$CORE/app/roster" 'super(::super)*' 'mail'                     "roster must not import mail"
+# Grant needs no mail state for the shared legacy write refusal, which lives
+# in the runtime (R1).
+ban "$CORE/app/grant" '\b(app|super)::mail\b'                             "grant must not import mail"
+ban_import "$CORE/app/grant" 'crate::app' 'mail'                           "grant must not import mail"
+ban_import "$CORE/app/grant" 'super(::super)*' 'mail'                      "grant must not import mail"
 # One chokepoint (R24): only runtime/exec.rs starts the runtime and the audit
 # guard. An app's exec forwards to it and supplies its parts through `App`.
 ban "$CORE/app"     'AuditGuard|Runtime::start'                           "an app runs through runtime::exec; it must not start the runtime or the audit guard"

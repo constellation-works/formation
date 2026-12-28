@@ -11,9 +11,9 @@ use formation_store::contract::{
 use formation_store::{GroupId, GroupSnapshot, GroupTx, HomeStore, Snapshot, Store};
 
 use super::{Ctx, Error, SeatRef, caller_ref, refused};
+use crate::app::mail::Reach;
 use crate::app::mail::send::{only_the_colonel, unknown_recipient};
-use crate::app::mail::{Reach, read_only};
-use crate::runtime::{Target, reserve_envelope_id};
+use crate::runtime::{Target, legacy_read_only, reserve_envelope_id};
 
 /// Run one expression against whichever store is behind the view.
 macro_rules! each {
@@ -65,7 +65,7 @@ impl Room<'_> {
         apply: impl FnOnce(&RoomTx<'_, '_>) -> Result<T, Error>,
     ) -> Result<T, Error> {
         match self {
-            Self::Legacy { .. } => Err(read_only()),
+            Self::Legacy { .. } => Err(legacy_read_only()),
             Self::Group { home, id } => home.write_group(id, |tx| apply(&RoomTx(tx))),
         }
     }
@@ -79,7 +79,7 @@ impl Room<'_> {
         apply: impl FnOnce(&RoomTx<'_, '_>) -> Result<T, Error>,
     ) -> Result<Option<T>, Error> {
         match self {
-            Self::Legacy { .. } => Err(read_only()),
+            Self::Legacy { .. } => Err(legacy_read_only()),
             Self::Group { home, id } => home.write(|tx| {
                 let closed = tx
                     .groups()
@@ -96,7 +96,7 @@ impl Room<'_> {
     /// Refuse a legacy room, which is only read, and a closed group.
     pub(super) fn ensure_open(&self) -> Result<(), Error> {
         match self {
-            Self::Legacy { .. } => Err(read_only()),
+            Self::Legacy { .. } => Err(legacy_read_only()),
             Self::Group { id, .. } if self.read(|view| view.closed())? => {
                 Err(refused("group_state", format!("group {id} is closed")))
             }
