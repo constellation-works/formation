@@ -1945,6 +1945,14 @@ fn operator_lines(doc: &Value) -> Vec<(String, String, String, String)> {
 
 #[test]
 fn a_workspace_filter_lists_a_staffed_seats_wildcard_grant_in_another_workspace() {
+    let usage = include_str!("../../../docs/usage.md");
+    assert!(
+        usage.contains("`applies_in`: effective; `seat_workspace`: the seat's roster workspace")
+    );
+    assert!(usage.contains(concat!(
+        "A grant entered for `all` reads `all` in the grouped `workspace`, ",
+        "but the seat-only `workspace` can show the seat's own workspace instead."
+    )));
     let (root, group) = setup_group();
     colonel_grant(&root, &group, "add", "orbit-lt", "operator", "all");
 
@@ -1970,6 +1978,22 @@ fn a_workspace_filter_lists_a_staffed_seats_wildcard_grant_in_another_workspace(
     let entry = &section(&doc, "operator")["entries"][0];
     assert_eq!(entry["grant_id"], checked["grant_id"], "{doc}");
     assert_eq!(entry["seat_workspace"], "orbit");
+
+    let seat = ok_json(
+        &root,
+        &[
+            "grant", "list", "--group", &group, "--seat", "orbit-lt", "--json",
+        ],
+        &[],
+    );
+    let entry = seat["settles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["class"] == "operator")
+        .unwrap();
+    assert_eq!(entry["workspace"], "orbit");
+    assert!(entry.get("applies_in").is_none());
 
     // A workspace nobody is staffed in is covered the same way.
     let doc = authority(
@@ -2349,6 +2373,15 @@ fn the_authority_view_prints_one_table_row_per_line() {
 
 #[test]
 fn the_grouped_view_prints_its_table_when_piped() {
+    let usage = include_str!("../../../docs/usage.md");
+    for claim in [
+        "| Automatic (`FORMATION_FORMAT=auto` or unset), piped | Table on stdout |",
+        "| `FORMATION_FORMAT=human` | Table on stdout |",
+        "| `--json` or `FORMATION_FORMAT=json` | JSON on stdout |",
+        "| Grouped (`--by`, or `--class`, `--workspace`, `--rank` or `--origin`, with or without `--seat`) | `groups[].entries` | Recorded |",
+    ] {
+        assert!(usage.contains(claim), "missing grant-list claim: {claim}");
+    }
     let (root, group) = setup_group();
     colonel_grant(&root, &group, "add", "lieutenant", "operator", "all");
     // Automatic piped output is the table; only `--json` or `FORMATION_FORMAT=json` asks for JSON.
@@ -2356,6 +2389,11 @@ fn the_grouped_view_prints_its_table_when_piped() {
     assert!(piped.status.success(), "{piped:?}");
     let text = String::from_utf8_lossy(&piped.stdout);
     assert!(text.starts_with("CLASS"), "{text}");
+    let row = text
+        .lines()
+        .find(|line| line.contains("operator") && line.contains("orbit-lt"))
+        .unwrap();
+    assert!(row.split_whitespace().any(|cell| cell == "all"), "{row}");
     assert!(
         serde_json::from_slice::<Value>(&piped.stdout).is_err(),
         "{text}"
@@ -2368,7 +2406,49 @@ fn the_grouped_view_prints_its_table_when_piped() {
     );
     assert_eq!(human.stdout, piped.stdout);
     let json = list_with(&root, &group, &["--by", "class", "--json"], &[]);
-    serde_json::from_slice::<Value>(&json.stdout).unwrap();
+    let doc: Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(
+        holders(section(&doc, "operator")),
+        [("orbit-lt", "all", "orbit"), ("site-lt", "all", "site")]
+    );
+}
+
+#[test]
+fn the_seat_summary_can_omit_a_grant_that_still_covers_another_workspace() {
+    let skill = include_str!("../../../plugin/skills/formation/references/authority.md");
+    assert!(skill.contains(concat!(
+        "`grant list --seat <seat>` is a summary. It can leave out a grant that covers every ",
+        "repository, so an absent line is not a refusal. ",
+        "`grant list --class <class>` shows who holds a class."
+    )));
+    let (root, group) = setup_group();
+    colonel_grant(&root, &group, "add", "orbit-lt", "operator", "all");
+    colonel_grant(&root, &group, "withhold", "orbit-lt", "operator", "orbit");
+    let seat = ok_json(
+        &root,
+        &[
+            "grant", "list", "--group", &group, "--seat", "orbit-lt", "--json",
+        ],
+        &[],
+    );
+    assert!(
+        seat["settles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|entry| entry["class"] != "operator")
+    );
+    let checked = ok_json(&root, &check_args(&group, "orbit-lt", "site"), &[]);
+    assert_eq!(checked["allowed"], true);
+    let grouped = authority(
+        &root,
+        &group,
+        &["--class", "operator", "--workspace", "site"],
+    );
+    assert_eq!(
+        holders(section(&grouped, "operator")),
+        [("orbit-lt", "all", "site")]
+    );
 }
 
 /// `grant list` for `group` with `flags` and the environment `env`, through a pipe.
@@ -2501,6 +2581,12 @@ fn the_authority_view_refuses_bad_names_and_accepts_a_well_formed_absent_workspa
 
 #[test]
 fn a_workspace_filter_keeps_a_group_wide_seat_grant_as_all_for_a_colonel() {
+    let design = include_str!("../../../docs/design/delegated-authority/2_design.md");
+    assert!(design.contains(concat!(
+        "The colonel has no staffed workspace to confine it, so its seat-targeted or rank grant ",
+        "for `all` is a group-wide row that the view retains with `applies_in` `all` under any ",
+        "filtered workspace, unless the colonel has an entry for that workspace."
+    )));
     let (root, group) = setup_group();
     colonel_grant(&root, &group, "add", "0-colonel", "operator", "all");
 
