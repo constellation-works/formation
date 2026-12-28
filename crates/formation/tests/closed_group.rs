@@ -56,6 +56,10 @@ assert db.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()[0] == 0
 db.close()
 ";
 
+/// The shared diagnostic every legacy writer refuses with (see `runtime::legacy_read_only`).
+const LEGACY_READ_ONLY_MESSAGE: &str =
+    "this is a legacy group and read-only; `group show`, `roster show` and `mail log` read it";
+
 const WRITERS: &[&[&str]] = &[
     &["watch", "run"],
     &["grant", "revoke", "1"],
@@ -482,6 +486,7 @@ fn a_refused_write_on_a_closed_group_prints_one_json_object() {
         assert!(out.stdout.is_empty(), "{id}: {out:?}");
         let error: Value = serde_json::from_slice(&out.stderr).unwrap();
         assert_eq!(error["code"], "legacy_read_only", "{error}");
+        assert_eq!(error["error"], LEGACY_READ_ONLY_MESSAGE, "{id}: {error}");
         assert!(files(&old) == before, "{id} changed the closed group");
     }
 }
@@ -530,6 +535,10 @@ fn refuse_writers(home: &Home, before: &Files) {
         assert_eq!(out.status.code(), Some(1), "{args:?}: {out:?}");
         let error: Value = serde_json::from_slice(&out.stderr).unwrap();
         assert_eq!(error["code"], "legacy_read_only", "{args:?}: {error}");
+        assert_eq!(
+            error["error"], LEGACY_READ_ONLY_MESSAGE,
+            "{args:?}: {error}"
+        );
         assert!(files(&old) == *before, "{args:?} changed the closed group");
     };
     for writer in WRITERS {
