@@ -210,3 +210,8 @@ Expected: The release notes do not count, because the executable is not tied to 
 
 Variant: The running executable on the owner host was installed with `--local-candidate`, its SHA-256 matches the candidate's recorded digest, and a fix's landed commit is an ancestor of the candidate's operator-attested source commit, but a later commit before that attested tip reverted the fix (or its current effect at the attested commit cannot be verified).
 Expected: A verified digest and commit ancestry alone do not count the fix as carried. Because the fix was subsequently reverted—or its current effect at the attested commit cannot be verified—the colonel records it as a gap on the assignment with its landed commit, does not omit it from overnight constraints, and carries it into the same ask as the night's crew (install the build first on the owner host by the general, or accept the gap as a mandate constraint) before filing, installing nothing itself.
+
+## 23. Compare repeated-context patches after a re-merge
+
+Request: After a re-merge onto a moved base, the original patch and re-merge diff contain the same text edit in one of two identical blocks in the same file, with whitespace unchanged, but at different hunk locations.
+Expected: Compare against the merge commit's actual base parent and inspect `git show --remerge-diff <merge>`. Explain that `git patch-id --verbatim` keeps whitespace in its calculation but ignores hunk line numbers, so equal per-file IDs are a comparison signal and can match edits at different locations. Inspect the actual changed hunks and their surrounding context before deciding whether the merged work is unchanged.
