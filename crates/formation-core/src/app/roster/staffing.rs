@@ -736,16 +736,17 @@ pub(super) fn apply(ctx: &Ctx<'_>, request: ApplyRequest) -> Result<PlanApplicat
 
 /// Change a group's title, or suspend or resume it.
 pub(super) fn update(ctx: &Ctx<'_>, request: UpdateRequest) -> Result<GroupChangeReport, Error> {
-    update_with(ctx, request, super::close::verify_closing_duties)
+    update_with(ctx, request, || {}, super::close::verify_closing_duties)
 }
 
 #[cfg(test)]
 pub(super) fn update_with_hooks(
     ctx: &Ctx<'_>,
     request: UpdateRequest,
+    committed: impl FnOnce(),
     before_verify: &mut dyn FnMut(&formation_store::contract::ArtifactRecord),
 ) -> Result<GroupChangeReport, Error> {
-    update_with(ctx, request, |store, id, session, duties| {
+    update_with(ctx, request, committed, |store, id, session, duties| {
         super::close::verify_closing_duties_with_hooks(store, id, session, duties, before_verify)
     })
 }
@@ -753,7 +754,8 @@ pub(super) fn update_with_hooks(
 fn update_with(
     ctx: &Ctx<'_>,
     request: UpdateRequest,
-    mut verify_closing: impl FnMut(
+    committed: impl FnOnce(),
+    verify_closing: impl FnOnce(
         &HomeStore,
         &GroupId,
         Option<&SessionId>,
@@ -788,7 +790,9 @@ fn update_with(
         UpdateChange::Suspend(_) => "suspend",
         UpdateChange::Resume(_) => "resume",
     };
-    store.write(|tx| {
+    // The report is read by the transaction that commits the change, so a later writer cannot
+    // alter which transition it describes.
+    let (mut report, closing_duties) = store.write(|tx| {
         let actor = authorize(
             session.as_ref(),
             |session| tx.session_route(session),
@@ -832,39 +836,10 @@ fn update_with(
                     evidence_refs: &[],
                 },
             ),
-        }
+        }?;
+        change_report(tx, &id, change, session.as_ref())
     })?;
-    let (mut report, closing_duties) = {
-        let snapshot = store.read()?;
-        let group = snapshot.group(&id)?;
-        let record = group.record();
-        let (suspended_at, suspended_reason) = match &record.lifecycle {
-            GroupLifecycle::Suspended(suspension) => {
-                (rfc3339(suspension.at), suspension.reason.clone())
-            }
-            GroupLifecycle::Active | GroupLifecycle::Closed(_) => (None, None),
-        };
-        let seats = group.seats().list()?;
-        let joined_seats = seats.iter().filter(|seat| holds_session(seat)).count();
-        let closing_duties = (change == "suspend").then(|| {
-            super::close::select_closing_duties(&snapshot, &group, &seats, session.as_ref())
-        });
-        let report = GroupChangeReport {
-            group: record.id.to_string(),
-            change,
-            revision: record.revision,
-            status: GroupStatus::from_lifecycle(&record.lifecycle),
-            title: record.title.clone(),
-            suspended_at,
-            suspended_reason,
-            agent_seats: group.roster().seats()?.len(),
-            joined_seats,
-            closing_duty_gaps: Vec::new(),
-            grants_authority: false,
-            grants_routes: false,
-        };
-        (report, closing_duties)
-    };
+    committed();
     if let Some(closing_duties) = closing_duties {
         report.closing_duty_gaps = match closing_duties {
             Ok(duties) => verify_closing(&store, &id, session.as_ref(), duties),
@@ -872,6 +847,54 @@ fn update_with(
         };
     }
     Ok(report)
+}
+
+/// The report of the change `tx` has made but not yet committed, with the closing duty records a
+/// suspension still has to verify. A failure to select those records does not undo the change.
+fn change_report(
+    tx: &HomeTx<'_>,
+    id: &GroupId,
+    change: &'static str,
+    session: Option<&SessionId>,
+) -> Result<
+    (
+        GroupChangeReport,
+        Option<Result<super::close::ClosingDuties, Error>>,
+    ),
+    Error,
+> {
+    let scoped = tx.group(id)?;
+    let group = scoped.snapshot()?;
+    let record = group.record();
+    let (suspended_at, suspended_reason) = match &record.lifecycle {
+        GroupLifecycle::Suspended(suspension) => {
+            (rfc3339(suspension.at), suspension.reason.clone())
+        }
+        GroupLifecycle::Active | GroupLifecycle::Closed(_) => (None, None),
+    };
+    let seats = group.seats().list()?;
+    let closing_duties = (change == "suspend").then(|| {
+        let bound = session
+            .map(|caller| tx.session_route(caller))
+            .transpose()?
+            .flatten();
+        super::close::select_closing_duties(&group, &seats, bound)
+    });
+    let report = GroupChangeReport {
+        group: record.id.to_string(),
+        change,
+        revision: record.revision,
+        status: GroupStatus::from_lifecycle(&record.lifecycle),
+        title: record.title.clone(),
+        suspended_at,
+        suspended_reason,
+        agent_seats: group.roster().seats()?.len(),
+        joined_seats: seats.iter().filter(|seat| holds_session(seat)).count(),
+        closing_duty_gaps: Vec::new(),
+        grants_authority: false,
+        grants_routes: false,
+    };
+    Ok((report, closing_duties))
 }
 
 /// Resume a recorded opening attempt when the request names the same identity and plan.

@@ -158,7 +158,7 @@ struct Review {
     reports: Vec<HandoffDraft>,
 }
 
-/// Closing duty obligations selected from one read snapshot before verifying retained bytes.
+/// Closing duty obligations selected at one group revision, before verifying retained bytes.
 pub(super) struct ClosingDuties {
     bound: Option<GroupSeatState>,
     items: Vec<DutyItem>,
@@ -745,18 +745,13 @@ pub(in crate::app) fn duty_gaps(
     Ok(review.gaps.iter().map(describe).collect())
 }
 
-/// Select closing duty gaps and closing artifact records from `snapshot` without opening a
-/// second reader or reading any artifact file.
+/// Select closing duty gaps and closing artifact records from `group` without opening a second
+/// reader or reading any artifact file. `bound` is the caller's seat at the same revision.
 pub(super) fn select_closing_duties(
-    snapshot: &formation_store::HomeSnapshot,
     group: &GroupSnapshot<'_>,
     seats: &[GroupSeatState],
-    session: Option<&SessionId>,
+    bound: Option<GroupSeatState>,
 ) -> Result<ClosingDuties, Error> {
-    let bound = session
-        .map(|caller| snapshot.session_route(caller))
-        .transpose()?
-        .flatten();
     let mut items = Vec::new();
     collect_duties(group, seats, DutyParticipants::CloseReview, true, |item| {
         items.push(item);
