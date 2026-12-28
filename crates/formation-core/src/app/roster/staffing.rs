@@ -22,7 +22,7 @@ use super::predecessor::{self, PredecessorBrief};
 use super::{AssignableKind, check_assignable, retired_among_tx};
 use crate::app::duty;
 use crate::composition;
-use crate::runtime::Ctx;
+use crate::runtime::{Ctx, holds_session};
 
 /// Longest accepted group title, in bytes.
 const MAX_TITLE_LEN: usize = 200;
@@ -1380,11 +1380,6 @@ fn check_title(title: &str) -> Result<&str, Error> {
         .into());
     }
     Ok(title)
-}
-
-/// Whether an unretired seat has a session bound to it.
-pub(in crate::app) fn holds_session(seat: &GroupSeatState) -> bool {
-    seat.retired_at.is_none() && seat.session_id.is_some()
 }
 
 /// Whether the session verified for `start` still holds the seat at the bound generation.

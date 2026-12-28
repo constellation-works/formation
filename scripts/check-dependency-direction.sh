@@ -283,6 +283,11 @@ ban_import "$CORE"   'std' 'net'                                           "no c
 # The runtime sits below the apps; apps depend on it, never the reverse (R1).
 ban "$CORE/runtime"  'crate::app'                                         "runtime must not import an app"
 ban_import "$CORE/runtime" 'crate' 'apps?'                                  "runtime must not import an app"
+# Duty holds pure file parsing and pinned-assignment checks below roster;
+# roster reads pinned duties, never the reverse (R1).
+ban "$CORE/app/duty" '(crate::app|super)::roster\b|\bapp::roster\b'         "duty must not import roster"
+ban_import "$CORE/app/duty" 'crate::app' 'roster'                           "duty must not import roster"
+ban_import "$CORE/app/duty" 'super' 'roster'                                "duty must not import roster"
 # One chokepoint (R24): only runtime/exec.rs starts the runtime and the audit
 # guard. An app's exec forwards to it and supplies its parts through `App`.
 ban "$CORE/app"     'AuditGuard|Runtime::start'                           "an app runs through runtime::exec; it must not start the runtime or the audit guard"

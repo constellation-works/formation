@@ -4,7 +4,7 @@ summary: Application workflows, domain rules, composition and shared runtime in 
 reader: a contributor adding or changing a subject workflow, domain rule, environment lookup or runtime check
 question: what does formation-core own, how are its apps and runtime structured, and what are its public entry points?
 created_date: 2026-12-08
-updated_date: 2026-12-27
+updated_date: 2026-12-28
 ---
 
 # formation-core
@@ -38,7 +38,7 @@ Each subject under `app/` keeps its command and outcome types beside its workflo
 | Module | Owns |
 | --- | --- |
 | `app/artifact.rs` | Internal publication of shift evidence for `duty report`, `duty handoff`, `group handoff` and `group close`: checks local source paths, derives operation ids, and saves or stages bytes at a group revision under the verified seat's attribution |
-| `app/duty/` | Offline reading and validation of the operator's duty file in the Formation home (`file.rs`: the global and rank tables, three phases, additive composition) and the exact text and SHA-256 digest a group pins. `assigned.rs` checks occupant generations, independent verification and stored evidence for phase events |
+| `app/duty/` | Offline reading and validation of the operator's duty file in the Formation home (`file.rs`: the global and rank tables, three phases, additive composition, reading `formation_store::contract::roster::Rank` directly) and the exact text and SHA-256 digest a group pins. `assigned.rs` checks occupant generations via `runtime::holds_session`, independent verification and stored evidence for phase events, without importing `app/roster/` |
 | `app/grant/` | Authority grants, withholds, house catalogs (`house` commands) and group rules (`rule` commands), with pure rules in `rule.rs`. Reach collects the store's borrowed `RosterSeat` workspace view into sorted sets |
 | `app/hook.rs` | Mail delivery into client **hooks** (Claude Code, Codex and Antigravity callbacks), including generation-fenced Claude waiter leases across indexed `formation.sqlite3` session routes |
 | `app/init/` | Offline installation and reconciliation of the embedded skill, provider hooks and the init receipt |
@@ -57,7 +57,7 @@ Each subject under `app/` keeps its command and outcome types beside its workflo
 
 ### Shared runtime
 
-`runtime/` supplies the uniform execution boundary (`App` trait, `RoomAccess`, `Ctx` and `exec`), UTC clock, audit helpers (`AuditAction`, fail-open `AuditGuard` for home-database groups only, on the existing-group and join paths that carry a `HomeStore` and `GroupId` — legacy rooms are read-only and are never guarded — and transactional `record_delivery` and `record_group_transaction` with its `AuditCaller`, which append through the caller's home-database `GroupTx` and likewise never apply to legacy rooms), envelope id reservation (`reserve_envelope_id`) and the shared presence window (`held`).
+`runtime/` supplies the uniform execution boundary (`App` trait, `RoomAccess`, `Ctx` and `exec`), UTC clock, audit helpers (`AuditAction`, fail-open `AuditGuard` for home-database groups only, on the existing-group and join paths that carry a `HomeStore` and `GroupId` — legacy rooms are read-only and are never guarded — and transactional `record_delivery` and `record_group_transaction` with its `AuditCaller`, which append through the caller's home-database `GroupTx` and likewise never apply to legacy rooms), envelope id reservation (`reserve_envelope_id`), shared occupant eligibility (`holds_session`, in `occupant.rs`) and the shared presence window (`held`).
 
 ## Dependencies
 
@@ -69,11 +69,12 @@ Each subject under `app/` keeps its command and outcome types beside its workflo
 
 ### Internal boundaries
 
-[The dependency gate](../../scripts/check-dependency-direction.sh) and `clippy.toml` enforce five boundaries inside `formation-core`:
+[The dependency gate](../../scripts/check-dependency-direction.sh) and `clippy.toml` enforce six boundaries inside `formation-core`:
 
 | Boundary | Rule |
 | --- | --- |
 | Runtime direction | `runtime/` never imports `app/` |
+| Duty direction | `app/duty/` never imports `app/roster/` |
 | Single chokepoint | Every app's `exec` forwards to `runtime::exec`; apps never start the runtime or `AuditGuard` directly |
 | Pure rules | `rule.rs` modules stay pure functions without `HomeStore`, `HomeSnapshot`, `HomeTx`, `GroupSnapshot`, `GroupTx`, `Store`, `Snapshot`, `runtime/` or `composition.rs` |
 | Store access | Core reaches storage through `HomeStore`, `HomeSnapshot`, `HomeTx`, `GroupSnapshot`, `GroupTx`, read-only legacy `Store` and `Snapshot`, and `formation_store::scaffold`, never naming `formation_store::repository` |

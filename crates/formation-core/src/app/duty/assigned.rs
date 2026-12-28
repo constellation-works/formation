@@ -11,9 +11,8 @@ use std::path::PathBuf;
 use super::{Action, PhaseDuty, Scope, digest, parse};
 use crate::app::artifact;
 use crate::app::redact::persisted;
-use crate::app::roster::holds_session;
 use crate::composition;
-use crate::runtime::Ctx;
+use crate::runtime::{Ctx, holds_session};
 
 /// A requested phase transition.
 pub struct Change {

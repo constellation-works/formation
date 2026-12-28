@@ -58,11 +58,11 @@ pub use seat::{
     SeatDetail, SeatDutyRef, SeatHistoryView, SeatListEntry, SeatListFilter, SeatListing,
     SeatMutation, SeatRetirement, UpdateSeatRequest,
 };
+pub(in crate::app) use staffing::start_holds_seat;
 pub use staffing::{
     ApplyRequest, DutyPin, GroupChangeReport, GroupOpening, OpenRequest, OpeningOutcome,
     PlanApplication, StaffedSeat, Staffing, UpdateChange, UpdateRequest,
 };
-pub(in crate::app) use staffing::{holds_session, start_holds_seat};
 pub use unit::company::{CompanyAction, CompanyChange, CompanyRequest};
 pub(in crate::app) use unit::mode::requested_mode;
 pub use unit::mode::{ModeRequest, ModeState};
