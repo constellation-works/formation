@@ -15,7 +15,7 @@ A seat outlives the session that holds it. Use this when a session nears its con
 3. Compare the handoff with live tasks, claims and pull requests before you act on it.
 4. Restart your watch reader if `watch list` shows none.
 
-Do not claim your record or join Scribe again.
+Do not claim your record again or run `scribe group join` yourself. In a linked group, a named `formation mail join` handles the membership check. Follow the [first-turn guidance](seat.md#first-turn) if membership is unconfirmed.
 
 ## Handing a seat to a new session
 

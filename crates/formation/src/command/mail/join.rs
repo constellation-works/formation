@@ -46,6 +46,12 @@ impl ScribeProcess<'_> {
             .envs(self.0.iter().map(|(key, value)| (*key, value)));
         child
     }
+
+    fn list(&self) -> Result<Vec<u8>, String> {
+        let mut child = self.command();
+        child.args(["group", "list", "--json"]);
+        capture(child)
+    }
 }
 
 impl mail::Scribe for ScribeProcess<'_> {
@@ -74,7 +80,7 @@ pub(super) fn run(env: Env, args: Join, mode: Mode, paths: &[(&str, OsString)]) 
     let port = ScribeProcess(paths);
     let (env, name, scribe) = match args.name {
         Some(name) => (env, name, Some(&port as &dyn mail::Scribe)),
-        None => match env.scribe_join(run_scribe) {
+        None => match env.scribe_join(|| port.list()) {
             Ok((env, name)) => (env, name, None),
             Err(error) => return output::mail_failure(&error, mode),
         },
@@ -82,12 +88,6 @@ pub(super) fn run(env: Env, args: Join, mode: Mode, paths: &[(&str, OsString)]) 
     mail::exec(&env, Command::Join { name, scribe }, |result| {
         output::mail_result(result, mode)
     })
-}
-
-fn run_scribe() -> Result<Vec<u8>, String> {
-    let mut process = ProcessCommand::new("scribe");
-    process.args(["group", "list", "--json"]);
-    capture(process)
 }
 
 fn capture(process: ProcessCommand) -> Result<Vec<u8>, String> {

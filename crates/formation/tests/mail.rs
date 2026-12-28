@@ -68,7 +68,7 @@ fn python3_in_space(root: &Path) -> std::path::PathBuf {
 fn python3_in_space_from(root: &Path, source: &Path) -> std::path::PathBuf {
     use std::os::unix::fs::symlink;
 
-    let python_dir = root.join("python bin with space");
+    let python_dir = root.join("python's bin with space");
     std::fs::create_dir(&python_dir).unwrap();
     let python = python_dir.join("python3");
     symlink(std::fs::canonicalize(source).unwrap(), &python).unwrap();
@@ -705,8 +705,10 @@ fn scribe_python_fixture_resolves_a_relative_host_path_entry() {
     let scribe = bin.join("scribe");
     support::process_guard::write_python_fixture(
         &scribe,
-        r#"import json, os
-assert os.environ['PATH'] == os.environ['EXPECTED_PATH']
+        &python,
+        &[&bin],
+        r#"import json, os, sys
+assert os.environ['PATH'] == sys.argv[1]
 print(json.dumps({'items': [{'id': 'trial', 'closed': None, 'seats': [
     {'name': 'captain', 'transcripts': ['session-one']}
 ]}]}))
@@ -717,8 +719,6 @@ print(json.dumps({'items': [{'id': 'trial', 'closed': None, 'seats': [
     let child = SpawnedChild::spawn(
         formation_with_home(&root, &home)
             .env("PATH", &bin)
-            .env("EXPECTED_PATH", &bin)
-            .env(support::process_guard::PYTHON3_ENV, &python)
             .env("CLAUDE_CODE_SESSION_ID", "session-one")
             .args(["mail", "join"]),
     );
@@ -915,10 +915,21 @@ fn unnamed_join_resolves_only_eligible_scribe_memberships() {
         let body = format!(
             r#"{{"items":[{{"id":"trial","closed":null,"seats":[{{"name":"chief","transcripts":["session-one"]}}]}},{{"id":"{other}","closed":null,"seats":[{{"name":"captain","transcripts":["session-one"]}}]}}]}}"#
         );
-        std::fs::write(&scribe, format!("#!/bin/sh\nprintf '%s' '{body}'\n")).unwrap();
+        let script = format!(
+            r#"#!/bin/sh
+[ "$*" = "group list --json" ] || exit 7
+[ -z "${{UNRELATED_SETTING+x}}${{OPENAI_API_KEY+x}}${{CLAUDE_CODE_SESSION_ID+x}}" ] || exit 8
+[ "$SCRIBE_ROOT" = "$PATH/store" ] || exit 9
+printf '%s' '{body}'
+"#
+        );
+        std::fs::write(&scribe, script).unwrap();
         std::fs::set_permissions(&scribe, std::fs::Permissions::from_mode(0o755)).unwrap();
         let mut join = formation_with_home(&root, &home);
         join.env("PATH", &bin)
+            .env("SCRIBE_ROOT", bin.join("store"))
+            .env("UNRELATED_SETTING", "fixture")
+            .env("OPENAI_API_KEY", "fixture")
             .env("CLAUDE_CODE_SESSION_ID", "session-one")
             .args(["mail", "join"]);
         if selected {
@@ -955,8 +966,10 @@ fn interrupted_scribe_lookup_reaps_the_group_without_joining() {
         let scribe = bin.join("scribe");
         support::process_guard::write_python_fixture(
             &scribe,
-            r#"import os, signal
-ready, stopped = os.environ['READY'], os.environ['STOPPED']
+            &python,
+            &[&ready, &stopped],
+            r#"import os, signal, sys
+ready, stopped = sys.argv[1:3]
 r, w = os.pipe()
 child = os.fork()
 if child == 0:
@@ -986,9 +999,6 @@ while True:
         let mut join = SpawnedChild::spawn(
             formation_with_home(&root, &home)
                 .env("PATH", &bin)
-                .env(support::process_guard::PYTHON3_ENV, &python)
-                .env("READY", &ready)
-                .env("STOPPED", &stopped)
                 .env("CLAUDE_CODE_SESSION_ID", "session-one")
                 .args(["mail", "join"]),
         );
@@ -1028,32 +1038,35 @@ fn scribe_capture_refuses_overflow_and_sweeps_pipe_holders() {
     let scribe = bin.join("scribe");
     assert!(!bin.join("python3").exists());
     // Every fixture bounds its own life, so a regression cannot leave it running.
-    let fixture = |body: &str| {
+    let fixture = |pidfile: &Path, body: &str| {
         support::process_guard::write_python_fixture(
             &scribe,
+            &python,
+            &[pidfile],
             &format!(
                 "import os, signal\nsignal.alarm(10)\n{}\n{body}\n",
                 support::process_guard::RECORD_IDENTITY_PY
             ),
         );
     };
-    let join = |pids: &Path| {
+    let join = || {
         let mut cmd = formation_with_home(&root, &home);
         cmd.env("PATH", &bin)
-            .env(support::process_guard::PYTHON3_ENV, &python)
-            .env("PIDFILE", pids)
             .env("CLAUDE_CODE_SESSION_ID", "session-one")
             .args(["mail", "join"]);
         cmd
     };
     for (stream, size) in [("stdout", 4 * 1024 * 1024 + 1), ("stderr", 64 * 1024 + 1)] {
         let writer = ProcessGuard::new(root.path().join(format!("{stream}.pid")));
-        fixture(&format!(
-            "import sys\n\
-             record_identity(os.environ['PIDFILE'])\n\
+        fixture(
+            writer.path(),
+            &format!(
+                "import sys\n\
+             record_identity(sys.argv[1])\n\
              sys.{stream}.buffer.write(b'x' * {size})"
-        ));
-        let out = SpawnedChild::spawn(&mut join(writer.path())).wait_within(DEADLINE);
+            ),
+        );
+        let out = SpawnedChild::spawn(&mut join()).wait_within(DEADLINE);
         assert!(writer.pid().is_some(), "the fixture never started");
         expect_refusal(&out, "scribe_unavailable", Some("exceeded"));
         assert!(!in_group(&home, "shift", "captain"));
@@ -1064,11 +1077,12 @@ fn scribe_capture_refuses_overflow_and_sweeps_pipe_holders() {
     // deadline fails the test and the alarm ends the holder.
     let holder = ProcessGuard::new(root.path().join("holder.pid"));
     fixture(
+        holder.path(),
         r#"import select, sys
 r, w = os.pipe()
 if os.fork() == 0:
     os.close(r)
-    record_identity(os.environ['PIDFILE'])
+    record_identity(sys.argv[1])
     os.write(w, b'x')
     os.close(w)
     signal.alarm(8)
@@ -1082,7 +1096,7 @@ os.close(r)
 sys.stdout.write('{"items":[{"id":"shift","closed":null,'
                  '"seats":[{"name":"captain","transcripts":["session-one"]}]}]}')"#,
     );
-    let out = SpawnedChild::spawn(&mut join(holder.path())).wait_within(DEADLINE);
+    let out = SpawnedChild::spawn(&mut join()).wait_within(DEADLINE);
     assert_eq!(ok(&out)["seat"], "captain");
     assert!(holder.pid().is_some(), "the pipe holder never started");
     // The holder may linger as a zombie until its adoptive parent waits; only a running holder
@@ -1211,6 +1225,8 @@ fn scribe_fixture_records_identity_without_proc_or_the_ambient_path() {
     // Refuse /proc, as a host without it does, so the recorder falls back to `ps`.
     support::process_guard::write_python_fixture(
         &bin.join("scribe"),
+        &python,
+        &[guard.path()],
         &format!(
             "import builtins, os, signal, sys\nsignal.alarm(10)\n{}\n\
              real_open = builtins.open\n\
@@ -1219,7 +1235,7 @@ fn scribe_fixture_records_identity_without_proc_or_the_ambient_path() {
             \x20       raise FileNotFoundError(path)\n\
             \x20   return real_open(path, *args, **kwargs)\n\
              builtins.open = refuse_proc\n\
-             record_identity(os.environ['PIDFILE'])\n\
+             record_identity(sys.argv[1])\n\
              sys.stdout.write('{{\"items\":[{{\"id\":\"shift\",\"closed\":null,'\n\
                               '\"seats\":[{{\"name\":\"captain\",'\n\
                               '\"transcripts\":[\"session-one\"]}}]}}]}}')\n",
@@ -1229,8 +1245,6 @@ fn scribe_fixture_records_identity_without_proc_or_the_ambient_path() {
     let out = SpawnedChild::spawn(
         formation_with_home(&root, &home)
             .env("PATH", &bin)
-            .env(support::process_guard::PYTHON3_ENV, &python)
-            .env("PIDFILE", guard.path())
             .env("CLAUDE_CODE_SESSION_ID", "session-one")
             .args(["mail", "join"]),
     )

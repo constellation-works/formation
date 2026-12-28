@@ -10,9 +10,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-#[cfg(unix)]
-pub(crate) const PYTHON3_ENV: &str = "FORMATION_TEST_PYTHON3";
-
 /// Python that records the calling process's identity, for a fixture to run as
 /// `record_identity(path)`.
 ///
@@ -204,9 +201,6 @@ fn probe(pid: libc::pid_t) -> Probe {
 }
 
 /// The first executable `python3` on the host's `PATH`.
-///
-/// A fixture that narrows `PATH` to its own directory uses a shell launcher and passes this path
-/// through `FORMATION_TEST_PYTHON3`. Without one, the bare name makes the fixture fail to start.
 #[cfg(unix)]
 pub(crate) fn python3() -> PathBuf {
     let path = std::env::var_os("PATH").unwrap_or_default();
@@ -227,17 +221,20 @@ pub(crate) fn python3_from_path(path: &std::ffi::OsStr) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("python3"))
 }
 
-/// Write a Python fixture and an executable shell launcher for it.
+/// Bind the interpreter and fixture paths in the launcher, independent of the
+/// environment passed through Formation. Preserve the command's arguments after them.
 #[cfg(unix)]
-pub(crate) fn write_python_fixture(launcher: &Path, body: &str) {
+pub(crate) fn write_python_fixture(launcher: &Path, python: &Path, paths: &[&Path], body: &str) {
     use std::os::unix::fs::PermissionsExt;
 
-    let script = launcher.with_extension("py");
-    std::fs::write(script, body).unwrap();
-    std::fs::write(
-        launcher,
-        format!("#!/bin/sh\nexec \"${}\" \"$0.py\" \"$@\"\n", PYTHON3_ENV),
-    )
-    .unwrap();
+    let quote = |path: &Path| format!("'{}'", path.to_str().unwrap().replace('\'', "'\\''"));
+    let mut command = format!("#!/bin/sh\nexec {} \"$0.py\"", quote(python));
+    for path in paths {
+        command.push(' ');
+        command.push_str(&quote(path));
+    }
+    command.push_str(" \"$@\"\n");
+    std::fs::write(launcher.with_extension("py"), body).unwrap();
+    std::fs::write(launcher, command).unwrap();
     std::fs::set_permissions(launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
