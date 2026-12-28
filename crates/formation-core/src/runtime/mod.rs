@@ -1,11 +1,11 @@
-//! Owns the shared execution context for offline and room commands and may import
-//! composition, formation-store, cw-base, time and tracing.
+//! Owns the shared execution context and mailbox presence and may import
+//! composition, formation-store, cw-base, time, tracing and serde.
 
 mod audit;
 mod envelope;
 mod exec;
 mod occupant;
-mod presence;
+pub(crate) mod presence;
 #[cfg(test)]
 mod tests;
 

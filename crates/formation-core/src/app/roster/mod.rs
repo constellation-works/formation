@@ -30,6 +30,7 @@ use crate::runtime::App;
 use crate::runtime::AuditAction;
 use crate::runtime::Ctx;
 use crate::runtime::RoomAccess;
+use crate::runtime::presence::{SeatStatus, mailbox_statuses};
 
 pub use brief::MAX_INPUT_BYTES;
 pub use catalog::{RankDefinition, UnitDefinition};
@@ -201,7 +202,7 @@ pub struct ViewSeat {
     /// Record.
     pub record: Option<String>,
     /// Joined state, if joined.
-    pub live: Option<crate::app::mail::SeatStatus>,
+    pub live: Option<SeatStatus>,
 }
 
 /// A read-only roster and its joined seats.
@@ -224,7 +225,7 @@ pub struct View {
     /// Planned seats.
     pub seats: Vec<ViewSeat>,
     /// Joined seats absent from the roster.
-    pub not_on_roster: Vec<crate::app::mail::SeatStatus>,
+    pub not_on_roster: Vec<SeatStatus>,
 }
 
 /// The command surface refusing a new assignment; each keeps its own wording.
@@ -434,7 +435,7 @@ pub(crate) fn view_snapshot(
     let stamp = snapshot.roster().application()?;
     let closure = snapshot.closure()?;
     let status = Status::from_closed(closure.is_some());
-    let mut live = crate::app::mail::who::statuses(snapshot.seats().mailboxes()?, now);
+    let mut live = mailbox_statuses(snapshot.seats().mailboxes()?, now);
     live.retain(|seat| seat.name != formation_store::contract::ADMIRAL);
     if status == Status::Closed {
         for seat in &mut live {

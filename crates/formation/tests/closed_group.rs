@@ -100,9 +100,12 @@ impl Home {
             fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
         }
         if roster {
+            // A future seen value ensures closure is what makes this seat offline.
             legacy_room::exec_sql(
                 &live,
-                "INSERT INTO seat_card (seat, filed_at, filed_by)
+                "UPDATE seats SET seen = 4102444800 WHERE name = 'demo-capt';
+                 UPDATE messages SET delivered = sent WHERE recipient = 'demo-capt';
+                 INSERT INTO seat_card (seat, filed_at, filed_by)
                  VALUES ('demo-capt', 1699999200, '0-chief');
                  INSERT INTO seat_card_line (seat, position, label, text)
                  VALUES ('demo-capt', 1, 'handoff', 'see' || char(0x202e) || ' log');
@@ -388,9 +391,16 @@ fn assert_reads_and_refusals(home: &Home) {
     let inbox = ["mail", "inbox", "--as", "demo-capt", "--wait", "60"];
     assert_eq!(home.read(&inbox)["messages"][0]["body"], "note");
     let who = home.read(&["mail", "who", "--as", "demo-capt"]);
+    assert_eq!(who["seats"][1]["name"], "admiral", "{who}");
+    for field in ["held", "seen", "recipient_state"] {
+        assert_eq!(who["seats"][1][field], Value::Null, "{who}");
+    }
+    assert_eq!(who["seats"][2]["name"], "demo-capt", "{who}");
+    assert_eq!(who["seats"][2]["undelivered"], 0, "{who}");
     assert_eq!(who["seats"][2]["unacknowledged"], 1, "{who}");
     assert_eq!(who["seats"][2]["held"], false, "{who}");
     assert_eq!(who["seats"][2]["recipient_state"], "away", "{who}");
+    assert_eq!(who["seats"][2]["seen"], "2100-01-01T00:00:00Z", "{who}");
     for args in READERS {
         let command = [*args, &["--group", "old"]].concat();
         let out = home.run("json", &command, b"");

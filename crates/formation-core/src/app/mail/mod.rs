@@ -11,7 +11,7 @@ mod rule;
 pub(super) mod send;
 mod sent;
 mod thread;
-pub(crate) mod who;
+mod who;
 
 use cw_base::{Error, Kind};
 use formation_store::contract::{ADMIRAL, AuditInput, GENERAL};
@@ -23,6 +23,7 @@ use crate::composition::Caller;
 use crate::runtime;
 use crate::runtime::{App, AuditAction, Ctx, RoomAccess, Target};
 
+pub use crate::runtime::presence::SeatStatus;
 pub use formation_store::contract::{LogMessage, Message, SentMessage};
 pub use reach::Reach;
 
@@ -173,22 +174,6 @@ pub struct SeatMailbox {
     pub status: SeatStatus,
     /// When the seat will read new mail, or `None` for `general`, who has no presence.
     pub recipient_state: Option<Reach>,
-}
-
-/// One seat's mailbox and presence as the group views show it.
-#[derive(serde::Serialize)]
-pub struct SeatStatus {
-    /// Seat name.
-    pub name: String,
-    /// Envelopes addressed to the seat that no hook has delivered and it has not acknowledged.
-    pub undelivered: i64,
-    /// Envelopes addressed to the seat that it has not acknowledged, delivered or not.
-    pub unacknowledged: i64,
-    /// Whether the seat was active within the presence window, or `None` for the operator, who has
-    /// no presence.
-    pub held: Option<bool>,
-    /// When the seat last renewed its presence, as RFC 3339 UTC, or `None` when it never has.
-    pub seen: Option<String>,
 }
 
 #[derive(Clone, Copy)]
