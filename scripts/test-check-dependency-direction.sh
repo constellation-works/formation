@@ -25,24 +25,28 @@ if [[ "$early_status" -eq 0 || -z "$early_path" || -e "$early_path" ]]; then
 fi
 git -C "$root" archive HEAD | tar -x -C "$scratch"
 cp "$root/scripts/check-dependency-direction.sh" "$scratch/scripts/check-dependency-direction.sh"
-file="$scratch/crates/formation-core/src/app/duty/file.rs"
-original="$scratch/original-duty.rs"
+app="$scratch/crates/formation-core/src/app"
+file="$app/duty/file.rs"
+original="$scratch/original.rs"
+message='duty must not import roster'
+failures=0
 cp "$file" "$original"
+# check <reject|accept> <source>: append the source to $file and run the gate.
 check() {
   local expected="$1" source="$2" status=0
   cp "$original" "$file"
   printf '\n%s\n' "$source" >> "$file"
   (cd "$scratch" && bash scripts/check-dependency-direction.sh) >"$scratch/out" 2>"$scratch/err" || status=$?
   if [[ "$expected" == reject ]]; then
-    if [[ "$status" != 1 ]] || ! grep -Fq 'duty must not import roster' "$scratch/err"; then
+    if [[ "$status" != 1 ]] || ! grep -Fq "$message" "$scratch/err"; then
       printf 'expected rejection for %s (status %s):\n' "$source" "$status" >&2
       cat "$scratch/err" >&2
-      exit 1
+      failures=$((failures + 1))
     fi
   elif [[ "$status" != 0 ]]; then
     printf 'expected acceptance for %s (status %s):\n' "$source" "$status" >&2
     cat "$scratch/err" >&2
-    exit 1
+    failures=$((failures + 1))
   fi
 }
 for source in \
@@ -57,4 +61,29 @@ for source in \
 done
 check accept 'use crate::app::artifact;'
 check accept 'use formation_store::contract::roster::Rank;'
+
+cp "$original" "$file"
+file="$app/roster/close.rs"
+message='roster must not import mail'
+cp "$file" "$original"
+for source in \
+  'use crate::app::mail;' \
+  'use crate::app::{artifact, mail};' \
+  'use super::super::mail;' \
+  'use super::super::{artifact, mail};' \
+  $'use crate::app;\nuse app::mail;' \
+  $'use crate::app;\nuse app::{mail};' \
+  $'use crate::app;\npub(crate) use app::{\n    artifact,\n    mail,\n};' \
+  $'use crate::app;\nuse self::app::{mail};' \
+  'use super::super::app::{mail};' \
+  $'use crate::app as apps;\nuse apps::mail;' \
+  $'use crate::{app as apps};\nuse apps::{mail};' \
+  $'use crate::app::{self as apps};\nuse apps::{mail};'; do
+  check reject "$source"
+done
+check accept 'use formation_store::contract::{audit, message};'
+check accept $'use formation_store::contract;\nuse contract::{message as mail};'
+check accept $'use crate::app;\nuse app::{artifact};'
+check accept $'use crate::app as apps;\nuse apps::{artifact};'
+[[ "$failures" -eq 0 ]] || exit 1
 printf '%s\n' 'dependency-direction self-test: passed'

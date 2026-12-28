@@ -227,6 +227,17 @@ ban_import() {
   fi
 }
 
+# app_names <dir>: print `app` and each name a non-test source under <dir>
+# binds it to (`app as x`, `app::{self as x}`), as a regex alternation.
+app_names() {
+  local aliases
+  aliases=$(find "$1" -name '*.rs' -not -path '*/tests/*' -exec sed 's://.*::' {} + 2>/dev/null \
+    | tr '\n' ' ' \
+    | grep -oE '\bapp(::[[:space:]]*\{[^{}]*\bself)?[[:space:]]+as[[:space:]]+[A-Za-z0-9_]+' \
+    | awk '{ print $NF }' | sort -u | tr '\n' '|') || true
+  printf 'app%s' "${aliases:+|${aliases%|}}"
+}
+
 STORE=crates/formation-store/src
 CORE=crates/formation-core/src
 CLI=crates/formation/src
@@ -288,9 +299,11 @@ ban_import "$CORE/runtime" 'crate' 'apps?'                                  "run
 ban "$CORE/app/duty" '(crate::app|super)::roster\b|\bapp::roster\b'         "duty must not import roster"
 ban_import "$CORE/app/duty" 'crate::app' 'roster'                           "duty must not import roster"
 ban_import "$CORE/app/duty" 'super(::super)*' 'roster'                                "duty must not import roster"
-# Mail and roster share mailbox presence through the runtime (R1).
-ban "$CORE/app/roster" '\b(app|super)::mail\b'                            "roster must not import mail"
-ban_import "$CORE/app/roster" 'crate::app' 'mail'                          "roster must not import mail"
+# Mail and roster share mailbox presence through the runtime (R1). `app` can be
+# imported on its own, or renamed, so a path to mail need not start at `crate`.
+roster_app=$(app_names "$CORE/app/roster")
+ban "$CORE/app/roster" "\\b($roster_app|super)::mail\\b"                    "roster must not import mail"
+ban_import "$CORE/app/roster" "((self|crate|super(::super)*)::)?($roster_app)" 'mail' "roster must not import mail"
 ban_import "$CORE/app/roster" 'super(::super)*' 'mail'                     "roster must not import mail"
 # Grant needs no mail state for the shared legacy write refusal, which lives
 # in the runtime (R1).
