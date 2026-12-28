@@ -27,6 +27,23 @@ pub struct GrantRead<'a> {
 impl GrantRead<'_> {
     /// Active (non-revoked) grants ordered by id ascending.
     pub fn active(&self) -> Result<Vec<GrantRecord>, Error> {
+        self.records(false)
+    }
+
+    /// Every stored row, including inactive entries from earlier room formats.
+    pub fn history(&self) -> Result<Vec<GrantRecord>, Error> {
+        self.records(true)
+    }
+
+    /// Classes the house grants file added, ordered by name.
+    pub fn house_classes(&self) -> Result<Vec<HouseClass>, Error> {
+        if !self.house {
+            return Ok(Vec::new());
+        }
+        house_classes(self.conn)
+    }
+
+    fn records(&self, history: bool) -> Result<Vec<GrantRecord>, Error> {
         if !self.available {
             return Ok(Vec::new());
         }
@@ -36,29 +53,23 @@ impl GrantRead<'_> {
             SELECT_COLUMNS_ROOM_ONLY
         };
         // Old rooms can be read before the first write migrates them.
-        let eligible = if self.house {
-            "effect = 'withhold' OR (lifetime = 'day' AND origin = 'room')"
+        let eligible = if history {
+            ""
+        } else if self.house {
+            "WHERE revoked_at IS NULL AND (effect = 'withhold' OR (lifetime = 'day' AND origin = 'room'))"
         } else {
-            "effect = 'withhold' OR lifetime = 'day'"
+            "WHERE revoked_at IS NULL AND (effect = 'withhold' OR lifetime = 'day')"
         };
         let mut stmt = self
             .conn
             .prepare(&format!(
-                "SELECT {columns} FROM room_grant WHERE revoked_at IS NULL AND ({eligible}) ORDER BY id ASC"
+                "SELECT {columns} FROM room_grant {eligible} ORDER BY id ASC"
             ))
             .map_err(error::sql)?;
         stmt.query_map([], map_row)
             .map_err(error::sql)?
             .collect::<Result<_, _>>()
             .map_err(error::sql)
-    }
-
-    /// Classes the house grants file added, ordered by name.
-    pub fn house_classes(&self) -> Result<Vec<HouseClass>, Error> {
-        if !self.house {
-            return Ok(Vec::new());
-        }
-        house_classes(self.conn)
     }
 }
 

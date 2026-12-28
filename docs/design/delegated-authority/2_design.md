@@ -13,6 +13,16 @@ summary: Authority classes, grants, request routing, settlement and the roster r
 
 [Overview](1_overview.md) · [Decisions](4_decisions.md)
 
+## Contents
+
+- [Shape](#shape)
+- [Decided](#decided)
+- [Proposed: one keeper for the authority record, and bound targets](#proposed-one-keeper-for-the-authority-record-and-bound-targets)
+- [Build](#build)
+- [Verification](#verification)
+- [Concerns & Honest Limitations](#concerns--honest-limitations)
+- [Task References](#task-references)
+
 ## Shape
 
 Three records, kept together because each needs the other two: a request has a class, the class and the grants say who settles it, and the settlement names the grant.
@@ -56,6 +66,7 @@ formation grant add --to colonel --class direction --workspace all \
     --for day --source "<chat and time the general said it>"
 formation grant withhold --to lieutenant --class land --workspace site --for day --source "<…>"
 formation grant revoke <grant>
+formation grant list --history [--json]
 formation grant list [--seat <seat>] [--by <axis>] [--class <class>] [--workspace <workspace>] [--rank <rank>] [--origin <origin>] [--json]
 formation grant check --seat <seat> --class <class> [--workspace <workspace>]
 ```
@@ -93,8 +104,12 @@ A version 1 catalog can still declare classes and withholds.
 - **A class** has a `name`, `covers`, an optional `holder` (`general` by default, or `nobody`) and an optional `note`. It is granted, checked, listed and requested like a catalog class in that group, and it can never take the name of a catalog class.
 - **An entry** has the grant's own fields: `effect`, `to`, `class`, `workspace` (default `all`), `limit` and a required `source`. Only `withhold` is accepted. Its lifetime is `standing`.
 - **Refused whole, changing nothing:** a grant or withhold naming `grant` or `credentials` (`class_not_grantable`), a class that removes (`class_not_removable`) or reuses a catalog name (`class_exists`), an unknown class or holder, a version outside 1 through 3 (`unknown_grants_version`) and a malformed document (`invalid_grants_file`).
-- **A load replaces.** It revokes the group's earlier house entries, stores the file's and mails each joined seat whose reach changed. The same file again changes nothing. Day grants are untouched, and `grant revoke` refuses a house entry (`grant_standing`).
+- **A load replaces.** It matches each stored house entry once by effect, target kind, target, class, workspace, limit and source. Matched rows keep their ID, writer and timestamp. The same transaction revokes unmatched rows, inserts new rows in file order and mails each joined seat whose reach changed. The same file again changes nothing. Day grants are untouched, and `grant revoke` refuses a house entry (`grant_standing`).
 - **Listing.** A house entry shows `standing` and the house file as its origin. The seat list marks it `house withhold`.
+
+### Grant history
+
+`grant list --history` uses the same caller and group checks as the active list. Its separate read includes revoked and replaced rows in ID order. It exposes the stored writer and remover separately, distinguishing a terminal, a relay, an unknown older actor and the migration that retired standing grants. The history view never feeds the effective authority calculation. Empty history prints a diagnostic on stderr and an empty `grants` array in JSON mode.
 
 ### Effective authority
 
@@ -119,7 +134,7 @@ A captain has no default. Under a grant it reaches only the repositories of plat
 - **Groups.** By class, groups follow the catalog order, then house classes, then classes only a grant names; `default_holder` is the class's catalog or house default, or `null` when the class has no catalog or house definition or when grouping by another axis. A class nobody settles is an empty group, unless a seat, rank, workspace or origin filter narrows the view. By workspace the `all` group comes first.
 - **JSON.** `{"by", "filters", "groups": [{"key", "default_holder", "entries": [{class, seat, rank, seat_workspace, workspace, applies_in, effect, from, origin, grant_id, limit, relayed_by, self_entered}]}]}`.
 - **Table.** One row per entry, the grouping axis as the first column; `FLAGS`, then `ORIGIN`, then `RANK` are left out first on a narrow terminal, except the axis column. `RELAYED BY` always stays.
-- **Output mode.** All three forms of `grant list` resolve the mode once: `--json`, then `FORMATION_FORMAT`, then the terminal. `--json` or `FORMATION_FORMAT=json` selects JSON for success and writes application refusals after argument parsing as JSON to stderr. In automatic mode, a piped refusal is JSON on stderr too; a refusal on a terminal is plain text. `FORMATION_FORMAT=human` gives a plain refusal even through a pipe. A nonempty list prints a table in non-JSON mode, whether stdout is a terminal or a pipe. An empty non-JSON list succeeds with empty stdout and a diagnostic on stderr; JSON mode emits the empty result as JSON.
+- **Output mode.** All forms of `grant list` resolve the mode once: `--json`, then `FORMATION_FORMAT`, then the terminal. `--json` or `FORMATION_FORMAT=json` selects JSON for success and writes application refusals after argument parsing as JSON to stderr. In automatic mode, a piped refusal is JSON on stderr too; a refusal on a terminal is plain text. `FORMATION_FORMAT=human` gives a plain refusal even through a pipe. A nonempty list prints a table in non-JSON mode, whether stdout is a terminal or a pipe. An empty non-JSON list succeeds with empty stdout and a diagnostic on stderr; JSON mode emits the empty result as JSON.
 - **Refusals.** An unknown class, rank or seat is refused. A workspace is checked by its spelling alone: anything other than `all` or 1 to 96 ASCII letters, digits, hyphens or underscores is refused as `invalid_workspace`. A well-formed workspace that no roster seat is staffed in is accepted, not refused; the view keeps the lines whose `applies_in` is that workspace or `all`: a staffed seat's seat-targeted grant for `all` with `applies_in` set to that workspace, and the colonel's group-wide rows with `applies_in` `all`. `--seat` with no other option is still the seat list.
 
 `formation roster show <seat>` prints the same list live on its `settles` line. No copy is stored.
@@ -271,7 +286,7 @@ The operator, 2026-11-27, in the advisor's chat, approved the scope as drafted. 
 
 ## Proposed: one keeper for the authority record, and bound targets
 
-Proposed on 2026-12-27 and not built. Everything outside this section describes the built CLI. This section changes two things in it: who may write a grant or a withhold, and which workspaces a settlement checks. The pull request that adds it lands only on the operator's approval. The [decisions](4_decisions.md) hold the three standing rules it rests on.
+Proposed on 2026-12-27. Rule 3 is built in the grant history view and catalog reload. Rules 1 and 2 and bound targets remain proposed. This section changes two things in it: who may write a grant or a withhold, and which workspaces a settlement checks. The pull request that adds it lands only on the operator's approval. The [decisions](4_decisions.md) hold the three standing rules it rests on.
 
 ### What happens today
 
@@ -296,7 +311,7 @@ The **keeper** of a group is the general, or the opening colonel acting for him.
 1. **One keeper.** `grant add` and `grant withhold` take the check `grant revoke` and `house load` have. Any other seat is refused with `opening_colonel_required`, and nothing is stored or mailed.
 2. **Never for itself.** A seat's write is refused with `own_authority` when it would widen that seat's own authority. Formation asks what `grant check` answers for the writer before the change and after it, for every class, in every workspace of the roster, in `all`, and in each workspace an entry names before or after. It refuses when an answer that was a refusal becomes allowed, or stays allowed under a different entry. That covers `grant add` naming the colonel's seat or rank, `grant revoke` of a withhold that binds the colonel, and a `house load` whose catalog no longer holds one. The general makes these changes from a terminal.
    - **The seat's listed lines are not the test.** A colonel that serves the whole group lists one `all` line for a class. When a withhold for one workspace is removed, that line reads the same before and after, while `grant check` for the workspace turns from refused to allowed. Comparing the lists, as a grant write does today to decide who is mailed, would pass the change.
-3. **Every write names its writer.** Who made a change, and whether from a terminal or as a relay, stays listable after the change stops applying. This holds for an entry, for a revoke, and for each entry a load adds or removes. Today the store keeps who entered and who revoked a group entry, and no list shows an entry once it is revoked or replaced. Listing them is part of this rule.
+3. **Every write names its writer.** Who made a change, and whether from a terminal or as a relay, stays listable after the change stops applying. This holds for an entry, for a revoke, and for each entry a load adds or removes. The [history view](#grant-history) lists these records after revocation or replacement.
 
 The three rules are one rule for the whole record. A room entry, a revoke and a catalog load are the same act, a change to who may settle, so they share the keeper, the own-authority refusal and the trace.
 
@@ -322,7 +337,7 @@ The three rules are one rule for the whole record. A room entry, a revoke and a 
 | `grant add`, `grant withhold` | Run by the keeper only | `opening_colonel_required`, the existing code, naming the command |
 | `grant add`, `grant revoke`, `house load`, run by a seat | Refused when it widens the writer's own authority | `own_authority`, new. One line of under 200 bytes naming the class and workspace, read by the refused colonel and by the general in its report |
 | `request settle --general` on a request of class `grant` | Run by the keeper only | `opening_colonel_required` |
-| `grant list` | Gains a way to list revoked and replaced entries with who removed them | — |
+| `grant list --history` | Lists revoked and replaced entries with who removed them (built) | — |
 | `grant check`, `house check`, `request settle` under a seat's own entries, `request reopen` | None | — |
 
 **Passed over.**

@@ -2076,6 +2076,7 @@ fn a_version_fourteen_room_reads_empty_grants_and_existing_records()
 
     let snapshot = store.read_compat()?;
     assert!(snapshot.grants().active()?.is_empty());
+    assert!(snapshot.grants().history()?.is_empty());
     assert_eq!(snapshot.roster().seats()?.len(), 1);
     assert_eq!(
         snapshot.seats().by_session(&session)?.as_deref(),
@@ -2217,7 +2218,11 @@ fn a_release_twenty_one_room_keeps_its_grants_as_the_rooms_own()
          ) VALUES (
             'grant', 'rank', 'chief', 'direction', 'all', NULL, 'day',
             'advisor chat 12:00', NULL, 200, 0, 'room'
-         );",
+         ), (
+            'withhold', 'rank', 'chief', 'direction', 'all', NULL, 'day',
+            'older record', NULL, 100, 0, 'room'
+         );
+         UPDATE room_grant SET revoked_at = 150 WHERE entered_at = 100;",
     )?;
     rewind_room(root.path(), |db| {
         drop_house(db)?;
@@ -2228,6 +2233,10 @@ fn a_release_twenty_one_room_keeps_its_grants_as_the_rooms_own()
     let grants = snapshot.grants().active()?;
     assert_eq!(grants.len(), 1);
     assert_eq!(grants[0].origin, GrantOrigin::Room);
+    let history = snapshot.grants().history()?;
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[1].revoked_at, Some(150));
+    assert_eq!(history[1].revoked_by, None);
     assert!(snapshot.grants().house_classes()?.is_empty());
     Ok(())
 }

@@ -97,5 +97,6 @@ A TOML or JSON file of the general's standing choices: extra classes, withholds 
 
 - The general approves each change to it as a diff. No command edits it.
 - It cannot give authority, change a built-in class or give a class to a rank. If one entry is refused, the whole file is. Report the `code` and go on without it.
-- Loading again replaces everything from the file. Day grants stay.
+- Reloading keeps unchanged withholds under their original writer and leaves day grants alone.
+- Use `formation grant list --history --group <group>` to see who entered and who removed a grant or withhold. Add `--json` for timestamps and the origin of each action. An unknown writer stays unknown. Check current authority with `grant check`.
 - `rule list --seat <seat>` shows the rules that bind a seat. A rule says how to work. It never permits a decision.
