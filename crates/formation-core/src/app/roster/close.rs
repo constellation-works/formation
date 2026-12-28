@@ -511,6 +511,8 @@ fn replay(
 }
 
 fn local_review(group: &GroupSnapshot<'_>, actor: &str, now: i64) -> Result<Review, Error> {
+    let seats = group.seats().list()?;
+    let duty_gaps = duty_gaps(group, false)?;
     let leases = group.watch().readers(now)?;
     if leases
         .reader
@@ -519,9 +521,15 @@ fn local_review(group: &GroupSnapshot<'_>, actor: &str, now: i64) -> Result<Revi
         || !leases.standbys.is_empty()
         || group.hook_waiter().has_live_waiter(now)?
     {
-        return Err(refusal(
-            "reader, standby or hook waiter leases are still live",
-        ));
+        let detail = duty_gaps.join("; ");
+        return Err(refusal(&format!(
+            "reader, standby or hook waiter leases are still live{}",
+            if detail.is_empty() {
+                String::new()
+            } else {
+                format!("; {detail}")
+            }
+        )));
     }
     if group
         .seat_starts()?
@@ -532,7 +540,6 @@ fn local_review(group: &GroupSnapshot<'_>, actor: &str, now: i64) -> Result<Revi
             "a host start or replacement still needs reconciliation",
         ));
     }
-    let seats = group.seats().list()?;
     if seats.iter().any(|seat| {
         seat.name != actor
             && seat.session_id.is_some()
@@ -584,7 +591,7 @@ fn local_review(group: &GroupSnapshot<'_>, actor: &str, now: i64) -> Result<Revi
     for gap in handoff::coverage(group, &units, &review.reports, true)? {
         review.gaps.push(Gap::new(gap.id, gap.message));
     }
-    duty_evidence(group, &seats, &mut review)?;
+    duty_evidence(group, &seats, &mut review, false)?;
     Ok(review)
 }
 
@@ -592,6 +599,7 @@ fn duty_evidence(
     group: &GroupSnapshot<'_>,
     seats: &[formation_store::contract::GroupSeatState],
     review: &mut Review,
+    include_unjoined: bool,
 ) -> Result<(), Error> {
     let Some(pin) = group.pinned_duty()? else {
         review
@@ -605,10 +613,26 @@ fn duty_evidence(
     let duties = duty::parse(&pin.text).map_err(|_| refusal("pinned duties are unreadable"))?;
     for member in group.roster().seats()? {
         let Some(seat) = seats.iter().find(|seat| seat.name == member.name) else {
+            if include_unjoined {
+                let scope =
+                    duty::Scope::parse(&member.role).ok_or_else(|| refusal("unknown duty rank"))?;
+                for _assignment in duties.assigned(scope).iter().filter(|duty| {
+                    !duty.instructions.is_empty() && matches!(duty.phase, duty::Phase::Starting)
+                }) {
+                    review.gaps.push(Gap::new(
+                        format!("duty/{}/starting", member.name),
+                        format!(
+                            "{} starting duty lacks current verified evidence",
+                            member.name
+                        ),
+                    ));
+                }
+            }
             continue;
         };
         let history = group.duty_history(&seat.name)?;
-        if seat.session_id.is_none()
+        if !include_unjoined
+            && seat.session_id.is_none()
             && history.is_empty()
             && group.seats().history(&seat.name)?.is_empty()
         {
@@ -653,6 +677,23 @@ fn duty_evidence(
         }
     }
     Ok(())
+}
+
+pub(in crate::app) fn duty_gaps(
+    group: &GroupSnapshot<'_>,
+    include_unjoined: bool,
+) -> Result<Vec<String>, Error> {
+    let mut review = Review {
+        gaps: Vec::new(),
+        evidence: Vec::new(),
+        reports: Vec::new(),
+    };
+    duty_evidence(group, &group.seats().list()?, &mut review, include_unjoined)?;
+    Ok(review
+        .gaps
+        .into_iter()
+        .map(|gap| format!("{} ({})", gap.id, gap.message))
+        .collect())
 }
 
 /// Who confirmed that outside writers are quiet, when and for which revision, from the stored

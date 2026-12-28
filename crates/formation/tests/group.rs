@@ -8877,7 +8877,9 @@ fn status_reports_pending_replacements_overdue_requests_and_missing_evidence() {
         assert!(view.status.success(), "{}", view.stderr);
         serde_json::from_str(&view.stdout).unwrap()
     };
-    assert!(status(None)["gaps"].as_array().unwrap().is_empty());
+    let gaps = status(None)["gaps"].to_string();
+    assert!(gaps.contains("duty/orbit-lt/starting"));
+    assert!(!gaps.contains("required duty evidence unavailable"));
 
     let bytes = home
         .path()
@@ -8963,7 +8965,13 @@ fn status_reports_pending_replacements_overdue_requests_and_missing_evidence() {
     assert_eq!(seat["replacement_pending"], true);
     assert_eq!(
         view["gaps"],
-        json!(["orbit-lt required duty evidence unavailable"])
+        json!([
+            "duty/canon-lt/starting (canon-lt starting duty lacks current verified evidence)",
+            "duty/formation-lt/starting (formation-lt starting duty lacks current verified evidence)",
+            "duty/orbit-lt/starting (orbit-lt starting duty lacks current verified evidence)",
+            "duty/scribe-lt/starting (scribe-lt starting duty lacks current verified evidence)",
+            "orbit-lt required duty evidence unavailable",
+        ])
     );
     assert!(!view.to_string().contains(bytes.to_str().unwrap()));
     assert!(!view.to_string().contains("private evidence bytes"));
@@ -9458,4 +9466,109 @@ fn group_list_keeps_last_seen_after_terminal_unbind_rebind_and_mail_leave() {
     assert!(quiet_left.status.success(), "{quiet_left:?}");
     assert_eq!(group_last_seen(&quiet_home), Value::Null);
     assert_eq!(group_table_last_seen(&quiet_home), None);
+}
+
+#[test]
+fn duty_gaps_are_visible_before_and_during_close() {
+    let home = Home::new();
+    home.write_duty(
+        b"[duty.global]\n[duty.lieutenant]\nstarting=\"Start work\"\nclosing=\"Finish work\"\n",
+    );
+    home.open("duty-gap-visibility", PLAN);
+    home.join("0-colonel", OPENING);
+    home.join("orbit-lt", LIEUTENANT);
+    let status = home.ok_as(Some(OPENING), &["status", "--group", "g-23", "--json"], b"");
+    assert!(
+        status["gaps"]
+            .to_string()
+            .contains("duty/orbit-lt/starting"),
+        "{status}"
+    );
+    let text = home.run_as(Some(OPENING), &["status", "--group", "g-23"], b"");
+    assert!(String::from_utf8_lossy(&text.stdout).contains("duty/orbit-lt/starting"));
+    let evidence = home.root.path().join("start-evidence.txt");
+    std::fs::write(&evidence, b"started").unwrap();
+    let mut duty = vec![
+        "duty",
+        "report",
+        "orbit-lt",
+        "--group",
+        "g-23",
+        "--phase",
+        "starting",
+        "--generation",
+        "1",
+        "--reason",
+        "started",
+        "--json",
+    ];
+    duty.extend(["--evidence-file", evidence.to_str().unwrap()]);
+    home.ok_as(Some(LIEUTENANT), &duty, b"");
+    let unverified = home.ok_as(Some(OPENING), &["status", "--group", "g-23", "--json"], b"");
+    assert!(
+        unverified["gaps"]
+            .to_string()
+            .contains("duty/orbit-lt/starting")
+    );
+    duty[1] = "verify";
+    duty.truncate(duty.len() - 2);
+    home.ok_as(Some(OPENING), &duty, b"");
+    let verified = home.ok_as(Some(OPENING), &["status", "--group", "g-23", "--json"], b"");
+    assert!(
+        !verified["gaps"]
+            .to_string()
+            .contains("duty/orbit-lt/starting")
+    );
+    let suspend = home.ok(
+        &[
+            "group",
+            "update",
+            "g-23",
+            "--revision",
+            "1",
+            "--suspend",
+            "--json",
+        ],
+        b"",
+    );
+    assert!(
+        suspend["closing_duty_gaps"]
+            .to_string()
+            .contains("duty/orbit-lt/closing"),
+        "{suspend}"
+    );
+    let receipt = json!({
+        "admission_fence": {"id": "f", "owner": "o"}, "reconciled": true,
+        "active_writers": [], "evidence": [], "outstanding": [],
+    })
+    .to_string();
+    let inventory = save_close_fixture(&home, "gap-inventory", OPENING, 2, receipt.as_bytes());
+    let store = HomeStore::open(&home.path()).unwrap();
+    let id = GroupId::try_new("g-23").unwrap();
+    store
+        .write_group(&id, |tx| {
+            tx.watch_reader().register("orbit-lt", 1234, 1, i64::MAX)
+        })
+        .unwrap();
+    let output = home.run_as(
+        Some(OPENING),
+        &[
+            "group",
+            "close",
+            "g-23",
+            "--revision",
+            "2",
+            "--inventory",
+            inventory["artifact_id"].as_str().unwrap(),
+            "--confirm",
+            "--json",
+        ],
+        b"",
+    );
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(!output.status.success());
+    assert!(
+        error.contains("leases are still live") && error.contains("duty/orbit-lt/closing"),
+        "{error}"
+    );
 }

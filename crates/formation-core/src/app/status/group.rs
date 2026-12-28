@@ -211,6 +211,14 @@ pub(super) fn run(
         .source("requests", || group.requests().list())
         .map(|all| open_requests(all, visible.as_deref(), now))
         .map_or((None, None), |(open, overdue)| (Some(open), Some(overdue)));
+    match crate::app::roster::duty_gaps(&group, true) {
+        Ok(duty_gaps) => gaps.extend(
+            duty_gaps
+                .into_iter()
+                .filter(|gap| gap.contains("/starting ")),
+        ),
+        Err(_) => gaps.push("starting duty gaps unavailable".into()),
+    }
     let duty_digest = check_duties(&group, home, visible.as_deref(), access, &mut gaps)?;
     let changes = group
         .history_page(options.after_revision, HISTORY_PAGE)?
