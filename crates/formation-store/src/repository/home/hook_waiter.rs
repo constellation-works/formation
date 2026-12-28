@@ -162,6 +162,18 @@ impl GroupHookWaiter<'_> {
             .map_err(error::sql)
     }
 
+    /// Whether process `pid` is this seat's live waiter at `now`.
+    pub fn is_waiter(&self, seat_name: &str, pid: u32, now: i64) -> Result<bool, Error> {
+        self.conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM group_hook_waiter
+                    WHERE group_id = ?1 AND seat = ?2 AND pid = ?3 AND expires_at > ?4)",
+                params![self.group_id.as_str(), seat_name, i64::from(pid), now],
+                |row| row.get(0),
+            )
+            .map_err(error::sql)
+    }
+
     /// Release only the lease matching `(group_id, seat, token)`, keeping `token` monotonic.
     pub fn release(&self, seat_name: &str, token: i64) -> Result<bool, Error> {
         self.conn

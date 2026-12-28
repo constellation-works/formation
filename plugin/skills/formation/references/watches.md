@@ -60,6 +60,8 @@ Watch mail begins `Watch <name>, added by <seat>: probe output, not a seat's req
 
 If a hook says `watch: nothing has read…`, there is no reader. Check `watch list` and start `watch run`.
 
+While no reader runs, an idle Claude chat whose seat receives or added a watch reads them all, for up to 55 minutes after its turn. It stops when mail wakes the chat. This only covers a gap: still start `watch run`, which stands by and then takes over.
+
 ## What the probes do not see
 
 `attention-read.sh` runs without Operator rights, so it leaves out `run_failed`, `run_stuck`, `claim_stale`, `host_unhealthy` and `delivery_stale_base`. Read those through a live resident, or in an Operator session with `orbit.attention`, `host: ["hm_<owner>"]` and those five kinds. If that read reports a missing `capability`, tell your superior. An empty result is then not an all-clear.

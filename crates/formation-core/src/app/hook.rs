@@ -6,6 +6,7 @@ use formation_store::{GroupId, GroupTx, HomeStore};
 use std::time::{Duration, Instant};
 
 use super::mail::{HEARTBEAT_INTERVAL, POLL_INTERVAL};
+use super::watch::{ProbeRunner, reader};
 use crate::Env;
 use crate::composition::HomeHookContext;
 use crate::runtime::{self, App, AuditAction, Ctx, RoomAccess};
@@ -54,6 +55,10 @@ pub struct Command<'a> {
     pub pid: u32,
     /// Host termination signal observer for graceful lease release.
     pub stopped: &'a dyn Fn() -> bool,
+    /// Runs the group's watches while a waiting hook is their reader.
+    pub runner: &'a (dyn ProbeRunner + Sync),
+    /// Queue a fixed wake for an idle Codex session.
+    pub queue: &'a dyn Fn(&str) -> bool,
 }
 
 struct Hook<'a>(std::marker::PhantomData<&'a ()>);
@@ -100,7 +105,7 @@ enum Turn {
 
 /// What a check of the held lease found while the hold runs.
 struct Check {
-    /// Undelivered mail or a stopped-reader notice waits for the seat.
+    /// Undelivered mail waits for the seat.
     pending: bool,
     /// The hold has run out, so this turn delivers whatever is left.
     expiring: bool,
@@ -221,8 +226,7 @@ impl<'a> LeasedWait<'a> {
         )? {
             return Ok(None);
         }
-        let pending = group.messages().has_undelivered(&self.hook.seat)?
-            || group.watch().has_stopped_notice(&self.hook.seat, now)?;
+        let pending = group.messages().has_undelivered(&self.hook.seat)?;
         drop(snapshot);
 
         if (self.stopped)() {
@@ -286,6 +290,18 @@ impl<'a> LeasedWait<'a> {
             self.next_beat = Instant::now() + HEARTBEAT_INTERVAL;
         }
         Ok(Turn::Wait)
+    }
+
+    /// Take one turn and pause after it, or return how the wait ended.
+    fn step(&mut self) -> Option<Result<Option<String>, Error>> {
+        match self.turn() {
+            Ok(Turn::Wait) => {
+                self.pause();
+                None
+            }
+            Ok(Turn::Finish(outcome)) => Some(Ok(outcome)),
+            Err(error) => Some(Err(error)),
+        }
     }
 }
 
@@ -354,7 +370,7 @@ fn run_home(
         && let Event::Stop(hold) = cmd.event
         && !hold.is_zero()
     {
-        return wait_leased(ctx, hook, hold, cmd.pid, cmd.stopped);
+        return wait_leased(ctx, hook, hold, &cmd);
     }
 
     let busy = matches!(cmd.event, Event::UserPrompt);
@@ -368,23 +384,45 @@ fn wait_leased(
     ctx: &Ctx<'_>,
     hook: &HomeHookContext,
     hold: Duration,
-    pid: u32,
-    stopped: &dyn Fn() -> bool,
+    cmd: &Command<'_>,
 ) -> Result<Option<String>, Error> {
     let start = Instant::now();
-    let lease = match claim_or_deliver(ctx, hook, pid, start, stopped)? {
+    let lease = match claim_or_deliver(ctx, hook, cmd.pid, start, cmd.stopped)? {
         StartOutcome::Silent => return Ok(None),
         StartOutcome::Delivered(rendering) => return Ok(Some(rendering)),
         StartOutcome::Acquired(lease) => lease,
     };
-    let mut wait = LeasedWait::new(ctx, hook, stopped, hold, start, lease);
+    let mut wait = LeasedWait::new(ctx, hook, cmd.stopped, hold, start, lease);
+    let watches = reader::Command {
+        pid: cmd.pid,
+        runner: cmd.runner,
+        queue: cmd.queue,
+    };
+    let mut next_look = start;
     loop {
-        match wait.turn() {
-            Ok(Turn::Finish(outcome)) => return Ok(outcome),
-            Ok(Turn::Wait) => wait.pause(),
+        let mut end = None;
+        if Instant::now() >= next_look {
+            let read = reader::read_while_waiting(ctx, hook, &watches, || {
+                end = wait.step();
+                end.is_none()
+            });
+            // The wait outlives a failed read and looks again; `watch list` shows no reader.
+            if let Err(error) = read {
+                tracing::warn!(
+                    code = error.code(),
+                    "the waiting hook stopped reading watches"
+                );
+            }
+            next_look = Instant::now() + HEARTBEAT_INTERVAL;
+        }
+        match end.or_else(|| wait.step()) {
+            None => {}
+            Some(Ok(outcome)) => return Ok(outcome),
             // The claim read this database, so only a newer build can have made it unreadable.
-            Err(error) if error.kind() == Kind::Incompatible => return Ok(wait.finish_updated()),
-            Err(error) => return Err(error),
+            Some(Err(error)) if error.kind() == Kind::Incompatible => {
+                return Ok(wait.finish_updated());
+            }
+            Some(Err(error)) => return Err(error),
         }
     }
 }
@@ -425,7 +463,7 @@ fn claim_or_deliver(
             scoped.hook_waiter().release(&hook.seat, token)?;
             return Ok(StartOutcome::Silent);
         }
-        if let Some(rendering) = deliver_in_tx(ctx, &scoped, hook, Provider::Claude, start)? {
+        if let Some(rendering) = deliver_in_tx(ctx, &scoped, hook, Provider::Claude, None, start)? {
             scoped.hook_waiter().release(&hook.seat, token)?;
             return Ok(StartOutcome::Delivered(rendering));
         }
@@ -465,7 +503,7 @@ fn deliver_leased(
             let _ = scoped.hook_waiter().release(&hook.seat, token)?;
             return Ok(DeliverStep::Lost);
         }
-        if let Some(rendering) = deliver_in_tx(ctx, &scoped, hook, Provider::Claude, start)? {
+        if let Some(rendering) = deliver_in_tx(ctx, &scoped, hook, Provider::Claude, None, start)? {
             let _ = scoped.hook_waiter().release(&hook.seat, token)?;
             return Ok(DeliverStep::Delivered(rendering));
         }
@@ -613,22 +651,25 @@ fn deliver(
             return Ok(None);
         }
         let scoped = tx.group(&hook.group)?;
-        deliver_in_tx(ctx, &scoped, hook, provider, start)
+        let notice = scoped
+            .watch_reader()
+            .claim_stopped_notice(&hook.seat, (ctx.clock)().unix_timestamp())?;
+        deliver_in_tx(ctx, &scoped, hook, provider, notice, start)
     })
 }
 
+/// Hand over the seat's mail, opened by a claimed stopped-reader `notice`. A waiting Claude hook
+/// passes none: it reads the watches itself.
 fn deliver_in_tx(
     ctx: &Ctx<'_>,
     group: &GroupTx<'_>,
     hook: &HomeHookContext,
     provider: Provider,
+    notice: Option<(i64, i64)>,
     start: Instant,
 ) -> Result<Option<String>, Error> {
     let messages = group.messages();
     let waiting = messages.count_undelivered(&hook.seat)?;
-    let notice = group
-        .watch_reader()
-        .claim_stopped_notice(&hook.seat, (ctx.clock)().unix_timestamp())?;
     if waiting == 0 && notice.is_none() {
         return Ok(None);
     }

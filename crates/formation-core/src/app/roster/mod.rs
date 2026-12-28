@@ -625,10 +625,12 @@ fn occupied_obligations(
     }
 
     let lease = group.watch().readers(now)?;
-    if lease
-        .reader
-        .as_ref()
-        .is_some_and(|reader| reader.seat == seat && reader.expires_at > now)
+    // The seat's own waiting hook reads only while no other reader does. It ends when the seat
+    // leaves, and nobody can stop it by hand in an idle chat, so it holds nothing up.
+    if let Some(reader) = lease.reader.as_ref()
+        && reader.seat == seat
+        && reader.expires_at > now
+        && !group.hook_waiter().is_waiter(seat, reader.pid, now)?
     {
         blockers.push("active watch reader lease".to_owned());
     }

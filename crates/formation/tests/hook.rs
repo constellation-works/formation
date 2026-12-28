@@ -1951,6 +1951,173 @@ fn claude_stop_releases_lease_on_ordinary_outcomes_and_recovers_after_process_lo
     assert_eq!(waiter_row(&group, "captain"), Some((5, None, None)));
 }
 
+/// Start a Stop hook that waits, and return once it holds its seat's waiter lease.
+#[cfg(unix)]
+fn waiting_hook(group: &Group, seat: &str, session: &str) -> HookProcess {
+    let mut hook = HookProcess::spawn(group, "claude", "stop", 90, &fixture("stop", session));
+    let pid = hook.pid();
+    hook.until("claims the waiter lease", Duration::from_secs(15), || {
+        waiter_row(group, seat)
+            .is_some_and(|row| row.2 == Some(pid))
+            .then_some(())
+    });
+    hook
+}
+
+/// The live reader's process in the `trial` group, and how many standbys wait behind it.
+#[cfg(unix)]
+fn watch_reader(group: &Group) -> (Option<u64>, usize) {
+    let list = watch(group, "sender", &["list", "--json"]);
+    let list: Value = serde_json::from_slice(&list.stdout).unwrap();
+    (
+        list["reader"]["active"]["pid"].as_u64(),
+        list["reader"]["standbys"].as_array().unwrap().len(),
+    )
+}
+
+#[cfg(unix)]
+fn watch(group: &Group, session: &str, args: &[&str]) -> Output {
+    let mut cmd = group.command();
+    cmd.env("CODEX_THREAD_ID", session).arg("watch").args(args);
+    let out = SpawnedChild::spawn(&mut cmd).wait_within(Duration::from_secs(10));
+    assert!(out.status.success(), "{out:?}");
+    out
+}
+
+/// The group's reader becomes process `pid`; a waiting hook looks every 15 seconds.
+#[cfg(unix)]
+fn until_reader(group: &Group, pid: u32) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while watch_reader(group).0 != Some(u64::from(pid)) {
+        assert!(Instant::now() < deadline, "{:?}", watch_reader(group));
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// With no reader, one waiting hook reads the watches and mails each item once. Another takes over
+/// when it is stopped or killed, `watch run` stays the normal reader, and `watch stop` is kept.
+#[cfg(unix)]
+#[test]
+fn a_waiting_claude_hook_reads_the_watches_while_nobody_else_does() {
+    let group = Group::new();
+    group.mail("second", &["join", "sergeant", "--group", "trial"]);
+    group.mail("third", &["join", "other", "--group", "trial"]);
+    let item = "printf 'one\\tRed build\\n'";
+    let add = ["add", "ci", "--to", "chief", "--every", "10", "--", item];
+    watch(&group, "receiver", &add);
+    watch(
+        &group,
+        "second",
+        &["add", "own", "--every", "600", "--", "true"],
+    );
+    let mailed = || {
+        let inbox = group.mail("sender", &["inbox"]);
+        let messages = inbox["messages"].as_array().unwrap().clone();
+        messages.len()
+    };
+
+    // A seat with no watch of its own never reads.
+    let bystander = waiting_hook(&group, "other", "third");
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(watch_reader(&group), (None, 0));
+
+    let first = waiting_hook(&group, "captain", "receiver");
+    until_reader(&group, first.pid());
+    let second = waiting_hook(&group, "sergeant", "second");
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while mailed() == 0 {
+        assert!(Instant::now() < deadline, "the item was not mailed");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(watch_reader(&group), (Some(first.pid().into()), 0));
+
+    // Stopped: it gives the lease back at once, and the other waiting hook reads on.
+    first.signal(libc::SIGTERM);
+    silent(&first.wait_within("ends on SIGTERM", Duration::from_secs(5)));
+    assert_eq!(watch_reader(&group).0, None);
+    until_reader(&group, second.pid());
+
+    // `watch run` stands by, and takes over when the hook is killed and its lease has run out.
+    let mut run = group.command();
+    run.env("CODEX_THREAD_ID", "sender").args(["watch", "run"]);
+    let run = SpawnedChild::spawn(&mut run);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while watch_reader(&group).1 == 0 {
+        assert!(Instant::now() < deadline, "watch run did not stand by");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let mut second = second;
+    second.kill();
+    second.wait_within("is reaped", Duration::from_secs(5));
+    run_group_sql(
+        &group,
+        "UPDATE group_watch_participant SET expires_at = 1
+          WHERE id = (SELECT reader_id FROM group_watch_reader);",
+    );
+    until_reader(&group, run.pid());
+
+    // A deliberate stop is kept: a hook that starts to wait does not read.
+    watch(&group, "sender", &["stop"]);
+    assert!(run.wait_within(Duration::from_secs(20)).status.success());
+    let mut after = waiting_hook(&group, "captain", "receiver");
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(after.is_alive());
+    assert_eq!(watch_reader(&group), (None, 0));
+
+    assert_eq!(mailed(), 1, "a change of reader mails nothing twice");
+    drop(bystander);
+}
+
+/// The reader lease of a seat's own waiting hook does not keep the seat in the group, and a hook
+/// ends with the process that started it.
+#[cfg(unix)]
+#[test]
+fn a_reading_hook_ends_with_its_seat_and_with_its_chat() {
+    let group = Group::new();
+    let add = ["add", "ci", "--to", "chief", "--", "true"];
+    watch(&group, "receiver", &add);
+    let hook = waiting_hook(&group, "captain", "receiver");
+    until_reader(&group, hook.pid());
+    group.mail("receiver", &["leave"]);
+    silent(&hook.wait_within("ends when its seat leaves", Duration::from_secs(5)));
+
+    group.mail("receiver", &["join", "captain", "--group", "trial"]);
+    // The hook runs as the child of a process that then ends, as a chat's does.
+    let input = group.0.path().join("stop.json");
+    std::fs::write(&input, fixture("stop", "receiver").to_string()).unwrap();
+    let program = group.command().get_program().to_owned();
+    let mut chat = group.0.command("sh");
+    chat.env("FORMATION_HOME", group.0.path())
+        .args([
+            "-c",
+            "\"$1\" hook --provider claude --event stop --hold 90 <\"$2\" >/dev/null 2>&1 & \
+             read -r _",
+            "chat",
+        ])
+        .arg(program)
+        .arg(&input);
+    let mut chat = SpawnedChild::spawn_with_stdin(&mut chat, Stdio::piped());
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while watch_reader(&group).0.is_none() {
+        assert!(Instant::now() < deadline, "the hook did not read");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    drop(chat.child_mut().stdin.take());
+    chat.wait_within(Duration::from_secs(5));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while watch_reader(&group).0.is_some()
+        || waiter_row(&group, "captain").is_some_and(|row| row.1.is_some())
+    {
+        assert!(
+            Instant::now() < deadline,
+            "the hook outlived its chat: {:?}, {:?}",
+            watch_reader(&group),
+            waiter_row(&group, "captain")
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 /// A newer build's upgrade ends a live wait with one turn, and only once the lease that this
 /// build can no longer release has run out: the next hook would exit silently before that.
 /// A hook that starts on the newer database wakes nobody.
