@@ -27,10 +27,10 @@ use std::time::Duration;
 
 use super::plan::ExpandedSeat;
 use super::seat;
-use super::staffing::{self, Checked, holds_session};
+use super::staffing::{self, Checked};
 use super::{AssignableKind, check_assignable};
 use crate::composition;
-use crate::runtime::Ctx;
+use crate::runtime::{Ctx, holds_session};
 
 /// Longest a host may take to start one session.
 const START_TIMEOUT: Duration = Duration::from_secs(120);

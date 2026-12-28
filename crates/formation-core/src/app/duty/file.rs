@@ -4,8 +4,6 @@
 use formation_store::contract::roster::Rank;
 use serde::{Deserialize, Serialize, Serializer};
 
-use crate::app::roster::catalog;
-
 /// A duty phase. Every scope uses the same three names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -49,14 +47,14 @@ impl Scope {
         if name == "global" {
             return Some(Self::Global);
         }
-        catalog::rank(name).map(|definition| Self::Rank(definition.rank))
+        Rank::from_wire(name).map(Self::Rank)
     }
 
     /// Every scope name `duty.toml` accepts, in file order.
     #[must_use]
     pub fn names_list() -> String {
         std::iter::once("global")
-            .chain(catalog::ranks().iter().map(|rank| rank.name))
+            .chain(Rank::ALL.iter().map(Rank::as_str))
             .collect::<Vec<_>>()
             .join(", ")
     }
@@ -66,7 +64,7 @@ impl Scope {
     pub fn name(self) -> &'static str {
         match self {
             Self::Global => "global",
-            Self::Rank(rank) => catalog::rank_of(rank).name,
+            Self::Rank(rank) => rank.as_str(),
         }
     }
 }
