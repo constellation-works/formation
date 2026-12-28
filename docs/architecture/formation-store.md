@@ -4,7 +4,7 @@ summary: Persistence contracts, SQLite driver and transactional repositories in 
 reader: a contributor adding a record type, SQLite migration, repository query or filesystem adapter
 question: what does formation-store own, how are records and storage separated, and how do callers reach stored state?
 created_date: 2026-12-08
-updated_date: 2026-12-27
+updated_date: 2026-12-28
 ---
 
 # formation-store
@@ -74,11 +74,11 @@ store.rs
 | Opening | `driver/sqlite/mod.rs` opens per-room `inbox.sqlite3` and per-home `formation.sqlite3` with a bounded write lock wait: 5 seconds by default, configurable on `HomeStore`. |
 | Schema | Opening checks the schema version and applies ordered migrations under `driver/sqlite/schema/`. |
 | WAL checkpoints | `checkpoint_passive` via `cw_sqlite::Writer::connection()` and `checkpoint_truncate` via `cw_sqlite::Writer::checkpoint_truncate()`. `is_synchronous_full` verifies `PRAGMA synchronous=FULL` for `maintain_wal_passive` and `reclaim_idle_wal`. |
-| `cw-sqlite` 0.1.1 gaps | The WAL helpers bridge gaps: no passive checkpoint wrapper, no frame-count return from `checkpoint_truncate`, and no public `open_existing_writer`. |
+| `cw-sqlite` 0.3.0 gaps | The WAL helpers bridge gaps: no passive checkpoint wrapper, no frame-count return from `checkpoint_truncate`, and no public `open_existing_writer`. |
 
 ### Store facade methods
 
-- `Store`, the read-only facade for legacy rooms: `open`, `read_compat`, `is_closed`, `room_names`.
+- `Store`, the read-only facade for legacy rooms: `open`, `check_rooms`, `read_compat`, `is_closed`, `room_names`.
 - `HomeStore`, the facade for one versioned `formation.sqlite3` per home: `open`, `create`, `restore_home`, `with_lock_wait`, `root`, `db_path`, `preflight`, `check`, `wal_file_bytes`, `maintain_wal_passive`, `reclaim_idle_wal`, `open_group`, `close_group`, `read`, `read_strict`, `read_compat`, `write`, `hold_seat_start`, `write_group`, `save_artifact`, `save_artifact_at_revision`, `stage_artifact_at_revision`, `verify_artifact`, `verify_group_artifacts`, `read_artifact_bytes`, `has_saved_files`, `artifact_path`, `backup_home`.
 
 ### Repository contents
@@ -139,7 +139,7 @@ Links are followed by `canonical`, `is_executable`, `chmod`, and `write`'s mode-
 | `HomeSnapshot` | `repository/mod.rs` (re-exported in `lib.rs`) | Read-only accessors for `predecessor`, `info`, ID-keyed `groups` (`HomeGroupRead`), single-group scoped `group` (`GroupSnapshot`), indexed `session_route`, `verify_session_route`, `session_history`, `transfers` (`HomeTransferRead`) and `artifacts` (`HomeArtifactRead`) |
 | `HomeTx` | `repository/mod.rs` (re-exported in `lib.rs`) | Transactional accessors for `predecessor`, ID-keyed `groups` (`HomeGroupMut`), single-group scoped `group` (`GroupTx`), `artifact_record`, `publish_staged_artifact`, indexed `session_route`, `verify_session_route` and explicit cross-group `transfer` (`HomeTransferMut`) |
 | `GroupSnapshot` and `GroupTx` | `repository/mod.rs` (re-exported in `lib.rs`) | Single-group scoped read/write accessors for `group_id`, `record`, `seats`, `roster`, `cards`, `grants`, `rules`, `requests`, `messages`, `watch`, `watch_reader` (`GroupTx`), `hook_waiter`, `audit`, duty history (`duty_history`, `append_duty`), `artifacts` (`GroupArtifactRead`), `pinned_duty`, `plan`, seat-start, unit, mode-checkpoint and handoff accessors |
-| `Store` | `store.rs` (re-exported in `lib.rs`) | Read-only legacy room entry points: `open`, `read_compat`, `is_closed` and `room_names` |
+| `Store` | `store.rs` (re-exported in `lib.rs`) | Read-only legacy room entry points: `open`, `check_rooms`, `read_compat`, `is_closed` and `room_names` |
 | `Snapshot` | `repository/mod.rs` (re-exported in `lib.rs`) | Read-only accessors for `closure`, `first_join`, `roster`, `cards`, `grants`, `rules`, `requests`, `seats`, `watch` and `messages` |
 | `contract` and roster/group/session/artifact exports | `contract/mod.rs` (re-exported in `lib.rs`) | Record shapes plus `DecodeError`, `Role`, `Roster`, `decode`, `ArtifactFileName`, `ArtifactId`, `ArtifactOperationId`, `InvalidArtifactFileName`, `InvalidArtifactId`, `InvalidArtifactOperationId`, `GroupId`, `InvalidGroupId`, `OpeningAttempt`, `InvalidOpeningAttempt`, `InvalidSessionId` and `SessionId` |
 | `scaffold` | `repository/scaffold.rs` (re-exported in `lib.rs`) | Safe provider-directory file ops, `init` lock and durable executable replacement for `formation init` and `formation update` |

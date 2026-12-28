@@ -4,7 +4,7 @@ summary: End-to-end data flow across Formation's crates and links to each compon
 reader: a contributor new to the codebase
 question: how does a command flow through Formation's crates, and which page covers each crate?
 created_date: 2026-12-08
-updated_date: 2026-12-27
+updated_date: 2026-12-28
 ---
 
 # Formation architecture overview
@@ -38,7 +38,7 @@ The output module owns JSON payloads, human tables and diagnostics. It resolves 
 
 Composition resolves the target group, caller session id and seat. For `mail`, `request`, `grant`, `status`, `group` and `watch`, a terminal call with no agent session and no `--as` resolves as the reserved `general` (the human operator). A closed legacy room, named or given by path, resolves to a read-only target.
 
-The runtime supplies execution context, the UTC clock and a fail-open audit guard for selected commands across apps: writes such as `mail` join, send and acknowledge, `grant` or `house` writes, `request` changes and `watch` set mutations, plus the general's `mail who` and `inbox` reads.
+The runtime supplies execution context, the UTC clock and a fail-open audit guard for selected commands across apps: writes such as `mail` join, leave, send and acknowledge, `grant` or `house` writes, `request` changes and `watch` set mutations, plus the general's `mail who` and `inbox` reads.
 
 Audit events record structured input evidence, replacing protected values such as message bodies with redacted placeholders. **Hook** deliveries (injecting unread mail into a host client) write their audit records inside the same database transaction as their effects.
 
@@ -55,6 +55,8 @@ The inbox flow releases each read snapshot before sleeping between polls. Presen
 Each repository in `formation-store` owns one record family's SQL queries and row mappings. The SQLite driver opens the room database through `cw-sqlite`, and its [schema](../../crates/formation-store/src/driver/sqlite/schema/mod.rs) lists append-only migration steps from fifteen modules: rooms, seats, messages, requests, grants, rules, seat cards, watches, audit events, the inert tables of the removed seat procedures, artifacts, duty events, handoffs, versioned groups and the per-home database.
 
 A `mail join` from a provider session follows [the join flow](../../crates/formation-core/src/app/mail/join.rs) inside one home write transaction. That transaction binds the seat, its occupant generation and the indexed host session route, and appends seat history, then commits atomically; an absent group is refused until `group add` opens it. The join creates no session pointer file, lock file or per-seat folder. Later calls and hook delivery resolve the same binding from the home database's session route ([composition](../../crates/formation-core/src/composition.rs)), not from a file.
+
+For an explicitly linked Scribe group with a session and host port, `mail join` attempts Scribe membership after that commit without changing the committed seat.
 
 Older releases kept one pointer file per session in the Formation home. Nothing reads or writes those files now, and they can stay. Callers never receive a database connection. Existing room files keep their published `seats` and `messages` table names. This build reads them in place without migrating them, for compatibility with the original inbox format (STD-12 §R1).
 

@@ -24,7 +24,7 @@ Fixes ship in the latest release. Older releases do not receive backports.
 
 Formation coordinates agent sessions that all run as you, under one operating-system account.
 
-- **The account is the boundary.** Formation refuses a home folder that other accounts can open. It does not separate one session from another, or a session from you.
+- **The account is the boundary.** For its records, Formation refuses a home folder that other accounts can open. It does not separate one session from another, or a session from you.
 - **Names are labels.** Seats, ranks and `general` say who a record is about. Formation refuses many mix-ups, such as a session joining as `general`, but a name is not proof of identity.
 - **Records are an audit trail.** Requests, grants, rules and mail show what was recorded, by which seat and when. They are not a permission system for your repositories or accounts, and any process running as you can change the files that hold them.
 - **A relayed answer is a report.** An answer a seat records for you says which seat relayed it. Formation cannot check it against what you said.
