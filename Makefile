@@ -83,6 +83,7 @@ structure:
 	bash scripts/test-release.sh
 	./scripts/check-architecture-map.sh
 	./scripts/check-dependency-direction.sh
+	bash scripts/test-check-dependency-direction.sh
 	./scripts/check-test-modules.sh
 	./scripts/check-test-processes.sh
 	bash scripts/test-check-test-processes.sh

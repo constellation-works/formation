@@ -287,7 +287,7 @@ ban_import "$CORE/runtime" 'crate' 'apps?'                                  "run
 # roster reads pinned duties, never the reverse (R1).
 ban "$CORE/app/duty" '(crate::app|super)::roster\b|\bapp::roster\b'         "duty must not import roster"
 ban_import "$CORE/app/duty" 'crate::app' 'roster'                           "duty must not import roster"
-ban_import "$CORE/app/duty" 'super' 'roster'                                "duty must not import roster"
+ban_import "$CORE/app/duty" 'super(::super)*' 'roster'                                "duty must not import roster"
 # Mail and roster share mailbox presence through the runtime (R1).
 ban "$CORE/app/roster" '\b(app|super)::mail\b'                            "roster must not import mail"
 ban_import "$CORE/app/roster" 'crate::app' 'mail'                          "roster must not import mail"
