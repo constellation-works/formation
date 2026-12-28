@@ -57,7 +57,7 @@ These capabilities are unavailable or unqualified for Antigravity. Do not claim 
 
 | Mechanic | Status | Basis |
 | --- | --- | --- |
-| Hook output for both events, conversation binding and missing-id refusal | Verified by build tests | `cargo test -p formation --test hook antigravity` |
+| Hook output for both events, conversation binding and missing-id refusal | Verified by build tests | `cargo test -p formation --test hook_route antigravity` |
 | Binding from `ANTIGRAVITY_CONVERSATION_ID` without `--as` | Verified by build test | `cargo test -p formation --test mail antigravity` |
 | Plugin loader reads `plugin/hooks.json` with one hook and both events | Verified by the local `agy plugin validate --strict` | Validator output |
 | Hooks fire in a live Antigravity conversation | Not run | Planned live trial |
