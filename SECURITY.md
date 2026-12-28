@@ -3,6 +3,7 @@ type: context
 summary: "Security policy: private reporting, supported releases, scope, trust model and known limits"
 last_validated: 2026-12-27
 created_date: 2026-12-27
+updated_date: 2026-12-28
 ---
 
 # Security policy
