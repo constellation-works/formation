@@ -240,8 +240,7 @@ impl Group {
             action,
             "--group",
             "trial",
-            "--as",
-            LIEUTENANT,
+            "--json",
             "--to",
             seat,
             "--class",
@@ -253,7 +252,7 @@ impl Group {
             "--source",
             "operator chat",
         ]);
-        parse(run(&mut cmd))
+        super::general::json_of(&super::on_terminal(cmd))
     }
 
     pub(crate) fn assert_mail(&self, seat: &str, sender: &str, id: &str) {

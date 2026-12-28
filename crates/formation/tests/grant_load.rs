@@ -328,8 +328,26 @@ fn loading_the_same_file_twice_leaves_one_copy_and_a_changed_file_replaces_house
     assert_eq!(kept[0]["id"], day_id);
     assert_eq!(kept[0]["source"], "chat 1");
 
-    // An empty file takes every house entry away and still leaves the day grant.
-    load_ok(&root, &group, &json!({"version": 1}));
+    // A new row that still denies staffing is safe. Dropping it would widen the writer.
+    let mut retained = changed.clone();
+    retained["grants"][0]["source"] = json!("reconfirmed");
+    let retained_load = load_ok(&root, &group, &retained);
+    assert_eq!(retained_load["replaced"], 1);
+    let before = grants(&root, &group);
+    let empty = json!({"version": 1});
+    let mail = || staffed::unread(&home(&root), &group, "0-colonel");
+    let receipts = mail();
+    assert_eq!(load_code(&root, &group, &empty), "own_authority");
+    assert_eq!(mail(), receipts);
+    assert_eq!(grants(&root, &group), before);
+
+    let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+    command
+        .env("FORMATION_HOME", home(&root))
+        .args(["house", "load", "--group", &group]);
+    let loaded =
+        support::on_terminal_with_input(command, root.path(), &serde_json::to_vec(&empty).unwrap());
+    assert!(loaded.status.success(), "{}", loaded.stderr);
     let listed = grants(&root, &group);
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0]["id"], day_id);
@@ -646,23 +664,21 @@ fn a_class_the_file_adds_is_granted_checked_listed_and_settled_like_a_catalog_cl
         ],
     );
     assert!(check("site-lt").status.success());
-    ok_json(
-        &root,
-        &[
-            "grant",
-            "add",
-            "--group",
-            &group,
-            "--as",
-            "0-colonel",
-            "--to",
-            "colonel",
-            "--class",
-            "wording",
-            "--source",
-            "approved for this shift",
-        ],
-    );
+    let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+    command.env("FORMATION_HOME", home(&root)).args([
+        "grant",
+        "add",
+        "--group",
+        &group,
+        "--to",
+        "colonel",
+        "--class",
+        "wording",
+        "--source",
+        "approved for this shift",
+        "--json",
+    ]);
+    support::general::json_of(&support::on_terminal(command));
     let opened = ok_json(
         &root,
         &[

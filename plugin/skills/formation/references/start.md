@@ -107,7 +107,7 @@ formation grant add --to <seat> --class <class> --workspace <repo> --limit "<lim
 formation grant list --group <group>
 ```
 
-Load the catalog if the house file names one. Report any `warnings` and `unstaffed_workspaces` it prints. Enter only the day grants the general gave, in the general's words, with where they gave them. Grants from the last shift ended with it.
+Load the catalog if the house file names one. Report any `warnings` and `unstaffed_workspaces` it prints. Only the opening colonel may load or record grants from a seat. Cite the general's words and where they gave them. If the load or a grant would expand your own authority, ask the general to make the change from a terminal. Grants from the last shift ended with it.
 
 Open requests from an earlier group can be carried over. For a closed group, the general does that from a terminal:
 

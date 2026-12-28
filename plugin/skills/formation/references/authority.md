@@ -68,7 +68,7 @@ Settle it if it binds only named repositories and a checked grant covers every o
 
 ## Record the general's answer
 
-When the general decides a request in your chat:
+Only the opening colonel may relay the general's answer to a `grant` request. For any other class, the seat the general told can record the answer. Use the following command when you may relay it.
 
 ```sh
 formation request settle <id> --option <label> --general --source "<chat and time>" --group <group>
@@ -87,7 +87,9 @@ formation grant add --to <rank or seat> --class <class> --workspace <repo or all
 formation grant revoke <id> --group <group>
 ```
 
-- Enter a grant only on the general's words, quoted in `--source`.
+- Only the joined opening colonel and the general from a terminal can add, withhold or revoke a grant or load the catalog. The colonel must cite the general's words in `--source` for a grant or withhold.
+- If the general grants authority in another seat's chat, that seat opens a `grant` request. The opening colonel records the answer and cites the request when entering the grant.
+- Ask the general to use a terminal for a grant to the opening colonel or a change that widens its authority, including a change to the winning entry. A refused change leaves records and mail alone.
 - `grant withhold` takes the same flags and removes a default.
 - Day grants end with the group. Never copy one into the house catalog or renew one yourself.
 

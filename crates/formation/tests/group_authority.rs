@@ -1,4 +1,4 @@
-//! Group authority: the opening colonel or the general loads, revokes and carries.
+//! Group authority for grants, house loads, grant decisions and carry.
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, reason = "fixture failures should panic")]
 #![allow(
@@ -98,6 +98,199 @@ fn house_load_and_grant_revoke_need_the_opening_colonel_or_the_general() {
     run(&home, Some(COLONEL), &load, &second).unwrap();
     general(&home, &load, &first);
     general(&home, &revoke(withheld), b"");
+}
+
+#[test]
+fn only_the_opening_colonel_can_record_grants_and_relay_grant_decisions() {
+    let home = Home::new();
+    for seat in ["second", "major"] {
+        staffed::join(&home.dir(), "trial", seat, Some(seat));
+    }
+    home.apply_roster_value(
+        "trial",
+        &json!({
+            "version": 2,
+            "seats": [
+                {"name":"colonel","role":"colonel","host":"claude-desktop"},
+                {"name":"second","role":"colonel","host":"claude-desktop"},
+                {"name":"major","role":"major","host":"claude-desktop","reports_to":"colonel"},
+                {"name":"lieutenant","role":"lieutenant","workspace":"site",
+                 "host":"codex-desktop","reports_to":"colonel"}
+            ],
+            "routes":[]
+        }),
+    );
+    let mut open = OPEN_REQUEST.to_vec();
+    open[2] = "grant";
+    let opened = home.request_ok(LIEUTENANT, &open);
+    let id = opened["id"].as_str().unwrap();
+    let settle = [
+        "request",
+        "--json",
+        "settle",
+        id,
+        "--option",
+        "a",
+        "--general",
+        "--source",
+        "chat",
+    ];
+    let state = || {
+        [
+            run(
+                &home,
+                None,
+                &["grant", "list", "--group", "trial", "--json"],
+                b"",
+            )
+            .unwrap(),
+            home.request_ok(LIEUTENANT, &["show", id]),
+            home.ok(LIEUTENANT, &["inbox"]),
+            home.ok(COLONEL, &["inbox"]),
+        ]
+    };
+    let before = state();
+    for session in [LIEUTENANT, "second", "major"] {
+        for verb in ["add", "withhold"] {
+            let args = [
+                "grant",
+                verb,
+                "--to",
+                "lieutenant",
+                "--class",
+                "direction",
+                "--source",
+                "chat",
+                "--json",
+            ];
+            let out = support::output_with_input(
+                home.command(Some(session)).args(args),
+                &home.dir(),
+                b"",
+            );
+            support::general::refused(&out, REFUSED);
+            assert!(
+                String::from_utf8(out.stderr)
+                    .unwrap()
+                    .contains(&format!("grant {verb}"))
+            );
+        }
+        assert_eq!(run(&home, Some(session), &settle, b""), Err(REFUSED.into()));
+    }
+    assert_eq!(state(), before);
+    let settled = run(&home, Some(COLONEL), &settle, b"").unwrap();
+    assert_eq!(settled["settlement"]["seat"], "general");
+    let grant = run(
+        &home,
+        Some(COLONEL),
+        &[
+            "grant",
+            "add",
+            "--to",
+            "lieutenant",
+            "--class",
+            "direction",
+            "--source",
+            id,
+        ],
+        b"",
+    )
+    .unwrap();
+    assert_eq!(grant["self_entered"], false);
+    let check = run(
+        &home,
+        Some(LIEUTENANT),
+        &[
+            "grant",
+            "check",
+            "--seat",
+            "lieutenant",
+            "--class",
+            "direction",
+            "--workspace",
+            "site",
+        ],
+        b"",
+    )
+    .unwrap();
+    assert_eq!(check["grant_id"], grant["id"]);
+}
+
+#[test]
+fn the_colonel_cannot_replace_its_winning_entry_or_lift_a_workspace_withhold() {
+    let home = staffed_home();
+    let state = || {
+        [
+            run(
+                &home,
+                None,
+                &["grant", "list", "--group", "trial", "--json"],
+                b"",
+            )
+            .unwrap(),
+            home.ok(COLONEL, &["inbox"]),
+        ]
+    };
+    let refuse = |args: &[&str], class: &str, workspace: &str| {
+        let before = state();
+        let out = support::output_with_input(
+            home.command(Some(COLONEL)).args(args).arg("--json"),
+            &home.dir(),
+            b"",
+        );
+        support::general::refused(&out, "own_authority");
+        let error: Value = serde_json::from_slice(&out.stderr).unwrap();
+        let message = error["error"].as_str().unwrap();
+        assert!(
+            message.len() < 200
+                && !message.contains('\n')
+                && message.contains(class)
+                && message.contains(workspace),
+            "{message}"
+        );
+        assert_eq!(state(), before);
+    };
+    // The first row would turn a denial into a grant. The next would replace that grant.
+    for scope in ["all", "site"] {
+        let args = [
+            "grant",
+            "add",
+            "--group",
+            "trial",
+            "--to",
+            "colonel",
+            "--class",
+            "direction",
+            "--workspace",
+            scope,
+            "--source",
+            "chat",
+        ];
+        refuse(&args, "direction", scope);
+        general(&home, &args, b"");
+    }
+    let held = run(
+        &home,
+        Some(COLONEL),
+        &[
+            "grant",
+            "withhold",
+            "--to",
+            "colonel",
+            "--class",
+            "staffing",
+            "--workspace",
+            "site",
+            "--source",
+            "chat",
+        ],
+        b"",
+    )
+    .unwrap();
+    let id = held["id"].to_string();
+    let revoke = ["grant", "revoke", &id, "--group", "trial"];
+    refuse(&revoke, "staffing", "site");
+    general(&home, &revoke, b"");
 }
 
 #[test]

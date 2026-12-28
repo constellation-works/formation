@@ -277,8 +277,7 @@ fn carried_requests_skip_unjoined_asker_and_prior_settler() {
         "add",
         "--group",
         "tomorrow",
-        "--as",
-        LIEUTENANT,
+        "--json",
         "--to",
         COLONEL,
         "--class",
@@ -290,7 +289,7 @@ fn carried_requests_skip_unjoined_asker_and_prior_settler() {
         "--source",
         "operator chat",
     ]);
-    parse(run(&mut grant));
+    support::general::json_of(&support::on_terminal(grant));
 
     let settled = parse(group.request_in(
         "tomorrow",
