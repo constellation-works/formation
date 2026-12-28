@@ -774,6 +774,10 @@ esac
     assert_eq!(local["scribe"], "not_linked");
     let unnamed = run(&mut command("g-4", "local"));
     expect_refusal(&unnamed, "no_scribe_seat", Some("pass the seat"));
+    let absent = run(&mut command("g-absent", "local"));
+    let absent_message = refusal_message(&absent, "group_not_found");
+    assert!(absent_message.contains("`g-absent`"), "{absent_message}");
+    assert!(!calls.exists());
     let other_group = run(command("g-5", "local").arg("captain"));
     assert!(!other_group.status.success());
     let mut headless = formation_with_home(&root, &home);
@@ -1567,6 +1571,12 @@ fn a_join_returns_its_group_and_seat_and_writes_only_the_database() {
         cmd.arg("mail").args(args);
         SpawnedChild::spawn(&mut cmd).wait_within(Duration::from_secs(10))
     };
+
+    // Unnamed discovery over an explicit unknown group gets the same refusal,
+    // before any Scribe lookup and without creating the home database.
+    let unnamed_absent = run(Some("sess-1"), &["join", "--group", "g-23"]);
+    expect_refusal(&unnamed_absent, "group_not_found", None);
+    assert!(!home.join("formation.sqlite3").exists());
 
     // A join never creates a group: an unknown ID is refused before anything is written.
     let unknown = run(Some("sess-1"), &["join", "chief", "--group", "g-23"]);
