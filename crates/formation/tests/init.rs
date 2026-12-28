@@ -17,6 +17,73 @@ use support::SpawnedChild;
 
 const PLUGIN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../plugin");
 
+/// The Formation home follows the scaffold root rule, including linked directory targets.
+#[test]
+fn init_checks_formation_home_root_kinds() {
+    for (kind, succeeds) in [
+        ("missing", true),
+        ("private", true),
+        ("readable", true),
+        ("group_writable", false),
+        ("other_writable", false),
+        ("linked_private", true),
+        ("linked_group_writable", false),
+        ("linked_other_writable", false),
+        ("dangling", false),
+        ("file", false),
+        ("linked_file", false),
+    ] {
+        let root = TempRoot::new("FORMATION").unwrap();
+        let home = root.home();
+        let formation = home.join(".formation");
+        let target = home.join("target");
+        match kind {
+            "private" => make_dir(&formation, 0o700),
+            "readable" => make_dir(&formation, 0o755),
+            "group_writable" => make_dir(&formation, 0o770),
+            "other_writable" => make_dir(&formation, 0o707),
+            "linked_private" | "linked_group_writable" | "linked_other_writable" => {
+                let mode = match kind {
+                    "linked_group_writable" => 0o770,
+                    "linked_other_writable" => 0o707,
+                    _ => 0o700,
+                };
+                make_dir(&target, mode);
+                std::os::unix::fs::symlink(&target, &formation).unwrap();
+            }
+            "dangling" => std::os::unix::fs::symlink(&target, &formation).unwrap(),
+            "file" => std::fs::write(&formation, "keep").unwrap(),
+            "linked_file" => {
+                std::fs::write(&target, "keep").unwrap();
+                std::os::unix::fs::symlink(&target, &formation).unwrap();
+            }
+            _ => {}
+        }
+        let output = SpawnedChild::spawn(
+            root.command(env!("CARGO_BIN_EXE_formation"))
+                .env("HOME", &home)
+                .env("FORMATION_HOME", &formation)
+                .args(["init", "--provider", "claude", "--json"]),
+        )
+        .wait_within(Duration::from_secs(10));
+        assert_eq!(output.status.success(), succeeds, "{kind}: {output:?}");
+        if succeeds {
+            assert!(formation.join("duty.toml").is_file(), "{kind}");
+            assert!(formation.join("init.json").is_file(), "{kind}");
+        } else {
+            if kind.contains("writable") {
+                assert!(
+                    String::from_utf8_lossy(&output.stderr)
+                        .contains("writable by group or other users"),
+                    "{kind}: {output:?}"
+                );
+            }
+            assert!(!formation.join("duty.toml").exists(), "{kind}");
+            assert!(!home.join(".claude/skills").exists(), "{kind}");
+        }
+    }
+}
+
 fn init(root: &TempRoot, args: &[&str]) -> Value {
     init_at_home(root, &root.home(), args)
 }

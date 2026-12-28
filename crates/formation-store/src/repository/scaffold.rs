@@ -382,21 +382,36 @@ pub fn is_executable(path: &Path) -> bool {
 }
 
 /// Create `path` and its missing parents below `root` (`0700` each), refusing a link or a
-/// non-directory on the way. `root` itself may be a link. Returns whether anything was
-/// created.
+/// non-directory on the way. `root` itself may be a link to a directory. Returns whether
+/// anything was created.
 ///
 /// # Errors
-/// Refused when `root` or a component below `root` is writable by group or other users, or when
-/// a component below `root` is a link or not a directory; I/O when one cannot be created.
+/// Refused when `root` (or its link target) or a component below it is writable by group or
+/// other users, when `root` is not a directory, or when a component below it is a link or not a
+/// directory; I/O when a link target cannot be resolved or a directory cannot be created.
 pub fn ensure_dir(root: &Path, path: &Path) -> Result<bool, Error> {
     let relative = path
         .strip_prefix(root)
         .map_err(|_| refused(path, "is outside its provider directory"))?;
     let mut current = root.to_path_buf();
     let mut created = false;
-    if inspect(root)? == Entry::Missing {
-        cw_fs::create_private_dir(root).map_err(fs_error)?;
-        created = true;
+    match inspect(root)? {
+        Entry::Missing => {
+            cw_fs::create_private_dir(root).map_err(fs_error)?;
+            created = true;
+        }
+        Entry::Link => {
+            let target =
+                std::fs::metadata(root).map_err(|source| io_error("inspect", root, source))?;
+            if !target.is_dir() {
+                return Err(refused(root, "is not a directory"));
+            }
+            if mode_of(&target) & 0o022 != 0 {
+                return Err(refused(root, "is writable by group or other users"));
+            }
+        }
+        Entry::Dir => {}
+        Entry::File { .. } | Entry::Other => return Err(refused(root, "is not a directory")),
     }
     for part in relative.components() {
         current.push(part);
