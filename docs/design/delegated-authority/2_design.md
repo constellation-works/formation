@@ -141,7 +141,7 @@ formation request settle <request> --option a [--note "<…>"]
 formation request pass <request> [--recommend a --note "<…>"]
 formation request settle <request> --option a --general --source "<chat and time>"
 formation request reopen <request>
-formation request list [--waiting <seat>|general] [--settled-by <seat>] [--relayed] [--since <time>] [--json]
+formation request list [--waiting <seat>|general] [--settled-by <seat>|--relayed] [--since <time>] [--json]
 formation request show <request>
 ```
 
