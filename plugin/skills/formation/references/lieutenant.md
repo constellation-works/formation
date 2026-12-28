@@ -86,7 +86,7 @@ Who repairs a red or conflicting pull request depends on who opened it.
   ```
   This lists pull request changes since the branch point, including both old and new paths for renamed or moved files. It does not count changes made only on the target branch after the branch point. Intersect the result with the hold's path list and name every held file in the intersection (or say the intersection is empty). Name the exact `<base>` and `<head>` commit IDs you compared.
 - A review names the exact head it read. A later commit needs a new look.
-- After a re-merge onto a moved base, a reviewer compares against the merge commit's actual base parent, not a base named in mail or in an earlier request, which may be older than that parent. Use `git show --remerge-diff <merge>` to see hand-made resolutions, and `git patch-id --stable` per file to confirm work the merge left unchanged carries the same patch as before the merge.
+- After a re-merge onto a moved base, a reviewer compares against the merge commit's actual base parent, not a base named in mail or in an earlier request, which may be older than that parent. Use `git show --remerge-diff <merge>` to see hand-made resolutions, and `git patch-id --verbatim` per file to confirm work the merge left unchanged carries the same patch as before the merge.
 - Never review your own change. Ask the colonel for a major when the risk is high or the house rules call for a review.
 - Do not turn on automatic merging unless your authority and the repository's rules allow it.
 - Report a finished set, not each merge.
