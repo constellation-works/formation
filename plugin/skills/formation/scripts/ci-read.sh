@@ -96,6 +96,15 @@ gh pr list -R "$repo" --state open --limit 100 \
       if ($preferred | usable_label) then $preferred
       elif ($fallback | usable_label) then $fallback
       else "" end;
+    # GitHub stamps the completedAt of an unfinished check with the year-0001 placeholder.
+    # Never pass it to fromdateiso8601: macOS jq rejects it ("invalid gmtime
+    # representation"), while Linux jq returns a large negative number. A placeholder
+    # reads as not finished (no result, timestamp 0), so the entry neither reports
+    # nor supersedes a finished entry for the same check.
+    def rollup_time:
+      (((.completedAt // "") | if . == "" then null else . end) // .createdAt // "") as $ts
+      | { ts: $ts,
+          placeholder: ($ts | if type == "string" then startswith("0001-") else false end) };
     def check_identity($pr):
       (.__typename // "" | if . == "" then null else . end) as $typename
       | (if $typename == "StatusContext" then first_label(.context; .name)
@@ -119,11 +128,12 @@ gh pr list -R "$repo" --state open --limit 100 \
     | { n: $pr, h: .headRefOid[0:9], b: (.baseRefName | clean), m: .mergeable,
         f: ([ .statusCheckRollup[]?
              | check_identity($pr) as $id
+             | rollup_time as $time
              | { kind: $id.kind, workflow: $id.workflow, origin: $id.origin, raw: $id.raw,
                  check: ($id.raw | clean),
-                 result: (.conclusion // .state),
-                 timestamp: (((.completedAt // "") | if . == "" then null else . end) // .createdAt // ""
-                             | if . == "" then 0 else fromdateiso8601 end) }
+                 result: (if $time.placeholder then null else (.conclusion // .state) end),
+                 timestamp: (if $time.placeholder or ($time.ts == "") then 0
+                             else $time.ts | fromdateiso8601 end) }
            ]
            | group_by([.kind, .workflow, .raw])
            | map(
