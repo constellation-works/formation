@@ -23,16 +23,17 @@ The three entries below belong to the [proposal of 2026-12-27](2_design.md#propo
 
 ### Context
 
-Four commands change who may settle: `grant add`, `grant withhold`, `grant revoke` and `house load`. Two asked for the general or the opening colonel, and two accepted any joined seat. A seat refused on one could reach the same effect through another. The alternative was to keep the open commands and rely on the `self-entered` mark and the colonel's log, which is how the feature was approved.
+Four commands write the grant record: `grant add`, `grant withhold`, `grant revoke` and `house load`. Two asked for the general or the opening colonel, and two accepted any joined seat. A seat refused on one could reach the same effect through another. The alternative was to keep the open commands and rely on the `self-entered` mark and the colonel's log, which is how the feature was approved.
 
 ### Decision
 
-Every command that changes who may settle is run by the keeper: the general from a terminal, or the opening colonel. A later command that writes the authority record takes the same check before it ships. Formation checks who writes and never the source the writer cites, because the only source it could verify is the general's own terminal act.
+Every command that writes the grant record, which is the group's grants and withholds and the house catalog, is run by the keeper: the general from a terminal, or the opening colonel. Recording the general's answer to a `grant` request is such a write. A later command that writes the grant record takes the same check before it ships. Formation checks who writes and never the source the writer cites, because the only source it could verify is the general's own terminal act.
 
 ### Consequences
 
 - A refusal on one write command cannot be passed by another, because all of them share one check.
 - A seat that the general gives authority in its own chat opens a `grant` request, and the colonel enters the grant once he has answered it.
+- The roster, which sets each seat's reach, is a separate record that a colonel writes. This rule does not move it.
 - Cost: a grant the general gives outside the colonel's chat does not take effect where he gave it. He says it again to the colonel or enters it from a terminal.
 
 ## No seat widens its own authority
@@ -46,12 +47,13 @@ The catalog keeps two classes ungrantable because either would let a seat widen 
 
 ### Decision
 
-A write by a seat is refused when it would leave that seat settling something it did not settle before, whatever the command: an entry for its seat or rank, a revoke of a withhold that binds it, or a catalog load that drops one. Only the general, from a terminal, widens the seat that keeps the record. The test is the writer's effective authority before and after the change, so a later write command is covered without a rule of its own.
+A write to the grant record by a seat is refused when it would leave that seat settling something it did not settle before, whichever command makes it: an entry for its seat or rank, a revoke of a withhold that binds it, or a catalog load that drops one. Only the general, from a terminal, widens the seat that keeps the record. The test is what `grant check` answers for the writer before and after the change, in every class and workspace, so a later write command is covered without a rule of its own. A seat's listed lines are not the test, because one `all` line can hide a change in a single workspace.
 
 ### Consequences
 
 - `self-entered` no longer arises for a grant. The field stays for stored records.
 - The colonel still records grants for other seats at once, as a relay.
+- A roster change is not under the test. It can widen a colonel only in a group with more than one, and the test applies to it unchanged if that is wanted.
 - Cost: the general types one command at a terminal each time he wants the colonel itself to hold more. Saying it in the colonel's chat is no longer enough.
 
 ## A request binds every workspace it names
