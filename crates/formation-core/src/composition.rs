@@ -180,19 +180,24 @@ impl Env {
     /// Resolve an unnamed join only through a group opened with an explicit Scribe id.
     ///
     /// # Errors
-    /// Refuses when the session or a unique linked Scribe seat cannot be resolved.
+    /// Refuses when the session or a unique linked Scribe seat cannot be resolved,
+    /// or when a configured group does not exist.
     pub fn scribe_join(
         mut self,
         run: impl FnOnce() -> Result<Vec<u8>, String>,
     ) -> Result<(Self, String), Error> {
         let session = resolve_session(&self)?.ok_or(ComposeError::SeatRequired)?;
-        let home = open_existing_home_store(&self)?.ok_or(ComposeError::NoScribeSeat)?;
-        let target = if self.has_configured_target() {
-            Some(resolve_join_target(&self, Some(&home), Some(&session))?)
+        let configured = self.has_configured_target();
+        let home = open_existing_home_store(&self)?;
+        let target = if configured {
+            Some(resolve_join_target(&self, home.as_ref(), Some(&session))?)
         } else {
-            session_group(Some(&home), &session)?
+            session_group(home.as_ref(), &session)?
         };
-        let groups = home.read_compat()?.groups().list()?;
+        let groups = match &home {
+            Some(home) => home.read_compat()?.groups().list()?,
+            None => Vec::new(),
+        };
         let mut linked = groups
             .iter()
             .filter(|record| {
@@ -202,6 +207,18 @@ impl Env {
             })
             .peekable();
         if linked.peek().is_none() {
+            // A configured group absent from Formation gets the refusal a named
+            // join returns; one that exists but is not an open linked group
+            // keeps the seat hint. Neither path invokes Scribe.
+            if configured
+                && let Some(group) = &target
+                && !groups.iter().any(|record| &record.id == group)
+            {
+                if legacy_room(&self, group.as_str())?.is_some() {
+                    return Err(ComposeError::LegacyReadOnly(group.as_str().to_owned()).into());
+                }
+                return Err(ComposeError::JoinGroupNotFound(group.as_str().to_owned()).into());
+            }
             return Err(ComposeError::NoScribeSeat.into());
         }
         let (group, seat) = lookup_scribe_seat(session.as_str(), run)?;
