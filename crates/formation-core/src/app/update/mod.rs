@@ -127,7 +127,9 @@ pub enum Action {
 /// What `formation update` did.
 #[derive(Debug, serde::Serialize)]
 pub struct Report {
-    /// The running executable.
+    /// The running executable, rendered lossily as JSON so a non-UTF-8 path cannot fail
+    /// serialization; the recovery `command` carries the exact directory bytes.
+    #[serde(serialize_with = "serialize_binary")]
     pub binary: PathBuf,
     /// Who owns it.
     pub owner: Owner,
@@ -197,6 +199,15 @@ impl<'a> App for Update<'a> {
 /// Install a release and converge the skill and hooks.
 pub fn exec<R>(env: &Env, cmd: Command<'_>, finish: impl FnOnce(Result<Report, Error>) -> R) -> R {
     runtime::exec::<Update<'_>, R>(env, cmd, finish)
+}
+
+/// The executable as a JSON string: a valid UTF-8 path is unchanged and invalid
+/// sequences become U+FFFD, matching the human report.
+fn serialize_binary<S>(binary: &Path, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    serializer.serialize_str(&binary.to_string_lossy())
 }
 
 fn update(env: &Env, formation_home: &Path, cmd: &Command<'_>) -> Result<Report, Error> {

@@ -1550,6 +1550,28 @@ fn update_recovery_command_targets_a_non_utf8_directory() {
         NEW_RELEASE.as_bytes(),
         &sha256(NEW_RELEASE.as_bytes()),
     );
+    // The JSON report renders the binary lossily, as the human report does, while its
+    // recovery command keeps the exact directory bytes and installs into it.
+    let json_out = update(&root, &binary, &["--version", "9.9.9", "--json"]);
+    assert!(json_out.status.success(), "{json_out:?}");
+    let report: Value = serde_json::from_slice(&json_out.stdout).unwrap();
+    assert_eq!(report["action"], "report", "{report}");
+    let shown_binary = report["binary"].as_str().unwrap();
+    assert_eq!(
+        shown_binary,
+        binary.canonicalize().unwrap().to_string_lossy(),
+        "{report}"
+    );
+    assert!(shown_binary.contains('\u{fffd}'), "{report}");
+    let json_command = report["command"].as_str().unwrap();
+    assert_safe_recovery(json_command);
+    assert!(json_command.contains(r"\0377"), "{json_command}");
+    let mut install_cmd = root.command("sh");
+    install_cmd.args(["-c", json_command]);
+    let install_out = SpawnedChild::spawn(&mut install_cmd).wait_within(CHILD_DEADLINE);
+    assert!(install_out.status.success(), "{install_out:?}");
+    assert_eq!(std::fs::read(&binary).unwrap(), NEW_RELEASE.as_bytes());
+    executable(&binary, &built);
     let human_out = update(&root, &binary, &["--version", "9.9.9"]);
     assert!(human_out.status.success(), "{human_out:?}");
     let text = String::from_utf8(human_out.stdout).unwrap();
