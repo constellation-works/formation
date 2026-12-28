@@ -1460,6 +1460,17 @@ fn open_records_bound_workspaces_defaults_to_askers_and_refuses_unknown() {
 
 #[test]
 fn group_wide_bindings_require_the_general_even_with_a_group_grant() {
+    let usage = include_str!("../../../docs/usage.md");
+    let recovery = |command: &str| {
+        let key = format!("| `room_wide_binding` from `formation request {command}` |");
+        usage.lines().find(|line| line.starts_with(&key)).unwrap()
+    };
+    let existing = recovery("settle <request>");
+    assert!(existing.contains("remains open and unchanged"));
+    assert!(existing.contains("settle it yourself from a terminal"));
+    let immediate = recovery("open --settle");
+    assert!(immediate.contains("one-step open stores no request"));
+    assert!(immediate.contains("Retry `formation request open` without `--settle`"));
     let group = Group::new(&[COLONEL, LIEUTENANT, WEB_LIEUTENANT, ADVISOR]);
     group.apply(&two_workspace_roster());
     group.grant("add", COLONEL, "all");
@@ -1477,9 +1488,28 @@ fn group_wide_bindings_require_the_general_even_with_a_group_grant() {
     );
     assert_eq!(group.json(None, &["show", id]), before);
 
+    // A successful retry must leave the original record available for the legacy case.
+    let record = args.iter().position(|arg| *arg == "--record").unwrap() + 1;
+    args[record] = "retry-ref";
     let mut self_settle = args.clone();
     self_settle.extend(["--settle", "a"]);
+    let requests = group.json(None, &["list"]);
     group.refuse(Some(LIEUTENANT), &self_settle, "room_wide_binding");
+    assert_eq!(group.json(None, &["list"]), requests);
+    let retried = group.json(Some(LIEUTENANT), &args);
+    assert_ne!(retried["id"], opened["id"]);
+    let retry_id = retried["id"].as_str().unwrap();
+    let terminal = terminal_request(
+        &group,
+        None,
+        Some("json"),
+        &["settle", retry_id, "--option", "a"],
+    );
+    assert!(terminal.status.success(), "{}", terminal.stderr);
+    assert_eq!(
+        group.json(None, &["show", retry_id])["settlement"]["seat"],
+        "general"
+    );
 
     // A record predating binding lists falls back to its group-wide target.
     let legacy = group.json(Some(ADVISOR), OPEN);
