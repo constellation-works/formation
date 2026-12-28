@@ -511,8 +511,6 @@ fn replay(
 }
 
 fn local_review(group: &GroupSnapshot<'_>, actor: &str, now: i64) -> Result<Review, Error> {
-    let seats = group.seats().list()?;
-    let duty_gaps = duty_gaps(group, false)?;
     let leases = group.watch().readers(now)?;
     if leases
         .reader
@@ -521,7 +519,10 @@ fn local_review(group: &GroupSnapshot<'_>, actor: &str, now: i64) -> Result<Revi
         || !leases.standbys.is_empty()
         || group.hook_waiter().has_live_waiter(now)?
     {
-        let detail = duty_gaps.join("; ");
+        let detail = match duty_gaps(group, false) {
+            Ok(gaps) => gaps.join("; "),
+            Err(_) => "duty gaps unavailable".to_owned(),
+        };
         return Err(refusal(&format!(
             "reader, standby or hook waiter leases are still live{}",
             if detail.is_empty() {
@@ -540,6 +541,7 @@ fn local_review(group: &GroupSnapshot<'_>, actor: &str, now: i64) -> Result<Revi
             "a host start or replacement still needs reconciliation",
         ));
     }
+    let seats = group.seats().list()?;
     if seats.iter().any(|seat| {
         seat.name != actor
             && seat.session_id.is_some()

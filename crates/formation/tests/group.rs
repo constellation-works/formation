@@ -9545,30 +9545,66 @@ fn duty_gaps_are_visible_before_and_during_close() {
     let inventory = save_close_fixture(&home, "gap-inventory", OPENING, 2, receipt.as_bytes());
     let store = HomeStore::open(&home.path()).unwrap();
     let id = GroupId::try_new("g-23").unwrap();
-    store
+    let (reader, _) = store
         .write_group(&id, |tx| {
             tx.watch_reader().register("orbit-lt", 1234, 1, i64::MAX)
         })
         .unwrap();
-    let output = home.run_as(
-        Some(OPENING),
-        &[
-            "group",
-            "close",
-            "g-23",
-            "--revision",
-            "2",
-            "--inventory",
-            inventory["artifact_id"].as_str().unwrap(),
-            "--confirm",
-            "--json",
-        ],
-        b"",
-    );
+    let close = [
+        "group",
+        "close",
+        "g-23",
+        "--revision",
+        "2",
+        "--inventory",
+        inventory["artifact_id"].as_str().unwrap(),
+        "--confirm",
+        "--json",
+    ];
+    let output = home.run_as(Some(OPENING), &close, b"");
     let error = String::from_utf8(output.stderr).unwrap();
     assert!(!output.status.success());
     assert!(
         error.contains("leases are still live") && error.contains("duty/orbit-lt/closing"),
         "{error}"
     );
+    home.sql("DROP TRIGGER group_duty_snapshot_no_update;");
+    let unreadable = concat!(
+        "UPDATE group_duty_snapshot SET text = '[broken', ",
+        "digest = 'sha256:af035063bb96e3848cd647faef081c579c0648bae24a80f9ae2a633935da83c2' ",
+        "WHERE group_id = 'g-23';",
+    );
+    let cases = [
+        (
+            "UPDATE group_duty_snapshot SET digest = 'corrupt' WHERE group_id = 'g-23';",
+            "pinned duties failed integrity verification",
+        ),
+        (unreadable, "pinned duties are unreadable"),
+    ];
+    for (statement, _) in cases {
+        home.sql(statement);
+        let output = home.run_as(Some(OPENING), &close, b"");
+        assert!(!output.status.success(), "{statement}: {output:?}");
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], "group_close_refused", "{error}");
+        let message = error["error"].as_str().unwrap();
+        assert!(
+            message.contains("leases are still live") && message.contains("duty gaps unavailable"),
+            "{message}"
+        );
+    }
+    store
+        .write_group(&id, |tx| tx.watch_reader().leave(reader, 1))
+        .unwrap();
+    for (statement, expected) in cases {
+        home.sql(statement);
+        let output = home.run_as(Some(OPENING), &close, b"");
+        assert!(!output.status.success(), "{statement}: {output:?}");
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], "group_close_refused", "{error}");
+        assert!(
+            error["error"].as_str().unwrap().contains(expected),
+            "{error}"
+        );
+    }
 }
