@@ -4,8 +4,16 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$root/.orbit/tmp"
+scratch=""
+unrelated_before_scratch=""
+unrelated_during_scratch=""
+cleanup() {
+  if [[ -n "${scratch:-}" ]]; then rm -rf "$scratch"; fi
+  if [[ -n "${unrelated_before_scratch:-}" ]]; then rm -rf "$unrelated_before_scratch"; fi
+  if [[ -n "${unrelated_during_scratch:-}" ]]; then rm -rf "$unrelated_during_scratch"; fi
+}
+trap cleanup EXIT
 scratch=$(mktemp -d "$root/.orbit/tmp/ci-read-test.XXXXXXXX")
-trap 'rm -rf "$scratch"' EXIT
 # The outer run points this at a file in its own scratch so the nested
 # empty-matrix check below can verify cleanup of this exact directory.
 if [[ "${CI_READ_TEST_EMPTY_IDENTITY_MATRIX:-0}" == 1 && -n "${CI_READ_TEST_SCRATCH_PATH_FILE:-}" ]]; then
@@ -159,6 +167,7 @@ if [[ "${CI_READ_TEST_EMPTY_IDENTITY_MATRIX:-0}" != 1 ]]; then
   esac
   unrelated_during_scratch=$(mktemp -d "$root/.orbit/tmp/ci-read-test.XXXXXXXX")
   rm -rf "$unrelated_before_scratch"
+  unrelated_before_scratch=""
   if [[ -e "$nested_scratch" ]]; then
     printf 'empty identity matrix: expected nested scratch cleanup, but scratch %s remains\n' \
       "$nested_scratch" >&2
@@ -171,6 +180,7 @@ if [[ "${CI_READ_TEST_EMPTY_IDENTITY_MATRIX:-0}" != 1 ]]; then
     exit 1
   fi
   rm -rf "$unrelated_during_scratch"
+  unrelated_during_scratch=""
 fi
 if [[ "${CI_READ_TEST_EMPTY_IDENTITY_MATRIX:-0}" == 1 ]]; then
   : > "$scratch/identity-matrix"
