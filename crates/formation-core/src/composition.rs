@@ -1023,20 +1023,30 @@ fn lookup_scribe_seat(
     eligible: impl Fn(&str) -> bool,
     run: impl FnOnce() -> Result<Vec<u8>, String>,
 ) -> Result<(String, String), Error> {
+    // Require objects, not positional arrays that could impersonate a legacy seat.
+    type ExtraFields = std::collections::BTreeMap<String, serde::de::IgnoredAny>;
     #[derive(serde::Deserialize)]
     struct List {
         items: Vec<Group>,
+        #[serde(flatten)]
+        _extra: ExtraFields,
     }
     #[derive(serde::Deserialize)]
     struct Group {
         id: String,
         closed: Option<serde_json::Value>,
         seats: Vec<Seat>,
+        #[serde(default)]
+        seatless_join: bool,
+        #[serde(flatten)]
+        _extra: ExtraFields,
     }
     #[derive(serde::Deserialize)]
     struct Seat {
         name: String,
         transcripts: Vec<String>,
+        #[serde(flatten)]
+        _extra: ExtraFields,
     }
 
     let unavailable = |message: String| -> Error {
@@ -1052,7 +1062,8 @@ fn lookup_scribe_seat(
     for group in list
         .items
         .into_iter()
-        .filter(|group| group.closed.is_none() && eligible(&group.id))
+        // Short joins can expose a placeholder label in a transitional seat chain.
+        .filter(|group| !group.seatless_join && group.closed.is_none() && eligible(&group.id))
     {
         for seat in group.seats {
             if seat.transcripts.iter().any(|id| id == session) {

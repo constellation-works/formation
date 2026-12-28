@@ -20,6 +20,8 @@ pub trait Scribe {
 pub struct ScribeJoin<'a> {
     /// Stable Scribe group id.
     pub group: &'a str,
+    /// Omit Formation labels only after the exact open group advertises support.
+    pub seatless: bool,
     /// Formation seat.
     pub seat: &'a str,
     /// Model from the roster, or the provider for a seat without a model.
@@ -53,6 +55,72 @@ pub enum ScribeStatus {
 enum Membership<'a> {
     Skip(ScribeStatus),
     Join(&'a dyn Scribe, ScribeJoin<'a>),
+}
+
+// Flattening the remaining fields requires a JSON object. A derived struct alone
+// also accepts positional arrays, which cannot advertise a named capability.
+type ExtraFields = std::collections::BTreeMap<String, serde::de::IgnoredAny>;
+
+#[derive(Deserialize)]
+struct ScribeSeat {
+    name: String,
+    transcripts: Vec<String>,
+    #[serde(flatten)]
+    _extra: ExtraFields,
+}
+
+#[derive(Deserialize)]
+struct Member {
+    session: String,
+    active: bool,
+    #[serde(flatten)]
+    _extra: ExtraFields,
+}
+
+#[derive(Deserialize)]
+struct ScribeGroup {
+    id: String,
+    closed: serde_json::Value,
+    seats: Vec<ScribeSeat>,
+    #[serde(default)]
+    seatless_join: bool,
+    #[serde(default, deserialize_with = "memberships")]
+    memberships: Option<Vec<Member>>,
+    #[serde(flatten)]
+    _extra: ExtraFields,
+}
+
+impl ScribeGroup {
+    fn valid_for(&self, group: &str) -> bool {
+        self.id == group
+            && self.closed.is_null()
+            && self.seats.iter().all(|seat| {
+                !seat.name.trim().is_empty()
+                    && !seat.transcripts.is_empty()
+                    && seat.transcripts.iter().all(|id| valid_session(id))
+            })
+            && self
+                .memberships
+                .as_ref()
+                .is_none_or(|members| members.iter().all(|member| valid_session(&member.session)))
+    }
+
+    fn contains(&self, seat: &str, session: &str) -> bool {
+        if !self.seatless_join {
+            return self.seats.iter().any(|entry| {
+                entry.name == seat && entry.transcripts.iter().any(|id| id == session)
+            });
+        }
+        match &self.memberships {
+            Some(members) => members
+                .iter()
+                .any(|member| member.active && member.session == session),
+            None => self
+                .seats
+                .iter()
+                .any(|entry| entry.transcripts.last().is_some_and(|id| id == session)),
+        }
+    }
 }
 
 /// Bind and snapshot the link together. A child must never run inside the write transaction.
@@ -126,6 +194,7 @@ fn membership<'a>(
         port,
         ScribeJoin {
             group: ctx.group.as_str(),
+            seatless: false,
             seat: name,
             author: author.unwrap_or_else(|| provider.to_owned()),
             role,
@@ -135,32 +204,36 @@ fn membership<'a>(
     ))
 }
 
-fn link_session(port: &dyn Scribe, request: ScribeJoin<'_>) -> ScribeStatus {
-    #[derive(Deserialize)]
-    struct Group {
-        id: String,
-        closed: serde_json::Value,
-        seats: Vec<Seat>,
-    }
-    #[derive(Deserialize)]
-    struct Seat {
-        name: String,
-        transcripts: Vec<String>,
-    }
+// Only omission permits a transitional seat-chain lookup. JSON null is invalid.
+fn memberships<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Option<Vec<Member>>, D::Error> {
+    Vec::deserialize(input).map(Some)
+}
+
+// Scribe also accepts dots and underscores in other providers' session IDs.
+fn valid_session(id: &str) -> bool {
+    (1..=128).contains(&id.len())
+        && !id.starts_with('.')
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+}
+
+fn link_session(port: &dyn Scribe, mut request: ScribeJoin<'_>) -> ScribeStatus {
     let Some(bytes) = port.show(request.group) else {
         return ScribeStatus::Unavailable;
     };
-    let Ok(found) = serde_json::from_slice::<Group>(&bytes) else {
+    let Ok(found) = serde_json::from_slice::<ScribeGroup>(&bytes) else {
         return ScribeStatus::Unconfirmed;
     };
-    if found.id != request.group || !found.closed.is_null() {
+    if !found.valid_for(request.group) {
         return ScribeStatus::Unconfirmed;
     }
-    if found.seats.iter().any(|seat| {
-        seat.name == request.seat && seat.transcripts.iter().any(|id| id == request.session.1)
-    }) {
+    if found.contains(request.seat, request.session.1) {
         return ScribeStatus::Unchanged;
     }
+    request.seatless = found.seatless_join;
     if port.join(request) {
         ScribeStatus::Joined
     } else {

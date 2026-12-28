@@ -63,12 +63,19 @@ impl mail::Scribe for ScribeProcess<'_> {
 
     fn join(&self, request: mail::ScribeJoin<'_>) -> bool {
         let mut child = self.command();
-        child
-            .env(request.session.0, request.session.1)
-            .args(["--provider", request.provider, "group", "join"])
-            .arg(format!("--as={}", request.seat))
-            .arg(format!("--author={}", request.author));
-        if let Some(role) = request.role {
+        child.env(request.session.0, request.session.1).args([
+            "--provider",
+            request.provider,
+            "group",
+            "join",
+        ]);
+        if !request.seatless {
+            child.arg(format!("--as={}", request.seat));
+        }
+        child.arg(format!("--author={}", request.author));
+        if !request.seatless
+            && let Some(role) = request.role
+        {
             child.arg(format!("--role={role}"));
         }
         child.args(["--", request.group]);
