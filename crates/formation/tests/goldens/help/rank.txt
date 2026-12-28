@@ -1,4 +1,4 @@
-Inspect rank definitions
+Show each rank's duties, limits and commands
 
 Usage: formation rank [OPTIONS] <COMMAND>
 
