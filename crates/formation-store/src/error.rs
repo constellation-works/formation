@@ -16,6 +16,8 @@ pub(crate) enum Failure {
     RoomNotFound(PathBuf),
     #[error("the database path must be valid UTF-8")]
     DatabasePath,
+    #[error("{} stayed in journal mode {mode}, not WAL", path.display())]
+    NotWal { path: PathBuf, mode: String },
     #[error("formation home store not found: {}", .0.display())]
     HomeNotFound(PathBuf),
     #[error("invalid formation home path: {0}")]
@@ -134,6 +136,7 @@ impl From<Failure> for Error {
             Failure::Query(_) => (Kind::Io, "mail_query"),
             Failure::RoomNotFound(_) => (Kind::NotFound, "room_not_found"),
             Failure::DatabasePath => (Kind::Refused, "database_path"),
+            Failure::NotWal { .. } => (Kind::Io, "mail_database"),
             Failure::HomeNotFound(_) => (Kind::NotFound, "home_not_found"),
             Failure::InvalidHomePath(_) => (Kind::Usage, "invalid_home_path"),
             Failure::UnsupportedHomeFormat { .. } => {

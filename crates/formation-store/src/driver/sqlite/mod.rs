@@ -168,10 +168,10 @@ fn verify_wal_mode(conn: &Connection, path: &Path) -> Result<(), Error> {
     if mode.eq_ignore_ascii_case("wal") {
         return Ok(());
     }
-    Err(Failure::from(cw_sqlite::Error::NotWal {
+    Err(Failure::NotWal {
         path: path.to_path_buf(),
         mode,
-    })
+    }
     .into())
 }
 
