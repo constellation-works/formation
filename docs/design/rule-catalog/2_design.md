@@ -2,7 +2,7 @@
 title: Formation — Rule catalog design
 owner: claude
 created_date: 2026-12-07
-updated_date: 2026-12-27
+updated_date: 2026-12-28
 last_validated: 2026-12-07
 status: Accepted
 feature: rule-catalog
@@ -158,7 +158,7 @@ A rule is of use only at the moment it applies. Formation can put a rule in fron
 | It is about to act on a subject | `formation rule list --seat <seat> --about <subject>`, named in the role file beside the procedure the subject concerns |
 
 - **The house file stops carrying directions.** After the migration its "Running the shift" prose is one line naming the catalog. Settings, vocabulary and history stay.
-- **The colonel's log gains rules.** The turn that lists settlements under a grant also lists each rule entered or retired since the last one, so the general sees every day rule and can retire it. `rule list --relayed` lists the rules a seat recorded or retired for him, each with that seat; `rule show` says `general, relayed by <seat>`.
+- **The colonel's log gains rules.** The turn that lists settlements under a grant also lists each rule entered or retired since the last one, so the general sees every day rule and can retire it. `rule list --relayed` lists the active rules a seat recorded for him, and `rule list --relayed --retired` lists the retired rules a seat recorded or retired for him, each with that seat; `rule show` says `general, relayed by <seat>`.
 - **At close** the colonel lists the day's rules with the day's grants and asks once which to keep. Keeping one is a change to the house catalog.
 
 **Passed over.** Printing every rule in the seat's brief: a rule list can reach several kilobytes, so `roster show` prints only the count. A host hook that matches a command and injects the rule: it needs a pattern per rule and a hook on every tool call. It is the right next step for a rule that keeps being missed, and `enforced_by` is where its result would be recorded. It is not proposed here.

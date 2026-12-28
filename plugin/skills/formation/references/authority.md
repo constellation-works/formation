@@ -74,7 +74,7 @@ When the general decides a request in your chat:
 formation request settle <id> --option <label> --general --source "<chat and time>" --group <group>
 ```
 
-The record and its mail say `general, relayed by <your seat>`, and `self-entered` if you asked. It stays your report of the general's words. The colonel's log to the general lists these with `request list --relayed`, `grant list --relayed` and `rule list --relayed`.
+The record and its mail say `general, relayed by <your seat>`, and `self-entered` if you asked. It stays your report of the general's words. The colonel's log to the general lists these with `request list --relayed`, `grant list --relayed`, `rule list --relayed` (active) and `rule list --relayed --retired` (retired, including retirements a seat recorded).
 
 If the general overturns a decision, run `request reopen <id> --general`. That command takes no `--source`, so put the general's words and where they were said on your record.
 

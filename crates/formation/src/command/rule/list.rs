@@ -14,6 +14,9 @@ Without `--seat`, lists every active rule in the group (or retired rules with `-
 With `--seat`, lists only the rules that bind that seat in the applied roster. `--workspace`
 narrows the list of a seat without one, such as the colonel or a major.
 
+`--relayed` lists active rules a seat recorded for the general. Pass `--relayed --retired` to
+list retired rules a seat recorded or retired for the general.
+
 A terminal shows each rule in full under its first subject, wrapped to the width. A pipe gets one
 line per rule: the id, the sentence, the subjects, the workspaces when not `all`, and `day` or
 `house`; the workspace-specific rules of a seat without one follow under each workspace's name.
@@ -21,6 +24,7 @@ line per rule: the id, the sentence, the subjects, the workspaces when not `all`
 Examples:
   formation rule list
   formation rule list --relayed
+  formation rule list --relayed --retired
   formation rule list --seat 0-colonel
   formation rule list --seat site-lt --about drain --json")]
 pub(super) struct List {
@@ -36,7 +40,7 @@ pub(super) struct List {
     /// Show retired rules instead of active rules.
     #[arg(long)]
     retired: bool,
-    /// Only rules a seat recorded or retired for the general.
+    /// Relayed active rules; with --retired, recorded or retired ones.
     #[arg(long, conflicts_with = "seat")]
     relayed: bool,
     /// Print a JSON document.

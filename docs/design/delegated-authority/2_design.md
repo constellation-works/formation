@@ -2,7 +2,7 @@
 title: Formation — Delegated authority design
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-27
+updated_date: 2026-12-28
 status: Accepted
 feature: delegated-authority
 doc_role: design
@@ -223,7 +223,7 @@ The general may still decide anything in any chat, at any time.
 ### What the general reads
 
 - **One list.** `formation request list --waiting general` is everything that waits on him. The colonel presents it at each wake and at the end of any turn he is in, each item with its options and one recommendation. The hand-kept lines on the colonel's record go. Blocking requests come first.
-- **One log.** The same turn lists what was settled under a grant since the last time: the request, the choice, the seat and the grant. It also lists what a seat recorded in his name: the answers, grants and rules that `request list`, `grant list` and `rule list` give with `--relayed`. He overturns a decision with `reopen` and revokes a grant. Formation undoes nothing; what was already done is undone by a new order.
+- **One log.** The same turn lists what was settled under a grant since the last time: the request, the choice, the seat and the grant. It also lists what a seat recorded in his name: the answers and grants that `request list --relayed` and `grant list --relayed` give, the active rules that `rule list --relayed` gives, and the retired rules (including retirements a seat recorded) that `rule list --relayed --retired` gives. He overturns a decision with `reopen` and revokes a day grant with `grant revoke` (a house-file grant or rule changes by loading the corrected catalog with `house load`). Formation undoes nothing; what was already done is undone by a new order.
 - **Notice.** A `--blocking` request that reaches the general is announced at once through the host's notification where the colonel's host has one. Everything else waits for the list.
 
 A grant suits a class whose decisions a later change can reverse, because the log is read after the fact. `release` and the irreversible half of `direction` are poor candidates, and the catalog says so beside them.
