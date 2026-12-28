@@ -173,6 +173,7 @@ pub const RANKS: &[RankDefinition] = &[
                   and owns repository health.",
         duties: &[
             "Own repository health, watches, base branch, holds, and reviews for one repository.",
+            "Read the board on each wake and assign or start ready work within your grants.",
             "Direct squads in attack mode or supervise automation and exceptions in defend mode.",
             "Represent the platoon up the chain to the captain if present, otherwise the colonel.",
         ],

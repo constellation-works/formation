@@ -16,3 +16,12 @@ closing = "Preserve what the next shift needs before cleanup."
 starting = "Reconcile outstanding decisions and brief the lieutenants."
 during = "Resolve escalations within your grants."
 closing = "Review platoon handoffs and write the group summary."
+
+[duty.lieutenant]
+starting = "Read the whole board. Choose your first task and give each available sergeant one."
+during = """
+Read attention on every wake. Within your grants, take or assign work the drain skips.
+A no-drain tag keeps the drain out. Check the hold reason, claims and review requirements before taking the task yourself.
+Report an idle drain with the ready count. Send new features, designs and breaking changes up together with recommendations.
+Before ending a turn, start the next task you can or name who or what it waits for."""
+closing = "For each unfinished task, name its owner or explain what blocks it."
