@@ -35,6 +35,5 @@ pub(in crate::output) fn finish(mut sink: Sink, written: cw_cli::Result<()>) -> 
         Ok(()) => ExitCode::SUCCESS,
         Err(Error::Output(error)) => super::failure(&error),
         Err(Error::Encode(error)) => super::failure(&error),
-        Err(error @ Error::Summaries { .. }) => super::failure(&error),
     }
 }
