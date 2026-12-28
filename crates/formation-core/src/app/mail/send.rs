@@ -2,8 +2,9 @@ use formation_store::contract::GENERAL;
 use formation_store::contract::roster::Rank;
 use formation_store::{GroupId, GroupTx, HomeStore};
 
-use super::{ADMIRAL, Error, Outcome, SeatRef, reach, refused, rule, touch_group, who};
+use super::{ADMIRAL, Error, Outcome, SeatRef, reach, refused, rule, touch_group};
 use crate::runtime;
+use crate::runtime::presence::active_at;
 
 /// Joined seats named in an `unknown_recipient` refusal.
 const LISTED_SEATS: usize = 32;
@@ -90,7 +91,7 @@ fn deliver(
             return Err(unknown_recipient(tx, to));
         };
         let held = runtime::held(seat.seen, now);
-        (held, Some(state), who::active_at(seat.seen))
+        (held, Some(state), active_at(seat.seen))
     };
 
     let messages = tx.messages();

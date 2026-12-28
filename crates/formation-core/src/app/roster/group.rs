@@ -19,8 +19,8 @@ use time::format_description::well_known::Rfc3339;
 
 use super::unit::{UnitPickupRecord, UnitPrivateSummary, private_summary};
 use super::{SeatCounts, Unreadable, catalog, lifecycle};
-use crate::app::mail::SeatStatus;
 use crate::composition::{self, ReadTarget};
+use crate::runtime::presence::{SeatStatus, mailbox_statuses};
 use crate::runtime::{Ctx, held};
 
 /// Storage origin of a group read without conversion.
@@ -852,7 +852,7 @@ fn build_group_seats(
     is_closed: bool,
     now: i64,
 ) -> (Vec<GroupViewSeat>, Vec<GroupUnlistedSeat>) {
-    let mut live = crate::app::mail::who::statuses(mailboxes, now);
+    let mut live = mailbox_statuses(mailboxes, now);
     live.retain(|seat| seat.name != ADMIRAL);
     if is_closed {
         for seat in &mut live {
