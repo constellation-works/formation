@@ -19,7 +19,7 @@ UNSUMMARISED = {"CHANGELOG.md"}
 SKIPPED_DIRS = {ROOT / "docs" / "design", ROOT / "docs" / "standards"}
 # The index's own frontmatter dates. Bump updated_date when its content changes.
 CREATED = "2026-11-28"
-UPDATED = "2026-12-10"
+UPDATED = "2026-12-28"
 SUMMARY = "Index of the repository documents, generated from their frontmatter summaries."
 
 

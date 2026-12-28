@@ -1951,6 +1951,69 @@ fn claude_stop_releases_lease_on_ordinary_outcomes_and_recovers_after_process_lo
     assert_eq!(waiter_row(&group, "captain"), Some((5, None, None)));
 }
 
+/// A newer build's upgrade ends a live wait with one turn, and only once the lease that this
+/// build can no longer release has run out: the next hook would exit silently before that.
+/// A hook that starts on the newer database wakes nobody.
+#[cfg(unix)]
+#[test]
+fn an_upgrade_under_a_live_waiter_wakes_the_session_once_its_lease_is_free() {
+    let started = Instant::now();
+    let group = Group::new();
+    group.mail("other-receiver", &["join", "sergeant", "--group", "trial"]);
+    let stop = fixture("stop", "receiver");
+    let claimed = |seat: &str, token: i64, session: &str, pid: u32| {
+        (waiter_row(&group, seat) == Some((token, Some(session.into()), Some(pid)))).then_some(())
+    };
+    let step = |name, limit| lease_step_timeout(started, name, Duration::from_secs(limit));
+
+    let mut waiter = HookProcess::spawn(&group, "claude", "stop", 90, &stop);
+    let pid = waiter.pid();
+    waiter.until("claims the lease", step("claims the lease", 15), || {
+        claimed("captain", 1, "receiver", pid)
+    });
+    let other = fixture("stop", "other-receiver");
+    let mut closed = HookProcess::spawn(&group, "claude", "stop", 90, &other);
+    let closed_pid = closed.pid();
+    closed.until("other claims", step("other claims", 15), || {
+        claimed("sergeant", 1, "other-receiver", closed_pid)
+    });
+
+    let store = formation_store::HomeStore::open(group.0.path()).unwrap();
+    let version = store.read().unwrap().info().unwrap().schema_version;
+    drop(store);
+    run_group_sql(&group, "PRAGMA user_version = 999;");
+
+    // An installed build that is still too old reports the error and wakes nobody.
+    let first_read = group.hook("claude", "stop", &stop);
+    assert_eq!(first_read.status.code(), Some(1), "{first_read:?}");
+    let error: Value = serde_json::from_slice(&first_read.stderr).unwrap();
+    assert_eq!(error["code"], "mail_database", "{error}");
+
+    // A session that closes meanwhile takes no turn.
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(closed.is_alive());
+    closed.signal(libc::SIGTERM);
+    silent(&closed.wait_within("other ends on SIGTERM", step("other ends on SIGTERM", 15)));
+
+    let out = waiter.wait_within("wakes the session", step("wakes the session", 60));
+    assert_eq!(
+        rendered("claude", "stop", &out),
+        "Formation was updated while this session waited for mail. \
+         Mail may be waiting; the hook that runs when this turn ends delivers it."
+    );
+
+    // The installed build reads the database: its hook waits at once and delivers.
+    run_group_sql(&group, &format!("PRAGMA user_version = {version};"));
+    let mut next = HookProcess::spawn(&group, "claude", "stop", 30, &stop);
+    let next_pid = next.pid();
+    next.until("next hook claims", step("next hook claims", 15), || {
+        claimed("captain", 2, "receiver", next_pid)
+    });
+    group.send("after-update", "Sent after the update.");
+    let out = next.wait_within("next hook delivers", step("next hook delivers", 15));
+    assert!(rendered("claude", "stop", &out).contains("Sent after the update."));
+}
+
 #[cfg(unix)]
 #[test]
 fn freezing_a_waiter_does_not_count_an_independent_readers_lock_as_the_waiters() {

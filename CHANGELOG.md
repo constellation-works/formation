@@ -2,40 +2,6 @@
 
 ## Unreleased
 
-### Added
-
-- `mail send` and `mail who` say when a seat will read its mail: `listening`, `working` or
-  `away`. JSON has it as `recipient_state`, and `mail send` adds `recipient_seen`. `held` stays.
-- The watch reader tells a sender once when its mail lies unread for 10 minutes at a seat that
-  is away, or for 60 minutes at one that is in a turn and shows no activity.
-- `mail ack` takes several receipts and acknowledges all or none. JSON lists them in `receipts`;
-  `acknowledged` stays the receipt when there is one, and is `null` for several.
-- `mail send --body-stdin` reads the message text from standard input.
-- `group close --inventory-file` says which field of the file is wrong.
-- `mail leave` gives up a session's own seat when that seat is not on the roster, so the session
-  can join another group.
-- `request list`, `grant list` and `rule list` take `--relayed`: what a seat recorded in the
-  general's name. JSON names that seat in `relayed_by`, and a relayed settlement also has
-  `self_entered`.
-
-### Changed
-
-- An answer of the general that a seat records reads `general, relayed by <seat>` wherever
-  Formation shows it, and its mail comes from that seat instead of `general`. It is marked
-  `self-entered` when that seat had asked. Grants and rules name their relay the same way.
-  A settlement from a terminal reads as before.
-- Error messages, and the paths and names that `init`, `update` and `rule` print, show line
-  separators and text-direction marks as visible escapes, as they do control characters.
-
-### Fixed
-
-- Every command that looks up an old closed group by name refuses a `rooms` folder that is a link,
-  belongs to another account or is open to other accounts, with one message that names the folder.
-  Before, `group list` and `group show` refused and the other lists read through it.
-- `request list` keeps `SETTLED BY` and `CHOICE` for a relayed answer at 100 and 120 columns.
-  `SETTLED BY` is cut to fit, as `ASK` is, so the long `general, relayed by <seat>` value no
-  longer pushes both columns out of the table. `request show` and JSON print it in full.
-
 ## 0.7.0 - 2026-12-22
 
 Formation has one command line. A shift runs as a **group** in one database per home, and
