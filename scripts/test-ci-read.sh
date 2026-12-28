@@ -5,6 +5,7 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$root/.orbit/tmp"
 scratch=$(mktemp -d "$root/.orbit/tmp/ci-read-test.XXXXXXXX")
+trap 'rm -rf "$scratch"' EXIT
 cat > "$scratch/gh" <<'GH'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -118,11 +119,26 @@ CI_READ_WORKFLOWS='{"total_count":0,"workflows":[]}'
 # PENDING, EXPECTED, or an empty-string conclusion/state) takes no part in the grouping:
 # it neither supersedes a finished entry nor counts as an origin.
 if [[ "${CI_READ_TEST_EMPTY_IDENTITY_MATRIX:-0}" != 1 ]]; then
+  scratch_before=0
+  for existing in "$root/.orbit/tmp"/ci-read-test.*; do
+    [[ -e "$existing" ]] || continue
+    scratch_before=$((scratch_before + 1))
+  done
   status=0
   empty_output=$(CI_READ_TEST_EMPTY_IDENTITY_MATRIX=1 bash "$0" 2>&1) || status=$?
   if [[ "$status" -ne 1 || "$empty_output" != 'identity matrix is empty' ]]; then
     printf 'empty identity matrix: expected exit 1 and the empty-matrix diagnostic, got exit %s and output %q\n' \
       "$status" "$empty_output" >&2
+    exit 1
+  fi
+  scratch_after=0
+  for existing in "$root/.orbit/tmp"/ci-read-test.*; do
+    [[ -e "$existing" ]] || continue
+    scratch_after=$((scratch_after + 1))
+  done
+  if [[ "$scratch_after" -ne "$scratch_before" ]]; then
+    printf 'empty identity matrix: expected nested scratch cleanup, got %s directories before and %s after\n' \
+      "$scratch_before" "$scratch_after" >&2
     exit 1
   fi
 fi
