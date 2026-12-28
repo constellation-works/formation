@@ -27,7 +27,12 @@ pub(crate) struct Status {
     json: bool,
 }
 
-pub(crate) fn run(env: Env, global: &GlobalOptions, args: Status) -> ExitCode {
+pub(crate) fn run(
+    env: Env,
+    global: &GlobalOptions,
+    args: Status,
+    codex: &[(&str, std::ffi::OsString)],
+) -> ExitCode {
     let mode = crate::output::resolve_mode(args.json);
     let env = match contract::scope_env(env, global, args.seat, mode) {
         Ok(env) => env,
@@ -38,6 +43,9 @@ pub(crate) fn run(env: Env, global: &GlobalOptions, args: Status) -> ExitCode {
         after_revision: args.after_revision,
     };
     status::exec(&env, options, |result| {
+        if let Ok(status::Outcome::Group(view)) = &result {
+            super::common::codex_hook::check(&env, view.codex, codex);
+        }
         crate::output::status(result, mode, args.full)
     })
 }

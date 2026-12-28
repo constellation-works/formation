@@ -669,3 +669,14 @@ pub(crate) fn host_input(provider: &str, event: &str, session: &str) -> Value {
         fixture(event, session)
     }
 }
+
+/// These fixtures bind Codex sessions in an isolated home with no Codex executable.
+pub(crate) fn assert_diagnostics(out: &Output, args: &[&str], codex: bool) {
+    let expected = if codex && matches!(args, ["status", ..] | ["mail", "who", ..]) {
+        "Local Codex Formation hooks unverified. Review, enable and trust them in Settings → Hooks \
+         or /hooks. Other hosts unverified.\n"
+    } else {
+        ""
+    };
+    assert_eq!(out.stderr, expected.as_bytes(), "{args:?}: {out:?}");
+}

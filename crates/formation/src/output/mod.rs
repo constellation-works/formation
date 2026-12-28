@@ -42,7 +42,7 @@ pub(crate) use grant::{
 };
 pub(crate) use hook::{
     antigravity_prompt as hook_antigravity_prompt, antigravity_stop as hook_antigravity_stop,
-    empty_object as hook_empty, hook_error, hook_json, hook_rewake, hook_usage,
+    empty_object as hook_empty, hook_error, hook_json, hook_rewake, hook_trust, hook_usage,
     prompt as hook_prompt, stop as hook_stop,
 };
 pub(crate) use init::write as init;

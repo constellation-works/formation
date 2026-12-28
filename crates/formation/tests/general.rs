@@ -511,10 +511,10 @@ fn group_flags_work_in_both_positions_and_with_joined_sessions() {
     // A joined session resolves its bound group.
     for args in [vec!["mail", "who", "--json"], vec!["status", "--json"]] {
         let mut command = home.command(Some(COLONEL));
-        command.args(&args);
+        command.env("PATH", "").args(&args);
         let out = support::SpawnedChild::spawn(&mut command).wait_within(Duration::from_secs(10));
         assert!(out.status.success(), "{args:?}: {out:?}");
-        assert!(out.stderr.is_empty(), "{args:?}: {out:?}");
+        support::hook::assert_diagnostics(&out, &args, true);
         let parsed: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
         if args.contains(&"status") {
             assert_eq!(parsed["group"], "trial");

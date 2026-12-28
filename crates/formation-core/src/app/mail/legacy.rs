@@ -14,6 +14,7 @@ pub(super) fn who(snapshot: &Snapshot, caller: SeatRef<'_>, now: i64) -> Result<
             status.held = status.held.map(|_| false);
             let recipient_state = status.held.map(|_| Reach::Away);
             SeatMailbox {
+                codex: false,
                 status,
                 recipient_state,
             }

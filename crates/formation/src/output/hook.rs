@@ -67,3 +67,16 @@ pub(crate) fn hook_rewake(text: &str) -> ExitCode {
         Err(error) => hook_error("hook_output", error),
     }
 }
+
+pub(crate) fn hook_trust(trust: formation_core::app::mail::codex::Trust) {
+    use formation_core::app::mail::codex::Trust;
+    let state = match trust {
+        Trust::Ready => return,
+        Trust::Review => "changed, untrusted or disabled",
+        Trust::Unknown => "unverified",
+    };
+    let _ = writeln!(
+        std::io::stderr().lock(),
+        "Local Codex Formation hooks {state}. Review, enable and trust them in Settings → Hooks or /hooks. Other hosts unverified."
+    );
+}

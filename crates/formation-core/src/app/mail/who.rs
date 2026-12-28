@@ -22,6 +22,9 @@ pub(super) fn run(
             .map(|status| {
                 let reach = reach::read(tx, &status.name, now)?;
                 Ok(SeatMailbox {
+                    codex: reach
+                        .as_ref()
+                        .is_some_and(|(seat, _)| super::codex::observed(seat)),
                     status,
                     recipient_state: reach.map(|(_, state)| state),
                 })
