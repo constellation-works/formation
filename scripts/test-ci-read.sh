@@ -114,7 +114,8 @@ CI_READ_WORKFLOWS='{"total_count":0,"workflows":[]}'
 # Every row gives the reader its own rollup and asserts the exit status and both streams.
 # Named workflows may match a missing details URL to a lone known origin. With multiple
 # known origins, missing-URL attempts form a separate group regardless of timestamp order.
-# An unnamed workflow always needs matching origins.
+# An unnamed workflow always needs matching origins. An unfinished entry (no result) takes
+# no part in the grouping: it neither supersedes a finished entry nor counts as an origin.
 jq -nr '
   (now - 120 | todateiso8601) as $recent
   | (now - 1140 | todateiso8601) as $mid
@@ -246,6 +247,20 @@ jq -nr '
       ["empty-preferred-labels-with-usable-fallbacks", 0, red("deploy, verify"), "", [
         check(""; "FAILURE"; $old) + {context: "verify"},
         status(""; "FAILURE"; $old) + {name: "deploy"}
+      ]],
+      ["unfinished-second-origin-leaves-superseded-failure", 0, "", "", [
+        ci("FAILURE"; $old) + {detailsUrl: ""},
+        ci("SUCCESS"; $recent) + {detailsUrl: "https://ci-a.example/runs/1"},
+        ci(null; "0001-01-01T00:00:00Z") + {detailsUrl: "https://ci-b.example/runs/2"}
+      ]],
+      ["unfinished-second-origin-keeps-failure-at-first-origin", 0, red("verify"), "", [
+        ci("FAILURE"; $old) + {detailsUrl: "https://ci-a.example/runs/1"},
+        ci(null; "0001-01-01T00:00:00Z") + {detailsUrl: "https://ci-b.example/runs/2"}
+      ]],
+      ["in-progress-without-completion-time-leaves-superseded-failure", 0, "", "", [
+        ci("FAILURE"; $old) + {detailsUrl: ""},
+        ci("SUCCESS"; $recent) + {detailsUrl: "https://ci-a.example/runs/1"},
+        ci(null; null) + {detailsUrl: "https://ci-b.example/runs/2"}
       ]]
     ][]
   # A unit separator preserves empty columns and leaves compact JSON escapes intact.
