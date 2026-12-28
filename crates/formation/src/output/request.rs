@@ -162,13 +162,17 @@ impl<'a> Payload<'a> {
             .map_or(self.recommendation, |advice| advice.option.as_str());
         let settlement = self.settlement.as_ref().or_else(|| self.overturned.last());
         // A relayed reopen can match the list even after a new settlement.
-        // Keep its attribution distinct from the decision shown beside CHOICE.
+        // Pair each reopen with the choice it overturned, so it is not read
+        // as the standing choice shown beside it in CHOICE.
         let settled_by = settlement.map(|ruling| {
             let mut attribution = ruling.decider.clone();
             for entry in self.overturned.iter().rev() {
                 if let Some(who) = &entry.reopener {
                     attribution.push_str(", reopened by ");
                     attribution.push_str(who);
+                    attribution.push_str(" (");
+                    attribution.push_str(&entry.settlement.option);
+                    attribution.push(')');
                 }
             }
             attribution
