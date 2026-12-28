@@ -9,6 +9,7 @@ use formation_store::{GroupId, HomeStore};
 use std::collections::HashSet;
 
 use super::binding::{self, RuleListWarning};
+use super::guard::Authority;
 use super::house::{self, Entry, RuleEntry};
 use super::{
     Audience, Change, Notifier, Outcome, catalog, notify_changed_group, require_group_authority_tx,
@@ -179,6 +180,13 @@ pub(super) fn load_group(
         loaded.warnings = binding::seat_size_warnings_for(version, &roster, &after_rules);
 
         let after_classes = catalog::with_house(&file.classes);
+        Authority::new(&before_grants, &before_classes).require_no_gain(
+            &Authority::new(&after_grants, &after_classes),
+            version,
+            &roster,
+            &loaded_by,
+            caller,
+        )?;
         let notified = notify_changed_group(
             tx,
             version,

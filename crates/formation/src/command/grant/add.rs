@@ -11,6 +11,8 @@ use crate::output;
 #[derive(Args)]
 #[command(after_help = "\
 Classes `grant` and `credentials` stay with the general and are never granted.
+Only the opening colonel or the general may record this change.
+The general must grant authority to the opening colonel from a terminal.
 Every joined seat whose effective authority changes receives one mail envelope.
 
 Examples:

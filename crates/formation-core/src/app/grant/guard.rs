@@ -4,10 +4,74 @@ use cw_base::Error;
 use formation_store::contract::roster::Rank;
 use formation_store::contract::{GENERAL, GrantRecord};
 use formation_store::{GroupSnapshot, GroupTx, RosterSeat, Snapshot};
+use std::collections::BTreeSet;
 
-use super::{GrantEffect, rule};
+use super::{ClassSpec, GrantEffect, rule};
+use crate::app::roster::catalog::GroupVersion;
 use crate::app::roster::keeper;
 use crate::composition::Caller;
+
+/// One side of an authority change, including that side's house class definitions.
+pub(super) struct Authority<'a> {
+    grants: &'a [GrantRecord],
+    classes: &'a [ClassSpec<'a>],
+}
+
+impl<'a> Authority<'a> {
+    pub(super) fn new(grants: &'a [GrantRecord], classes: &'a [ClassSpec<'a>]) -> Self {
+        Self { grants, classes }
+    }
+
+    /// Check the writer's actual decisions, including named workspaces hidden by an all line.
+    /// Both snapshots belong to the transaction that will publish the change and its mail.
+    pub(super) fn require_no_gain(
+        &self,
+        after: &Authority<'_>,
+        version: GroupVersion,
+        roster: &[RosterSeat],
+        writer: &str,
+        caller: &Caller,
+    ) -> Result<(), Error> {
+        if matches!(caller, Caller::Admiral) {
+            return Ok(());
+        }
+        let seat = find_roster_seat(roster, writer)?;
+        let mut workspaces = BTreeSet::from([rule::ALL_WORKSPACES]);
+        for member in roster {
+            workspaces.extend(member.assigned_workspace_names());
+        }
+        let mut classes = BTreeSet::new();
+        for state in [self, after] {
+            classes.extend(state.classes.iter().map(|spec| spec.name));
+            for grant in state.grants {
+                classes.insert(grant.class.as_str());
+                workspaces.insert(grant.workspace.as_str());
+            }
+        }
+        for class in classes {
+            for &workspace in &workspaces {
+                let allowed = |state: &Authority<'_>| {
+                    rule::evaluate_one_for(
+                        version,
+                        seat,
+                        class,
+                        workspace,
+                        roster,
+                        state.grants,
+                        state.classes,
+                    )
+                    .filter(|entry| entry.effect == GrantEffect::Grant)
+                };
+                if let Some(winner) = allowed(after)
+                    && allowed(self).as_ref() != Some(&winner)
+                {
+                    return Err(own_authority(class, workspace));
+                }
+            }
+        }
+        Ok(())
+    }
+}
 
 /// The grants that still authorize: a day grant ends with its room, so a closed room keeps only
 /// its withholds, which only narrow authority.
@@ -141,6 +205,16 @@ pub(in crate::app) fn require_group_authority_tx(
 ) -> Result<(), Error> {
     let claimant = keeper::Claimant::of(caller, Some(seat));
     keeper::require(tx, claimant, action, keeper::Disclose::Holder)
+}
+
+pub(super) fn own_authority(class: &str, workspace: &str) -> Error {
+    let mut message =
+        format!("only the general may grant you `{class}` in `{workspace}` from a terminal");
+    if message.len() >= 200 {
+        // Each identifier is at most 96 ASCII bytes.
+        message = format!("{class} @ {workspace}");
+    }
+    rule::refused("own_authority", message)
 }
 
 fn seat_required() -> Error {

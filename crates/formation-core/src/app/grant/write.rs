@@ -8,7 +8,8 @@ use formation_store::{GroupId, GroupTx, HomeStore, RosterSeat};
 use std::collections::HashSet;
 
 use super::guard::{
-    require_group_authority_tx, require_joined_caller_group_tx, require_roster_group_tx,
+    Authority, own_authority, require_group_authority_tx, require_joined_caller_group_tx,
+    require_roster_group_tx,
 };
 use super::{ClassSpec, EffectiveSeat, GrantEffect, GrantView, Outcome, catalog, rule};
 use crate::app::roster::catalog::GroupVersion;
@@ -63,6 +64,11 @@ pub(super) fn record_grant_group(
         let version = GroupVersion::from_format(tx.record().format_version);
         let roster = require_roster_group_tx(tx)?;
         let entered_by = require_joined_caller_group_tx(tx, caller, &roster)?;
+        let command = match input.effect {
+            GrantEffect::Grant => "grant add",
+            GrantEffect::Withhold => "grant withhold",
+        };
+        require_group_authority_tx(tx, caller, &entered_by, command)?;
         let terminal = matches!(caller, Caller::Admiral);
 
         let house = tx.grants().house_classes()?;
@@ -95,7 +101,18 @@ pub(super) fn record_grant_group(
         })?;
 
         let after_grants = tx.grants().active()?;
+        Authority::new(&before_grants, &classes).require_no_gain(
+            &Authority::new(&after_grants, &classes),
+            version,
+            &roster,
+            &entered_by,
+            caller,
+        )?;
         let self_entered = rule::is_self_entered(&inserted, &roster);
+        // A grant for the writer must not remain dormant behind a stronger withhold.
+        if self_entered {
+            return Err(own_authority(input.class, workspace));
+        }
         let action = match input.effect {
             GrantEffect::Grant => "added",
             GrantEffect::Withhold => "withheld",
@@ -181,6 +198,13 @@ pub(super) fn revoke_grant_group(
         };
 
         let after_grants = tx.grants().active()?;
+        Authority::new(&before_grants, &classes).require_no_gain(
+            &Authority::new(&after_grants, &classes),
+            version,
+            &roster,
+            &revoked_by,
+            caller,
+        )?;
         let self_entered = rule::is_self_entered(&revoked, &roster);
         let notified = notify_changed_group(
             tx,

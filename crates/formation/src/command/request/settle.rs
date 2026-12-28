@@ -20,7 +20,7 @@ pub(super) struct Settle {
     /// Explain the decision.
     #[arg(long, value_name = "TEXT")]
     note: Option<String>,
-    /// Record the general's chat answer from a joined seat.
+    /// Relay the general's answer (grant requests require the opening colonel).
     #[arg(long, requires = "source")]
     general: bool,
     /// Where the general gave the answer (required with --general).

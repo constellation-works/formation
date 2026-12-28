@@ -1352,30 +1352,27 @@ fn grant_list_output() {
     });
     staffed::apply(&root.home().join(".formation"), room, &roster);
 
-    in_room(
-        &root,
-        &cwd,
-        &[
-            "grant",
-            "add",
-            "--group",
-            room,
-            "--as",
-            "0-colonel",
-            "--to",
-            "colonel",
-            "--class",
-            "direction",
-            "--workspace",
-            "all",
-            "--limit",
-            "reversible workspace settings",
-            "--for",
-            "day",
-            "--source",
-            "advisor chat 12:00",
-        ],
-    );
+    // A historical self-entered grant is still displayed, but the CLI can no longer create it.
+    staffed::write(&root.home().join(".formation"), room, |tx| {
+        use formation_store::contract::{
+            GrantEffect, GrantLifetime, GrantOrigin, GrantTargetKind, NewGrant,
+        };
+        tx.grants().insert(&NewGrant {
+            effect: GrantEffect::Grant,
+            target_kind: GrantTargetKind::Rank,
+            target: "colonel",
+            class: "direction",
+            workspace: "all",
+            limit: Some("reversible workspace settings"),
+            lifetime: GrantLifetime::Day,
+            origin: GrantOrigin::Room,
+            source: "advisor chat 12:00",
+            entered_by: Some("0-colonel"),
+            entered_at: 1_780_000_000,
+            entered_at_ns: 0,
+        })?;
+        Ok(())
+    });
     in_room(
         &root,
         &cwd,

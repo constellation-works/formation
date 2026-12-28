@@ -80,7 +80,7 @@ formation grant check --seat <seat> --class <class> [--workspace <workspace>]
 | `--source` | Where the general said it. The words themselves stay in the private store or the house file, never in this skill |
 
 - **`withhold` narrows a default.** It is how a direction that takes a default away is recorded, such as one that leaves landing in a workspace to the general for a day: the same record as a grant, with the opposite effect.
-- **Who enters a grant.** The general from a terminal, or the seat in whose chat he said it. A grant entered by the seat that gains from it is marked `self-entered` in every list.
+- **Who enters a grant or withhold.** The general from a terminal or the joined opening colonel. Only the general can grant the colonel authority. Older grants retain their `self-entered` attribution.
 - **Who revokes a grant or loads the house file.** The general from a terminal, or the opening colonel. Any other seat is refused with `opening_colonel_required` and nothing changes.
 - **A change is mailed.** `add`, `withhold` and `revoke` send one envelope to each joined seat whose reach changed, so no seat learns of it from a relay.
 - **Grant writes need a known workspace.** `grant add` and `grant withhold` spell-check the workspace as `invalid_workspace`, then require `all` (exact case, the default when omitted) or a workspace some seat in the applied roster is assigned. Anything else is refused with `unknown_workspace`, the same rule and code as `request open`, and stores and mails nothing: a typo or an `ALL` case slip cannot look like a successful delegation. The `grant list` view filter below stays spelling-only and still accepts an unstaffed workspace.
@@ -166,7 +166,7 @@ formation request show <request>
 | `advise` | Appends the recommendation to the record. While the request is open with a non-general holder, Formation mails that holder; it leaves the request's state and holder unchanged. No holder notice is sent for a settled or general-held request | — |
 | `settle` | Records the choice and the grant that covers it (with several bound workspaces, the winning entry for each, sorted by workspace, as `settlement.workspaces`; a null `grant_id` is a catalog default, and the settlement's own `grant_id` is the lowest of them), and mails each joined seat it [reaches](#who-hears-a-settlement) once, with the request id on the envelope | No entry covers this seat, class and every bound workspace. The refusal names who holds the class. A binding of `all` is refused as `room_wide_binding` |
 | `pass` | Moves the request to its next holder, as the [routing table](#request-routing-table) shows | The caller does not hold it, or the table shows a refusal (request and mail unchanged) |
-| `settle --general` | Records the general's answer with where he gave it, and mails the [same seats](#who-hears-a-settlement). Run by the seat he told: the record, the list and the mail say `general, relayed by <seat>`, the mail comes from that seat, and `self-entered` is added when that seat had asked. From a terminal he settles without the flag | — |
+| `settle --general` | Records the general's answer with where he gave it, and mails the [same seats](#who-hears-a-settlement). Only the opening colonel may relay an answer on a `grant` request. For other classes the seat he told may relay it. The record, the list and the mail say `general, relayed by <seat>`, the mail comes from that seat, and `self-entered` is added when that seat had asked. From a terminal he settles without the flag | — |
 | `reopen` | Marks a settlement overturned and returns the request to the general. It always mails the general, and mails each joined seat among the asker and the seat that settled it or relayed the answer, once each. A reopen a seat records with `--general` reads `general, relayed by <seat>` (with `self-entered` when that seat asked) in `request show` and in the `SETTLED BY` cell of `request list`, where it follows the decision as `reopened by …`. Its `overturned` entry in `--json` gives the seat, not the phrase: `reopened_by` and `reopen_relayed_by` name the seat, `reopen_self_entered` is true when it asked, and `reopened_at` gives the time. A terminal reopen reads `general (from a terminal)`; its entry sets `reopened_terminal` and omits the three seat fields. A record from before reopen tracking omits every reopen field and shows no reopen line. | The caller is a seat acting without `--general` |
 
 The `all` refusal also applies to defaulted and older stored bindings, including records without a binding list whose target is `all`. They remain readable and the general can settle them; alternatively open a new request with concrete bound workspaces. Existing settlements remain unchanged. This avoids treating a group-wide grant as proof that narrower workspace withholds or limits were checked.
@@ -286,9 +286,9 @@ The operator, 2026-11-27, in the advisor's chat, approved the scope as drafted. 
 
 ## Proposed: one keeper for the authority record, and bound targets
 
-Proposed on 2026-12-27. Rule 3 is built in the grant history view and catalog reload. Rules 1 and 2 and bound targets remain proposed. This section changes two things in it: who may write a grant or a withhold, and which workspaces a settlement checks. The pull request that adds it lands only on the operator's approval. The [decisions](4_decisions.md) hold the three standing rules it rests on.
+Proposed on 2026-12-27. Rules 1 and 2 now cover grant writes and relayed grant decisions. Rule 3 is built in the grant history view and catalog reload. Binding the request target remains proposed. The [decisions](4_decisions.md) hold the standing rules behind these changes.
 
-### What happens today
+### Behavior observed before the change
 
 Each row was run against the built CLI on 2026-12-27, in a disposable group with one colonel and two platoons, `site` and `docs`.
 
@@ -304,13 +304,13 @@ One shift of the operator's is the evidence for what the rules below would cost.
 
 ### Who writes the authority record
 
-The **keeper** of a group is the general, or the opening colonel acting for him. Two lists must not be read as one. The keeper check is asked today by `grant revoke`, `house load` and `request carry`. The **grant record** — the group's grants and withholds and the house catalog's entries and classes — is written today by `grant add`, `grant withhold`, `grant revoke` and `house load`. `request carry` asks the check but writes requests and mail only; it never writes the grant record. Under this proposal the keeper check is also asked by `grant add`, `grant withhold` and `request settle --general` on a request of class `grant`.
+The **keeper** of a group is the general or the opening colonel acting for him. The keeper check covers `grant add`, `grant withhold`, `grant revoke`, `house load` and `request settle --general` on a request of class `grant`. The first four change the grant record. The last records an answer. Carrying requests checks the keeper in both groups and changes only requests and mail.
 
 **Recommendation: one keeper, who never writes for itself.**
 
 1. **One keeper.** `grant add` and `grant withhold` take the check `grant revoke` and `house load` have. Any other seat is refused with `opening_colonel_required`, and nothing is stored or mailed.
 2. **Never for itself.** A seat's write is refused with `own_authority` when it would widen that seat's own authority. Formation asks what `grant check` answers for the writer before the change and after it, for every class, in every workspace of the roster, in `all`, and in each workspace an entry names before or after. It refuses when an answer that was a refusal becomes allowed, or stays allowed under a different entry. That covers `grant add` naming the colonel's seat or rank, `grant revoke` of a withhold that binds the colonel, and a `house load` whose catalog no longer holds one. The general makes these changes from a terminal.
-   - **The seat's listed lines are not the test.** A colonel that serves the whole group lists one `all` line for a class. When a withhold for one workspace is removed, that line reads the same before and after, while `grant check` for the workspace turns from refused to allowed. Comparing the lists, as a grant write does today to decide who is mailed, would pass the change.
+   - **The seat's listed lines are not the test.** A colonel that serves the whole group lists one `all` line for a class. When a withhold for one workspace is removed, that line reads the same before and after, while `grant check` for the workspace turns from refused to allowed. Comparing the lists, as a grant write does to decide who is mailed, would pass the change.
 3. **Every write names its writer.** Who made a change, and whether from a terminal or as a relay, stays listable after the change stops applying. This holds for an entry, for a revoke, and for each entry a load adds or removes. The [history view](#grant-history) lists these records after revocation or replacement.
 
 The three rules are one rule for the whole record. A room entry, a revoke and a catalog load are the same act, a change to who may settle, so they share the keeper, the own-authority refusal and the trace.
@@ -330,7 +330,7 @@ The three rules are one rule for the whole record. A room entry, a revoke and a 
 
 **The answer to a `grant` request is gated by the keeper check.** Only the keeper records it: `request settle --general` on a request of class `grant` is refused for any other seat with `opening_colonel_required`. Without this the asking seat could relay the answer to its own request, and the colonel would read the settled request as the approval, as the [routing rules](#routing-rules) tell it to. The colonel's own `grant` request ends the same way as any grant for itself: the general enters it from a terminal.
 
-**This narrows an approved point.** [Decided](#decided), point 2, lets a seat record a day grant for itself, marked `self-entered`. Under this proposal the colonel's entries for other seats still take effect at once, and an entry for the writer itself is refused. `self_entered` stays on stored records and in the JSON, and is false for every later grant.
+**This narrows an approved point.** [Decided](#decided), point 2, lets a seat record a day grant for itself, marked `self-entered`. The opening colonel's entries for other seats still take effect at once, and an entry for the writer itself is refused. `self_entered` stays on stored records and in the JSON, and is false for every later grant.
 
 | Command | Change | Refusal |
 | --- | --- | --- |
@@ -405,7 +405,7 @@ Shipped, the [list](#who-hears-a-settlement) covers `request settle` and `settle
 ### What the proposal leaves consistent
 
 - **The routing table does not change.** Routing reads a seat's rank and parent. Neither change reads or moves a holder, and the request commands' routing code reads no workspace and no grant. No row of the golden changes.
-- **The rule catalog needs two sentences changed when this is built.** [Rule catalog](../rule-catalog/2_design.md) §7 says a rule is recorded by the general or the seat in whose chat he said it, and calls that the grant's rule. `rule add` is won't-build, so no command changes; the sentence then points at the keeper. §3 lists what refuses a load whole, and gains `own_authority`.
+- **The [rule catalog](../rule-catalog/2_design.md)** describes the load refusal in §3 and distinguishes recording a rule from recording a grant in §7.
 - **Shipped text that changes with the build:** the grant and request sections of [usage](../../usage.md), the day-grant and raise-a-decision parts of the skill's [authority reference](../../../plugin/skills/formation/references/authority.md), including its `--binds` line that tells askers to repeat the target, and the help text of `grant add`, `grant withhold` and `request open` (its `--binds` and `--workspace` strings).
 
 ### Checks for the build

@@ -11,6 +11,7 @@ use crate::output;
 #[derive(Args)]
 #[command(after_help = "\
 Withholding removes a catalog default or broader grant for the named scope.
+Only the opening colonel or the general may record this change.
 Every joined seat whose effective authority changes receives one mail envelope.
 
 Examples:

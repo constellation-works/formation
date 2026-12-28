@@ -69,6 +69,16 @@ pub(super) fn group_operator_change(
                 note,
                 source,
             } => {
+                if request.class == "grant"
+                    && let Some(seat) = &relayed_by
+                {
+                    grant::require_group_authority_tx(
+                        tx,
+                        &home_group.caller,
+                        seat,
+                        "request settle --general",
+                    )?;
+                }
                 if terminal && source.is_some() {
                     return Err(Failure::AdmiralSourceFromTerminal(operator).into());
                 }

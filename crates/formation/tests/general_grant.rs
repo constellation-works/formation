@@ -197,11 +197,7 @@ fn the_general_lists_the_grants_a_seat_recorded_and_the_holder_reads_who_relayed
         &[add("lieutenant", "design"), vec!["--json"]].concat(),
     ));
     for class in ["design", "direction"] {
-        let to = if class == "design" {
-            "colonel"
-        } else {
-            "lieutenant"
-        };
+        let to = "lieutenant";
         let mut cmd = home.command(Some(COLONEL));
         cmd.args(add(to, class))
             .args(["--source", "colonel chat", "--json"]);
@@ -210,7 +206,7 @@ fn the_general_lists_the_grants_a_seat_recorded_and_the_holder_reads_who_relayed
         assert!(out.status.success(), "{out:?}");
         let added: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(added["relayed_by"], "colonel");
-        assert_eq!(added["self_entered"], to == "colonel");
+        assert_eq!(added["self_entered"], false);
     }
 
     let list = ["grant", "list", "--group", "trial"];
