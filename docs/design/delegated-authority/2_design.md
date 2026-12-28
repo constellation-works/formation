@@ -410,3 +410,5 @@ The [proposal](#proposed-one-keeper-for-the-authority-record-and-bound-targets) 
 - **Checked on one shift.** The counts come from one group's grant and request lists. The group before it could not be read from the seat that wrote this.
 
 ## Task References
+
+- Pull request #1105 proposed one keeper for the authority record and bound request targets.

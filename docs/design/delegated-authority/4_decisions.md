@@ -17,7 +17,7 @@ The three entries below belong to the [proposal of 2026-12-27](2_design.md#propo
 
 ## The authority record has one keeper
 
-**Recorded:** 2026-12 · the keeper and bound-targets proposal
+**Recorded:** 2026-12 · pull request #1105
 **Code anchors:** `crates/formation-core/src/app/roster/keeper.rs::require`
 **Principles:** `CP-3`; `CP-1 over CP-9`: a seat the general spoke to still goes through the colonel.
 
@@ -37,7 +37,7 @@ Every command that changes who may settle is run by the keeper: the general from
 
 ## No seat widens its own authority
 
-**Recorded:** 2026-12 · the keeper and bound-targets proposal
+**Recorded:** 2026-12 · pull request #1105
 **Principles:** `CP-1 over CP-4`: the general's own act is asked for where the writer is the one who gains.
 
 ### Context
@@ -56,7 +56,7 @@ A write by a seat is refused when it would leave that seat settling something it
 
 ## A request binds every workspace it names
 
-**Recorded:** 2026-12 · the keeper and bound-targets proposal
+**Recorded:** 2026-12 · pull request #1105
 **Principles:** `CP-8`: an instruction to repeat the target became a rule of the command; `CP-3`.
 
 ### Context
@@ -75,4 +75,4 @@ The workspace a request names as its target is always among its binds, and settl
 
 ## Task References
 
-No public issue or pull request is cited.
+- Pull request #1105 proposed the keeper rule, the own-authority refusal and bound request targets.
