@@ -332,6 +332,80 @@ fn suspend_releases_report_snapshots_and_verifies_closing_evidence_only() {
     );
 }
 
+// STD-04 R23/R25: only the commit hook can deterministically remove the authorizing
+// seat before the retained bytes are checked. Keep this separate from the WAL guard.
+#[test]
+fn suspension_evidence_stays_scoped_to_the_original_caller() {
+    use crate::app::roster::close::{select_closing_duties, verify_closing_duties};
+
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home().join(".formation");
+    let env = test_env(&home, None, None, Some("colonel-session"), false);
+    let ctx = test_ctx(&env);
+    open_group(&ctx, &home, "suspension-reader");
+    let store = HomeStore::open(&home).unwrap();
+    let id = GroupId::try_new("g-23").unwrap();
+    let caller = SessionId::try_new("colonel-session").unwrap();
+    let author = SessionId::try_new("orbit-session").unwrap();
+    let digest = store
+        .write_group(&id, |tx| {
+            tx.seats().bind("0-colonel", Some(&caller))?;
+            tx.seats().bind("orbit-lt", Some(&author))?;
+            Ok(tx.snapshot()?.pinned_duty()?.unwrap().digest)
+        })
+        .unwrap();
+    let record = save_seat_artifact(&store, &id, "orbit-closing", "orbit-lt", &author, b"done");
+    verify_duty(
+        &store,
+        &id,
+        &digest,
+        "orbit-lt",
+        "closing",
+        record.artifact_id.as_str(),
+    );
+
+    let report = staffing::update_with_hooks(
+        &ctx,
+        UpdateRequest {
+            group: "g-23".into(),
+            revision: 1,
+            change: UpdateChange::Suspend(Some("pause".into())),
+        },
+        || {
+            store
+                .write_group(&id, |tx| {
+                    tx.seats().bind("0-colonel", None)?;
+                    Ok(())
+                })
+                .unwrap();
+        },
+        &mut |_| {},
+    )
+    .unwrap();
+    assert_eq!(report.status, GroupStatus::Suspended);
+    assert!(
+        report
+            .closing_duty_gaps
+            .iter()
+            .any(|gap| gap.starts_with("duty/orbit-lt/closing "))
+    );
+
+    // A missing route with a supplied session must never be treated as a terminal call.
+    let unbound = || {
+        let snapshot = store.read().unwrap();
+        let group = snapshot.group(&id).unwrap();
+        let seats = group.seats().list().unwrap();
+        let bound = snapshot.session_route(&caller).unwrap();
+        assert!(bound.is_none());
+        select_closing_duties(&group, &seats, bound).unwrap()
+    };
+    assert!(verify_closing_duties(&store, &id, None, unbound()).is_empty());
+    assert_eq!(
+        verify_closing_duties(&store, &id, Some(&caller), unbound()),
+        ["closing duty gaps unavailable"]
+    );
+}
+
 // STD-04 R23: no public boundary can order a second writer between a commit and its response.
 #[test]
 fn group_update_reports_its_own_transition_when_a_resume_precedes_the_response() {
