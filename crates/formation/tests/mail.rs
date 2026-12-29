@@ -597,6 +597,31 @@ fn antigravity_session_binds_mail_watch_grant_and_request_without_as() {
     }
 }
 
+#[test]
+fn unbound_session_passing_as_joined_seat_still_refuses_unauthorized_session() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.path().join("formation-home");
+    bare_group::open(&home, "trial");
+
+    run_ok(
+        session_cmd(&root, &home, "CLAUDE_CODE_SESSION_ID", "bound-session")
+            .args(["mail", "join", "chief", "--group", "trial"]),
+    );
+    let bound = run_ok(
+        session_cmd(&root, &home, "CLAUDE_CODE_SESSION_ID", "bound-session")
+            .args(["mail", "inbox", "--group", "trial", "--as", "chief"]),
+    );
+    assert_eq!(bound["messages"], serde_json::json!([]));
+
+    let mut unbound = session_cmd(&root, &home, "CLAUDE_CODE_SESSION_ID", "unbound-session");
+    unbound.args(["mail", "inbox", "--group", "trial", "--as", "chief"]);
+    expect_refusal(
+        &unbound.output().unwrap(),
+        "unauthorized_session",
+        Some("session is not bound to an active seat"),
+    );
+}
+
 fn session_cmd(root: &TempRoot, home: &Path, var: &str, id: &str) -> Command {
     let mut cmd = formation_with_home(root, home);
     cmd.env_remove("CLAUDE_CODE_SESSION_ID")
