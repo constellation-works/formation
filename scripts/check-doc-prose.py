@@ -16,7 +16,6 @@ A page that improves passes and is reported, so its rows can be lowered. The
 guard fails closed (exit 2) when the checker or the baseline cannot be read.
 """
 
-from collections import Counter
 import importlib.util
 import os
 from pathlib import Path
@@ -97,15 +96,21 @@ def violations(path, kind, now, allowed, caps):
         unlinked, line, detail = now[0]
         was = f"baseline {baseline[0]}" if baseline else "not in the baseline"
         return [f"{path}:{line}: STD-09 §R36: {detail}; {unlinked} sections unlinked, {was}"]
-    # Blocks whose length no row accounts for: the new and the lengthened ones.
-    extra = set(Counter(current) - Counter(baseline))
+    # The check above pairs sorted blocks and rows by rank. Use that same
+    # pairing to choose locations, including when duplicate lengths are added.
+    over = [
+        (words, line)
+        for rank, (words, line, _) in enumerate(
+            sorted(now, key=lambda block: block[0], reverse=True)
+        )
+        if rank >= len(baseline) or words > baseline[rank]
+    ]
     name = kind.replace("-", " ")
     total = f"{len(current)} over the cap on this page, baseline {len(baseline)}"
     return [
         f"{path}:{line}: STD-09 §R39: {name} of {words} words (cap {caps[kind]}) "
         f"is new or longer than the baseline allows; {total}"
-        for words, line, _ in sorted(now, key=lambda block: block[1])
-        if words in extra
+        for words, line in sorted(over, key=lambda block: block[1])
     ]
 
 

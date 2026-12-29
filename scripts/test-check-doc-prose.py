@@ -129,6 +129,11 @@ class DocProseCases(unittest.TestCase):
                 ["paragraph 90"],
                 ":5: STD-09 §R39: paragraph of 85 words (cap 80)",
             ),
+            "one more duplicate-length block": (
+                page(paragraph(90), paragraph(90)),
+                ["paragraph 90"],
+                ":5: STD-09 §R39: paragraph of 90 words (cap 80)",
+            ),
             "another kind's row": (
                 page(item(70)),
                 ["paragraph 90"],
@@ -144,6 +149,19 @@ class DocProseCases(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertIn(f"doc-prose: {PAGE}:", result.stderr)
                 self.assertIn(expected, result.stderr)
+
+    def test_improved_rank_does_not_get_reported_with_a_worsened_rank(self):
+        result = self.run_guard(
+            page(paragraph(95), paragraph(105)),
+            ["paragraph 100", "paragraph 100"],
+        )
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertNotIn(f"{PAGE}:3:", result.stderr)
+        self.assertIn(
+            f"{PAGE}:5: STD-09 §R39: paragraph of 105 words (cap 80)",
+            result.stderr,
+        )
 
     def test_unreadable_inputs_fail_closed(self):
         cases = {
