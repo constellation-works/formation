@@ -954,7 +954,7 @@ fn codex_hook_listing_timeout_terminates_the_group_and_preserves_the_read() {
         "import os, signal, sys, time\n{}\n{}",
         support::process_guard::RECORD_IDENTITY_PY,
         r##"def on_term(signum, frame):
-    signaled = time.monotonic()
+    signaled = time.clock_gettime_ns(time.CLOCK_MONOTONIC)
     marker = 'term-' + str(os.getpid())
     with open(marker + '.tmp', 'w') as tmp:
         tmp.write(repr(signaled))
@@ -998,7 +998,7 @@ while True:
     let mut child = SpawnedChild::spawn(&mut command);
     // Watch for both SIGTERM markers while the read runs, so formation cannot exit before
     // the signal reaches either fixture process. The grace interval is measured below from
-    // the earliest monotonic timestamp the handlers recorded, not from when this loop
+    // the earliest CLOCK_MONOTONIC timestamp the handlers recorded, not from when this loop
     // observes the markers: handler and polling lag on a loaded runner must not shrink it.
     let termed = |guard: &ProcessGuard| {
         guard
@@ -1021,8 +1021,11 @@ while True:
         std::thread::sleep(Duration::from_millis(10));
     }
     let out = child.wait_within(Duration::from_secs(10));
-    // Both handlers share the host CLOCK_MONOTONIC with this process, so the earliest
-    // timestamp they recorded stands in for when SIGTERM was delivered.
+    // The handlers record clock_gettime(CLOCK_MONOTONIC) in nanoseconds through Python's
+    // time.clock_gettime_ns, the same libc call read here, so the two readings share one clock
+    // base on every Unix host. The earliest recorded timestamp stands in for when SIGTERM was
+    // delivered. Python's time.monotonic is not used: its clock base differs from this call's
+    // on macOS, which made a marker timestamp read as later than the end reading.
     let monotonic_now = || {
         let mut timespec = libc::timespec {
             tv_sec: 0,
@@ -1043,7 +1046,7 @@ while True:
         .into_iter()
         .map(|pid| {
             let text = std::fs::read_to_string(cwd.join(format!("term-{}", pid.unwrap()))).unwrap();
-            Duration::from_secs_f64(text.trim().parse().unwrap())
+            Duration::from_nanos(text.trim().parse().unwrap())
         })
         .min()
         .unwrap();
