@@ -82,8 +82,19 @@ def errors(name, current, previous, today):
     updated = fields.get("updated_date")
     if template and updated == "YYYY-MM-DD":
         return
-    if body != old_body and updated == old.get("updated_date") and updated != today:
+    if updated != old.get("updated_date") or updated == today:
+        return
+    if body != old_body:
         yield "body changed without refreshing updated_date (use today's UTC date)"
+        return
+    # last_validated records checking, not content (STD-09 R30); created_date is enforced above.
+    changed = sorted(
+        key for key in fields.keys() | old.keys()
+        if key not in ("created_date", "updated_date", "last_validated")
+        and fields.get(key) != old.get(key)
+    )
+    if changed:
+        yield f"{', '.join(changed)} changed without refreshing updated_date (use today's UTC date)"
 
 
 def main():
