@@ -1027,9 +1027,42 @@ fn lookup_scribe_seat(
     type ExtraFields = std::collections::BTreeMap<String, serde::de::IgnoredAny>;
     #[derive(serde::Deserialize)]
     struct List {
-        items: Vec<Group>,
+        items: Vec<RawGroup>,
         #[serde(flatten)]
         _extra: ExtraFields,
+    }
+    /// A list item as ordered fields, so its `id` can be read before any
+    /// strict join-shape validation runs. Keeping the fields in order also
+    /// preserves duplicate keys for the records that are validated.
+    struct RawGroup {
+        fields: Vec<(String, serde_json::Value)>,
+    }
+    impl<'de> serde::Deserialize<'de> for RawGroup {
+        fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+        where
+            D: serde::Deserializer<'de>,
+        {
+            struct Fields;
+            impl<'de> serde::de::Visitor<'de> for Fields {
+                type Value = RawGroup;
+
+                fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                    formatter.write_str("a Scribe group object")
+                }
+
+                fn visit_map<A>(self, mut access: A) -> Result<RawGroup, A::Error>
+                where
+                    A: serde::de::MapAccess<'de>,
+                {
+                    let mut fields = Vec::new();
+                    while let Some(key) = access.next_key::<String>()? {
+                        fields.push((key, access.next_value()?));
+                    }
+                    Ok(RawGroup { fields })
+                }
+            }
+            deserializer.deserialize_map(Fields)
+        }
     }
     #[derive(serde::Deserialize)]
     struct Group {
@@ -1059,12 +1092,41 @@ fn lookup_scribe_seat(
     let list: List =
         serde_json::from_slice(&output).map_err(|error| unavailable(error.to_string()))?;
     let mut matches = Vec::new();
-    for group in list
-        .items
-        .into_iter()
-        // Short joins can expose a placeholder label in a transitional seat chain.
-        .filter(|group| !group.seatless_join && group.closed.is_none() && eligible(&group.id))
-    {
+    for item in list.items {
+        let id = {
+            let mut ids = item
+                .fields
+                .iter()
+                .filter_map(|(key, value)| (key == "id").then_some(value));
+            let Some(value) = ids.next() else {
+                return Err(unavailable("missing group id".to_owned()));
+            };
+            let Some(id) = value.as_str() else {
+                return Err(unavailable("invalid group id".to_owned()));
+            };
+            if ids.next().is_some() {
+                return Err(unavailable("duplicate field `id`".to_owned()));
+            }
+            id.to_owned()
+        };
+        // Validate the strict join-shape fields only for eligible records,
+        // so a malformed ineligible item cannot refuse a selected group's
+        // named seat. Short joins can expose a placeholder label in a
+        // transitional seat chain, so seatless records never match below.
+        if !eligible(&id) {
+            continue;
+        }
+        for key in ["closed", "seats", "seatless_join"] {
+            if item.fields.iter().filter(|(name, _)| name == key).count() > 1 {
+                return Err(unavailable(format!("duplicate field `{key}`")));
+            }
+        }
+        let object: serde_json::Map<String, serde_json::Value> = item.fields.into_iter().collect();
+        let group: Group = serde_json::from_value(serde_json::Value::Object(object))
+            .map_err(|error| unavailable(error.to_string()))?;
+        if group.seatless_join || group.closed.is_some() {
+            continue;
+        }
         for seat in group.seats {
             if seat.transcripts.iter().any(|id| id == session) {
                 matches.push((group.id.clone(), seat.name));
