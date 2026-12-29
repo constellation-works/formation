@@ -114,7 +114,12 @@ jobs:
         env:
           EVENT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          FORCED: ${{ github.event_name == 'push' && github.event.forced == true }}
         run: |
+          # A forced push's `before` commit may be unreachable or no longer an ancestor.
+          if [[ -z "$PR_HEAD" && "$FORCED" == "true" ]]; then
+            exit 0
+          fi
           # The merge ref can include base changes made after the event's base SHA.
           if [[ -n "$PR_HEAD" && "$(git rev-parse HEAD)" != "$PR_HEAD" ]]; then
             test "$(git rev-parse --verify HEAD^2)" = "$PR_HEAD"
@@ -166,7 +171,12 @@ jobs:
         env:
           EVENT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          FORCED: ${{ github.event_name == 'push' && github.event.forced == true }}
         run: |
+          # A forced push's `before` commit may be unreachable or no longer an ancestor.
+          if [[ -z "$PR_HEAD" && "$FORCED" == "true" ]]; then
+            exit 0
+          fi
           # The merge ref can include base changes made after the event's base SHA.
           if [[ -n "$PR_HEAD" && "$(git rev-parse HEAD)" != "$PR_HEAD" ]]; then
             test "$(git rev-parse --verify HEAD^2)" = "$PR_HEAD"
