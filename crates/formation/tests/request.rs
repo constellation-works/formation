@@ -424,11 +424,9 @@ fn open_and_settle_checks_the_askers_own_effective_authority() {
     assert_eq!(opened["settlement"]["seat"], LIEUTENANT);
     assert_eq!(opened["settlement"]["option"], "a");
     assert_eq!(opened["settlement"]["grant_id"], Value::Null);
-    assert!(
-        group
-            .inbox(COLONEL)
-            .iter()
-            .all(|message| { !message["body"].as_str().unwrap().contains(id) })
+    assert_eq!(
+        settlement_envelopes(&group, COLONEL, LIEUTENANT, id).len(),
+        1
     );
     group.assert_mail(LIEUTENANT, LIEUTENANT, id);
 }
@@ -1415,15 +1413,23 @@ fn open_records_bound_workspaces_defaults_to_askers_and_refuses_unknown() {
         .unwrap();
     assert_eq!(listed_multi["binds"], json!(["app", "web"]));
 
-    // A single bound workspace different from the request's own workspace still shows in text.
-    let mut other_args = OPEN.to_vec();
-    other_args.extend(["--binds", "web"]);
-    let other = group.json(Some(LIEUTENANT), &other_args);
-    let other_id = other["id"].as_str().unwrap();
-    assert_eq!(other["workspace"], "app");
-    assert_eq!(other["binds"], json!(["web"]));
-    let other_text = success(group.request(None, &["show", other_id]));
-    assert!(other_text.contains("binds     web\n"), "{other_text}");
+    // The first bind chooses the target even for an asker assigned elsewhere or nowhere.
+    for asker in [LIEUTENANT, COLONEL] {
+        let other = group.json(Some(asker), &open_on("other", &["--binds", "web"]));
+        assert_eq!(other["workspace"], "web");
+        assert_eq!(other["binds"], json!(["web"]));
+        let text = group.text(None, &["show", other["id"].as_str().unwrap()]);
+        assert!(!text.contains("binds     "), "{text}");
+    }
+    let explicit = group.json(
+        Some(LIEUTENANT),
+        &with_workspace(
+            "web",
+            &["--binds", "app", "--binds", "web", "--binds", "app"],
+        ),
+    );
+    assert_eq!(explicit["workspace"], "web");
+    assert_eq!(explicit["binds"], json!(["web", "app"]));
 
     // Unknown bound workspace is refused without storing a request or mailing the colonel.
     let before_count = group.json(None, &["list"]).as_array().unwrap().len();
@@ -1562,6 +1568,117 @@ fn group_wide_bindings_require_the_general_even_with_a_group_grant() {
         ],
     );
     assert_eq!(settled["settlement"]["seat"], "general");
+}
+
+/// Seed the shape written when explicit binds could replace the target.
+fn earlier_request(group: &Group, original: &str, target: &str, id: &str) {
+    let mut row = group.read("trial", |snapshot| {
+        Ok(snapshot.requests().get(original)?.unwrap())
+    });
+    row.id = id.to_owned();
+    row.record = id.to_owned();
+    row.workspace = target.to_owned();
+    row.binds = vec!["app".to_owned()];
+    staffed::write(&group.home(), "trial", |tx| tx.requests().insert(&row));
+}
+
+#[test]
+fn explicit_and_earlier_targets_bind_authority_and_settlement_mail() {
+    let group = Group::new(&[COLONEL, LIEUTENANT, WEB_LIEUTENANT, ADVISOR]);
+    group.apply(&two_workspace_roster());
+    group.grant("add", COLONEL, "app");
+    let scope = ["--workspace", "web", "--binds", "app"];
+    let mut immediate = open_on("immediate", &scope);
+    immediate.extend(["--settle", "a"]);
+    let error = group.refuse(Some(COLONEL), &immediate, "not_authorized");
+    assert!(
+        error["error"].as_str().unwrap().contains("`web`"),
+        "{error}"
+    );
+    assert_eq!(group.request_count("trial"), 0);
+
+    let opened = group.json(Some(ADVISOR), &open_on("later", &scope));
+    assert_eq!(opened["binds"], json!(["web", "app"]));
+    let current = opened["id"].as_str().unwrap();
+    earlier_request(&group, current, "web", "earlier");
+    earlier_request(&group, current, "all", "earlier-all");
+    for id in [current, "earlier"] {
+        let before = group.json(None, &["show", id]);
+        let error = group.refuse(
+            Some(COLONEL),
+            &["settle", id, "--option", "a"],
+            "not_authorized",
+        );
+        assert!(
+            error["error"].as_str().unwrap().contains("`web`"),
+            "{error}"
+        );
+        assert_eq!(group.json(None, &["show", id]), before);
+    }
+    group.grant("add", COLONEL, "web");
+    let one = group.json(Some(COLONEL), &immediate);
+    assert_eq!(one["binds"], json!(["web", "app"]));
+    for seat in [COLONEL, LIEUTENANT, WEB_LIEUTENANT] {
+        assert_eq!(
+            settlement_envelopes(&group, seat, COLONEL, one["id"].as_str().unwrap()).len(),
+            1
+        );
+    }
+    for id in [current, "earlier"] {
+        let settled = group.json(Some(COLONEL), &["settle", id, "--option", "a"]);
+        assert_eq!(
+            settled["settlement"]["workspaces"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(
+            settlement_envelopes(&group, WEB_LIEUTENANT, COLONEL, id).len(),
+            1
+        );
+    }
+    let old = group.json(None, &["show", "earlier"]);
+    assert_eq!(old["binds"], json!(["app"]));
+    assert!(
+        group
+            .text(None, &["show", "earlier"])
+            .contains("binds     app\n")
+    );
+
+    let wide = group.json(
+        Some(ADVISOR),
+        &open_on("wide", &["--workspace", "all", "--binds", "app"]),
+    );
+    assert_eq!(wide["binds"], json!(["all", "app"]));
+    for id in [wide["id"].as_str().unwrap(), "earlier-all"] {
+        group.refuse(
+            Some(COLONEL),
+            &["settle", id, "--option", "a"],
+            "room_wide_binding",
+        );
+        let result = group.json(
+            Some(COLONEL),
+            &[
+                "settle",
+                id,
+                "--option",
+                "a",
+                "--general",
+                "--source",
+                "chat",
+            ],
+        );
+        assert_eq!(result["settlement"]["seat"], "general");
+        assert_eq!(
+            settlement_envelopes(&group, WEB_LIEUTENANT, COLONEL, id).len(),
+            1
+        );
+    }
+    assert_eq!(
+        group.json(None, &["show", "earlier-all"])["binds"],
+        json!(["app"])
+    );
 }
 
 #[test]
@@ -1807,6 +1924,14 @@ fn delegated_settle_mails_bound_workspaces_once_per_seat_and_skips_unjoined() {
     partial.grant("add", COLONEL, "all");
     let partial_opened = partial.json(Some(LIEUTENANT), &multi_args);
     let partial_id = partial_opened["id"].as_str().unwrap();
+    let immediate = partial.json(
+        Some(COLONEL),
+        &open_on(
+            "unjoined",
+            &["--workspace", "web", "--binds", "app", "--settle", "a"],
+        ),
+    );
+    assert_eq!(immediate["state"], "settled");
     let settled = partial.json(Some(COLONEL), &["settle", partial_id, "--option", "a"]);
     assert_eq!(settled["state"], "settled");
     for seat in [LIEUTENANT, COLONEL] {

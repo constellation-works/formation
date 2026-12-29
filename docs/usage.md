@@ -483,13 +483,20 @@ Grant the opening colonel authority from your terminal. A change that would let 
 
 ### Multi-workspace requests
 
-A request's target workspace (`--workspace`) defaults to the asker's own workspace (its first assigned one when it has several), or `all` when the asker has none. Any workspace a seat is assigned, through `workspace` or `workspaces`, is a known workspace. On `formation request open`, repeat `--binds <workspace>` for each workspace the decision binds; without `--binds`, it binds the target workspace.
+A request always binds its target. Use `--workspace` to choose it and repeat
+`--binds` to add workspaces. For example, `--workspace site --binds docs`
+binds both once. With only `--binds`, the first value becomes the target.
+With neither flag, the target is the asker's first assigned workspace or
+`all` if none. Named workspaces must appear in the applied roster.
 
-A delegated settlement (a seat's `request settle`) requires a covering grant in every bound workspace, or it refuses with `not_authorized`.
+Both `request open --settle` and a seat's later `request settle` check authority
+in every bound workspace. A missing grant returns `not_authorized` and names
+the workspace. Earlier requests keep their stored `binds` list. Settlement
+checks and mail include their target even when the list omits it.
 
 A request opens to the seat above its asker and moves up the chain when that seat cannot settle it: sergeant, lieutenant, the captain where there is one, colonel, then you. A major's request opens to the colonel. The [tested request routing table](design/delegated-authority/2_design.md#request-routing-table) gives every case. `request advise` adds a seat's view without changing the holder.
 
-Settling mails each joined seat among the asker and the leaders of the bound workspaces once, with the request ID on the envelope. Unjoined seats are skipped, and nobody needs to relay a settlement by hand.
+Every settlement, including `open --settle`, mails each joined seat among the asker and the leaders of the bound workspaces once, with the request ID on the envelope. Unjoined seats are skipped, and nobody needs to relay a settlement by hand.
 
 - **Reading bindings:** `request show` prints a `binds` line when more than one workspace is bound or when the sole bound workspace differs from the target workspace. `--json` always includes `binds`.
 - **Multi-workspace authority records:** When a delegated settlement covers several bound workspaces, `request show` prints an `authority <workspace>: grant <id>|catalog, limit …` line for each in workspace order.
@@ -497,7 +504,7 @@ Settling mails each joined seat among the asker and the leaders of the bound wor
 - **Your settlements.** A terminal `request settle` prints `by general (from a terminal)` and `(grant general)`. A joined seat using `request settle --general --source <where>` prints `by general, relayed by <seat>` and `(no grant checked)`. Only the opening colonel may relay a grant decision. Both forms leave `grant_id` and `limit` null.
 - **Reopening.** A terminal reopen prints `reopened  general (from a terminal)`. A joined seat using `request reopen --general` prints `reopened  general, relayed by <seat>`, adding `(self-entered)` when that seat asked. See `reopened_by`, `reopened_at`, `reopen_relayed_by` and `reopen_self_entered` in JSON and `request list --relayed` for relays.
 - **Your authority records:** Neither form prints `authority` lines or carries `settlement.workspaces`, even with several bound workspaces; `request show` still prints `binds`. The chat form keeps its `--source` text and mails its notice from the relaying seat, which needs no grant. In JSON it adds `relayed_by` and `self_entered` to the settlement; `seat` stays `general` in both forms.
-- **Group-wide binding (`all`):** A binding of `all` (explicit, defaulted or older) cannot be settled by a seat and refuses with `room_wide_binding`. Settle it yourself, or have the seat open a new request naming each concrete workspace.
+- **Group-wide binding (`all`).** A target or bind of `all` rules out delegated settlement (`room_wide_binding`). This includes earlier requests targeting `all` with only named binds. The general must decide. A permitted seat can relay that answer with `--general --source <where>`.
 
 ### Follow-up requests on a record
 
@@ -906,9 +913,9 @@ Group names stay unique across both kinds. The [changelog](../CHANGELOG.md) list
 | `group_state` | The group is suspended or closed. A closed group is read-only: read it with `group show`, `mail log`, `request list`, `watch list` and the other lists, and open a new group for new work. Its open requests stay open and move on with `request carry --from`. Its day grants no longer authorize anything |
 | `legacy_read_only` | The group is from before `formation.sqlite3` and can only be read. Use another group |
 | `room_setting_removed` | `FORMATION_ROOM` is set and no longer read: unset it, and set `FORMATION_GROUP` or pass `--group` |
-| `not_authorized` | The seat lacks the authority class; settle it yourself or grant it with `formation grant add` |
-| `room_wide_binding` from `formation request settle <request>` | A seat cannot settle a binding of `all`. The existing request remains open and unchanged; settle it yourself from a terminal |
-| `room_wide_binding` from `formation request open --settle` | A seat cannot settle a binding of `all`, so the one-step open stores no request. Retry `formation request open` without `--settle` to create an open request under normal holder rules (a lieutenant's superior may hold it); the general can settle it. For delegated settlement, retry with `--binds <workspace>` for each concrete workspace in the intended scope |
+| `not_authorized` | Check the named workspace. A seat needs authority for the target and every additional binding. Settle it yourself or grant the missing authority with `formation grant add` |
+| `room_wide_binding` from `formation request settle <request>` | The request remains open and unchanged. Even an earlier target of `all` with named binds needs the general. Either settle it yourself from a terminal or have a permitted seat relay your answer |
+| `room_wide_binding` from `formation request open --settle` | A target or bind of `all` means the one-step open stores no request. Retry `formation request open` without `--settle` for the general to decide, or name only concrete workspaces for delegated settlement |
 | `duty_missing` | There is no `duty.toml` in the Formation home: run `formation init` to create the example, or write the file yourself, then run `formation duty check` |
 | `invalid_duty` | Fix `duty.toml` where the error points: keep `[duty.global]`, full rank names, quoted `starting`, `during` or `closing` text and no duplicate keys. Make it a regular file, not a link, that only you can write. Then run `formation duty check` |
 | `ruling_exists` | Read the standing ruling printed, then pass `--after <request>` if opening a follow-up |

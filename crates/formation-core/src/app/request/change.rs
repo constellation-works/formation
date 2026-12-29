@@ -97,8 +97,8 @@ impl GroupMutation<'_> {
         let rulings = self.tx.requests().standing_rulings(&record)?;
         rule::follow_rulings(&record, &rulings, input.after.as_deref())?;
 
-        let workspace = rule::workspace(self.actor, self.roster, input.workspace)?;
-        let binds = rule::binds(self.roster, &workspace, input.binds)?;
+        let (workspace, binds) =
+            rule::scope(self.actor, self.roster, input.workspace, &input.binds)?;
         let id = format!(
             "req-{}-{}",
             room_label(group),
@@ -142,7 +142,9 @@ impl GroupMutation<'_> {
                 None,
                 self.now,
             )?;
-            ("opened and settled", vec![request.asker.clone()])
+            let recipients =
+                joined_group_settlement_recipients(self.tx, self.version, &request, self.roster)?;
+            ("opened and settled", recipients)
         } else {
             grant::validate_class(
                 &request.class,
@@ -252,11 +254,8 @@ fn settle_request(
     now: OffsetDateTime,
 ) -> Result<(), Error> {
     rule::check_not_former_parent(version, actor, request, roster)?;
-    let bound: &[String] = &request.binds;
-    if bound
-        .iter()
-        .any(|workspace| workspace == grant::ALL_WORKSPACES)
-    {
+    let bound = rule::bound_workspaces(&request.workspace, &request.binds);
+    if bound.contains(&grant::ALL_WORKSPACES) {
         return Err(Failure::RoomWideBinding(version.operator()).into());
     }
     let mut covering: Vec<WorkspaceAuthority> = Vec::new();
@@ -271,7 +270,7 @@ fn settle_request(
             house,
         )?;
         covering.push(WorkspaceAuthority {
-            workspace: workspace.clone(),
+            workspace: workspace.to_owned(),
             grant_id: entry.grant_id,
             limit: entry.limit,
         });
