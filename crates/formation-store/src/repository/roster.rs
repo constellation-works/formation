@@ -1,7 +1,7 @@
 //! Applied roster records, separate from session bindings.
 
 use cw_base::Error;
-use cw_sqlite::rusqlite::{Connection, OptionalExtension, params};
+use cw_sqlite::rusqlite::{Connection, OptionalExtension, Row};
 use std::collections::{BTreeMap, HashMap};
 
 use crate::contract::roster::{Workspace, merge_workspaces, workspace_names};
@@ -70,32 +70,10 @@ impl RosterRead<'_> {
             "SELECT name, role, workspace, reports_to, NULL, NULL, NULL FROM roster_seat ORDER BY name"
         };
         let mut stmt = self.conn.prepare(query).map_err(error::sql)?;
-        let rows: Vec<RosterSeat> = stmt
-            .query_map([], |row| {
-                let name: String = row.get(0)?;
-                let workspace: Option<String> = row.get(2)?;
-                Ok(RosterSeat {
-                    name,
-                    role: row.get(1)?,
-                    workspace,
-                    workspaces: Vec::new(),
-                    model: row.get(4)?,
-                    effort: row.get(5)?,
-                    record: row.get(6)?,
-                    reports_to: row.get(3)?,
-                })
-            })
+        stmt.query_map([], |row| seat_row(row, &mut extra))
             .map_err(error::sql)?
             .collect::<Result<_, _>>()
-            .map_err(error::sql)?;
-        Ok(rows
-            .into_iter()
-            .map(|mut seat| {
-                let listed = extra.remove(&seat.name);
-                seat.workspaces = merge_workspaces(seat.workspace.as_deref(), listed.as_deref());
-                seat
-            })
-            .collect())
+            .map_err(error::sql)
     }
 
     /// Application time and seat, if recorded.
@@ -122,19 +100,10 @@ impl RosterRead<'_> {
             .conn
             .prepare("SELECT name, selector, repo, base FROM roster_workspace ORDER BY name ASC")
             .map_err(error::sql)?;
-        let rows = stmt
-            .query_map([], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    Workspace {
-                        selector: row.get(1)?,
-                        repo: row.get(2)?,
-                        base: row.get(3)?,
-                    },
-                ))
-            })
-            .map_err(error::sql)?;
-        rows.collect::<Result<_, _>>().map_err(error::sql)
+        stmt.query_map([], workspace_row)
+            .map_err(error::sql)?
+            .collect::<Result<_, _>>()
+            .map_err(error::sql)
     }
 
     /// Read the roster values added for seat cards. Older rooms have no card metadata.
@@ -212,130 +181,35 @@ pub struct RosterCardContext {
     pub recipients: Vec<String>,
 }
 
-/// Replace applied seats inside a room transaction.
-pub struct RosterSeats<'a> {
-    pub(crate) conn: &'a Connection,
+pub(super) fn seat_row(
+    row: &Row<'_>,
+    extra: &mut HashMap<String, Vec<String>>,
+) -> cw_sqlite::rusqlite::Result<RosterSeat> {
+    let name: String = row.get(0)?;
+    let workspace: Option<String> = row.get(2)?;
+    let listed = extra.remove(&name);
+    let workspaces = merge_workspaces(workspace.as_deref(), listed.as_deref());
+    Ok(RosterSeat {
+        name,
+        role: row.get(1)?,
+        workspace,
+        workspaces,
+        model: row.get(4)?,
+        effort: row.get(5)?,
+        record: row.get(6)?,
+        reports_to: row.get(3)?,
+    })
 }
 
-impl RosterSeats<'_> {
-    /// List seats in name order inside this write transaction.
-    pub fn seats(&self) -> Result<Vec<RosterSeat>, Error> {
-        RosterRead {
-            conn: self.conn,
-            available: true,
-            details: true,
-            card: true,
-            seat_workspaces: true,
-        }
-        .seats()
-    }
-
-    /// Application time and seat inside this write transaction, if recorded.
-    pub fn application(&self) -> Result<Option<(i64, Option<String>)>, Error> {
-        RosterRead {
-            conn: self.conn,
-            available: true,
-            details: true,
-            card: true,
-            seat_workspaces: true,
-        }
-        .application()
-    }
-
-    /// Record who applied the roster and when.
-    pub fn stamp(&self, now: i64, seat: Option<&str>) -> Result<(), Error> {
-        self.conn
-            .execute("DELETE FROM roster_application", [])
-            .map_err(error::sql)?;
-        self.conn
-            .execute(
-                "INSERT INTO roster_application (applied_at, applied_by) VALUES (?1, ?2)",
-                params![now, seat],
-            )
-            .map_err(error::sql)?;
-        Ok(())
-    }
-
-    /// Replace the roster and record the format version and paths in the same transaction.
-    pub fn apply(&self, roster: &crate::Roster, now: i64, seat: Option<&str>) -> Result<(), Error> {
-        self.replace(roster)?;
-        self.conn
-            .execute("DELETE FROM roster_application", [])
-            .map_err(error::sql)?;
-        self.conn
-            .execute(
-                "INSERT INTO roster_application
-                 (applied_at, applied_by, version, skill, house_rules)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![now, seat, roster.version, roster.skill, roster.house_rules],
-            )
-            .map_err(error::sql)?;
-        Ok(())
-    }
-
-    /// Replace the roster's seats, routes and workspaces atomically.
-    pub fn replace(&self, roster: &crate::Roster) -> Result<(), Error> {
-        self.conn
-            .execute("DELETE FROM roster_seat", [])
-            .map_err(error::sql)?;
-        self.conn
-            .execute("DELETE FROM roster_seat_workspace", [])
-            .map_err(error::sql)?;
-        for seat in &roster.seats {
-            self.conn
-                .execute(
-                    "INSERT INTO roster_seat
-                     (name, role, workspace, reports_to, model, effort, record, crew)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                    params![
-                        seat.name,
-                        seat.role.as_str(),
-                        seat.workspace,
-                        seat.reports_to,
-                        seat.model,
-                        seat.effort,
-                        seat.record,
-                        seat.crew,
-                    ],
-                )
-                .map_err(error::sql)?;
-            for (index, workspace) in seat.assigned_workspaces().iter().enumerate() {
-                let position = i64::try_from(index)
-                    .map_err(|_| error::procedure_state("workspace position overflow"))?;
-                self.conn
-                    .execute(
-                        "INSERT INTO roster_seat_workspace (seat, position, workspace)
-                         VALUES (?1, ?2, ?3)",
-                        params![seat.name, position, workspace],
-                    )
-                    .map_err(error::sql)?;
-            }
-        }
-        self.conn
-            .execute("DELETE FROM roster_route", [])
-            .map_err(error::sql)?;
-        for route in &roster.routes {
-            self.conn
-                .execute(
-                    "INSERT INTO roster_route (from_seat, to_seat) VALUES (?1, ?2)",
-                    params![route.from, route.to],
-                )
-                .map_err(error::sql)?;
-        }
-        self.conn
-            .execute("DELETE FROM roster_workspace", [])
-            .map_err(error::sql)?;
-        for (name, workspace) in &roster.workspaces {
-            self.conn
-                .execute(
-                    "INSERT INTO roster_workspace (name, selector, repo, base)
-                     VALUES (?1, ?2, ?3, ?4)",
-                    params![name, workspace.selector, workspace.repo, workspace.base],
-                )
-                .map_err(error::sql)?;
-        }
-        Ok(())
-    }
+pub(super) fn workspace_row(row: &Row<'_>) -> cw_sqlite::rusqlite::Result<(String, Workspace)> {
+    Ok((
+        row.get(0)?,
+        Workspace {
+            selector: row.get(1)?,
+            repo: row.get(2)?,
+            base: row.get(3)?,
+        },
+    ))
 }
 
 fn load_seat_workspaces(conn: &Connection) -> Result<HashMap<String, Vec<String>>, Error> {

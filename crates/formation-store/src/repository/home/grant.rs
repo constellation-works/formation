@@ -1,7 +1,7 @@
 //! Group-scoped authority grants, withholds and house class catalog.
 
 use cw_base::Error;
-use cw_sqlite::rusqlite::{Connection, OptionalExtension, Row, params};
+use cw_sqlite::rusqlite::{Connection, OptionalExtension, params};
 
 use crate::contract::{
     GrantEffect, GrantLifetime, GrantOrigin, GrantRecord, GrantTargetKind, GroupId, HouseClass,
@@ -9,11 +9,9 @@ use crate::contract::{
 };
 use crate::error;
 use crate::error::Failure;
+use crate::repository::grant::{SELECT_COLUMNS, house_class, map_row};
 
 const ALL_WORKSPACES: &str = "all";
-
-const SELECT_COLUMNS: &str = "id, effect, target_kind, target, class, workspace, limit_text, \
-    lifetime, source, entered_by, entered_at, entered_at_ns, revoked_at, revoked_by, origin";
 
 /// Read grants and house classes visible in one group's snapshot.
 pub struct GroupGrantRead<'a> {
@@ -36,6 +34,23 @@ impl GroupGrantRead<'_> {
                     AND revoked_at IS NULL
                     AND (effect = 'withhold' OR (lifetime = 'day' AND origin = 'room'))
                   ORDER BY id ASC"
+            ))
+            .map_err(error::sql)?;
+        stmt.query_map([self.group_id.as_str()], map_row)
+            .map_err(error::sql)?
+            .collect::<Result<_, _>>()
+            .map_err(error::sql)
+    }
+
+    /// Every stored entry for this group, including replaced and revoked rows.
+    pub fn history(&self) -> Result<Vec<GrantRecord>, Error> {
+        if !self.available {
+            return Ok(Vec::new());
+        }
+        let mut stmt = self
+            .conn
+            .prepare(&format!(
+                "SELECT {SELECT_COLUMNS} FROM group_grant WHERE group_id = ?1 ORDER BY id ASC"
             ))
             .map_err(error::sql)?;
         stmt.query_map([self.group_id.as_str()], map_row)
@@ -101,15 +116,20 @@ impl GroupGrantMut<'_> {
         Ok(())
     }
 
-    /// Revoke every active house entry in this group and return how many were revoked.
-    pub fn revoke_house(&self, revoked_by: Option<&str>, revoked_at: i64) -> Result<usize, Error> {
-        self.conn
-            .execute(
+    /// Retire the house rows omitted from a replacement catalog.
+    pub fn retire_house_entries(&self, ids: &[i64], actor: &str, at: i64) -> Result<(), Error> {
+        let mut stmt = self
+            .conn
+            .prepare(
                 "UPDATE group_grant SET revoked_at = ?2, revoked_by = ?3
-                  WHERE group_id = ?1 AND origin = 'house_file' AND revoked_at IS NULL",
-                params![self.group_id.as_str(), revoked_at, revoked_by],
+             WHERE group_id = ?1 AND origin = 'house_file' AND revoked_at IS NULL AND id = ?4",
             )
-            .map_err(error::sql)
+            .map_err(error::sql)?;
+        for id in ids {
+            stmt.execute(params![self.group_id.as_str(), at, actor, id])
+                .map_err(error::sql)?;
+        }
+        Ok(())
     }
 
     /// Insert a new grant or withhold into this group with a per-group monotonic ID.
@@ -407,67 +427,8 @@ fn house_classes(conn: &Connection, group_id: &GroupId) -> Result<Vec<HouseClass
               ORDER BY name ASC",
         )
         .map_err(error::sql)?;
-    stmt.query_map([group_id.as_str()], |row| {
-        Ok(HouseClass {
-            name: row.get(0)?,
-            covers: row.get(1)?,
-            holder: row.get(2)?,
-            note: row.get(3)?,
-        })
-    })
-    .map_err(error::sql)?
-    .collect::<Result<_, _>>()
-    .map_err(error::sql)
-}
-
-fn map_row(row: &Row<'_>) -> cw_sqlite::rusqlite::Result<GrantRecord> {
-    let effect_raw: String = row.get(1)?;
-    let target_kind_raw: String = row.get(2)?;
-    let lifetime_raw: String = row.get(7)?;
-    let origin_raw: String = row.get(14)?;
-    let effect = GrantEffect::from_wire(&effect_raw).ok_or_else(|| {
-        cw_sqlite::rusqlite::Error::FromSqlConversionFailure(
-            1,
-            cw_sqlite::rusqlite::types::Type::Text,
-            format!("invalid grant effect: {effect_raw}").into(),
-        )
-    })?;
-    let target_kind = GrantTargetKind::from_wire(&target_kind_raw).ok_or_else(|| {
-        cw_sqlite::rusqlite::Error::FromSqlConversionFailure(
-            2,
-            cw_sqlite::rusqlite::types::Type::Text,
-            format!("invalid grant target_kind: {target_kind_raw}").into(),
-        )
-    })?;
-    let lifetime = GrantLifetime::from_wire(&lifetime_raw).ok_or_else(|| {
-        cw_sqlite::rusqlite::Error::FromSqlConversionFailure(
-            7,
-            cw_sqlite::rusqlite::types::Type::Text,
-            format!("invalid grant lifetime: {lifetime_raw}").into(),
-        )
-    })?;
-    let origin = GrantOrigin::from_wire(&origin_raw).ok_or_else(|| {
-        cw_sqlite::rusqlite::Error::FromSqlConversionFailure(
-            14,
-            cw_sqlite::rusqlite::types::Type::Text,
-            format!("invalid grant origin: {origin_raw}").into(),
-        )
-    })?;
-    Ok(GrantRecord {
-        id: row.get(0)?,
-        effect,
-        target_kind,
-        target: row.get(3)?,
-        class: row.get(4)?,
-        workspace: row.get(5)?,
-        limit: row.get(6)?,
-        lifetime,
-        origin,
-        source: row.get(8)?,
-        entered_by: row.get(9)?,
-        entered_at: row.get(10)?,
-        entered_at_ns: row.get(11)?,
-        revoked_at: row.get(12)?,
-        revoked_by: row.get(13)?,
-    })
+    stmt.query_map([group_id.as_str()], house_class)
+        .map_err(error::sql)?
+        .collect::<Result<_, _>>()
+        .map_err(error::sql)
 }

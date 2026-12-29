@@ -11,6 +11,8 @@ use crate::output;
 #[derive(Args)]
 #[command(after_help = "\
 Classes `grant` and `credentials` stay with the general and are never granted.
+Only the opening colonel or the general may record this change.
+The general must grant authority to the opening colonel from a terminal.
 Every joined seat whose effective authority changes receives one mail envelope.
 
 Examples:
@@ -42,7 +44,12 @@ pub(super) struct Add {
     pub(super) json: bool,
 }
 
-pub(super) fn run(env: &Env, args: Add, queue: &dyn Fn(&str) -> bool) -> ExitCode {
+pub(super) fn run(
+    env: &Env,
+    args: Add,
+    queue: &dyn Fn(&str) -> bool,
+    mode: output::Mode,
+) -> ExitCode {
     let cmd = grant::Command::Set {
         effect: grant::GrantEffect::Grant,
         to: args.to,
@@ -53,9 +60,5 @@ pub(super) fn run(env: &Env, args: Add, queue: &dyn Fn(&str) -> bool) -> ExitCod
         source: args.source,
         queue,
     };
-    let mode = output::resolve_mode(args.json);
-    grant::exec(env, cmd, |result| match result {
-        Ok(out) => output::grant_write(&out, mode),
-        Err(error) => output::grant_refusal(&error, mode),
-    })
+    super::exec_write(env, cmd, mode)
 }

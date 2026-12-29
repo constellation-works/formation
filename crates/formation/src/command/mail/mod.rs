@@ -3,6 +3,7 @@
 mod ack;
 mod inbox;
 mod join;
+mod leave;
 mod log;
 mod send;
 mod sent;
@@ -13,8 +14,11 @@ use clap::{Args, Subcommand};
 use formation_core::Env;
 use std::process::ExitCode;
 
+use super::ChildEnv;
 use crate::command::common::contract::{self, GlobalOptions};
 use crate::output;
+
+pub(crate) use join::SCRIBE_ENV;
 
 #[derive(Args)]
 pub(crate) struct Mail {
@@ -31,6 +35,7 @@ pub(crate) struct Mail {
 #[derive(Subcommand)]
 enum Action {
     Join(join::Join),
+    Leave(leave::Leave),
     Who(who::Who),
     Send(send::Send),
     Inbox(inbox::Inbox),
@@ -45,17 +50,17 @@ pub(crate) fn run(
     global: &GlobalOptions,
     args: Mail,
     queue: &dyn Fn(&str) -> bool,
+    children: ChildEnv<'_>,
 ) -> ExitCode {
     let mode = output::resolve_mode(args.json);
-    let target = match contract::resolve_target(&env, global, mode) {
-        Ok(target) => target,
+    let env = match contract::scope_env(env, global, args.seat, mode) {
+        Ok(env) => env,
         Err(code) => return code,
     };
-    let explicit_group = target.is_some();
-    let env = env.with_mail_options(target, args.seat);
     match args.action {
-        Action::Join(args) => join::run(env, explicit_group, args, mode),
-        Action::Who(_) => who::run(&env, mode),
+        Action::Join(args) => join::run(env, args, mode, children.scribe),
+        Action::Leave(_) => leave::run(&env, mode),
+        Action::Who(_) => who::run(&env, mode, children.codex),
         Action::Send(args) => send::run(&env, args, queue, mode),
         Action::Inbox(args) => inbox::run(&env, args, mode),
         Action::Sent(args) => sent::run(&env, args, mode),

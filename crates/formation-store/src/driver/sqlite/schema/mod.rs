@@ -28,11 +28,7 @@ pub(crate) const WATCH_SET_SCHEMA_VERSION: u32 = 8;
 
 pub(crate) const WATCH_READER_SCHEMA_VERSION: u32 = 9;
 
-pub(crate) const HOOK_STATE_SCHEMA_VERSION: u32 = 10;
-
 pub(crate) const WATCH_MAIL_SCHEMA_VERSION: u32 = 11;
-
-pub(crate) const HOOK_WAITER_SCHEMA_VERSION: u32 = 13;
 
 pub(crate) const GRANT_SCHEMA_VERSION: u32 = 15;
 
@@ -88,6 +84,8 @@ pub(crate) const HOME_PREDECESSOR_SCHEMA_VERSION: u32 = 15;
 
 pub(crate) const HOME_PICKUP_INTENT_SCHEMA_VERSION: u32 = 16;
 
+pub(crate) const HOME_SEAT_PRIOR_SEEN_SCHEMA_VERSION: u32 = 17;
+
 pub(super) const HOME_MIGRATIONS: &[cw_sqlite::Step] = &[
     home::CREATE,
     home::COORDINATION,
@@ -105,6 +103,7 @@ pub(super) const HOME_MIGRATIONS: &[cw_sqlite::Step] = &[
     handoff::CREATE,
     handoff::PREDECESSOR,
     home::PICKUP_INTENT,
+    home::SEAT_PRIOR_SEEN,
 ];
 
 pub(super) const MIGRATIONS: &[cw_sqlite::Step] = &[

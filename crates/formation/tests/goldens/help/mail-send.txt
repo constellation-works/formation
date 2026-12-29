@@ -1,6 +1,6 @@
 Send to a joined seat, present or not. Reuse the ID when retrying
 
-Usage: formation mail send [OPTIONS] --id <ID> --body <BODY> <TO>
+Usage: formation mail send [OPTIONS] --id <ID> <--body <BODY>|--body-stdin> <TO>
 
 Arguments:
   <TO>  Joined recipient seat name
@@ -10,6 +10,7 @@ Options:
       --id <ID>            Caller-generated message identifier
       --body <BODY>        Message text (up to 8192 bytes)
       --json               Print JSON, whatever $FORMATION_FORMAT says
+      --body-stdin         Read the message text from standard input, unchanged
       --re <RECEIPT>       Reply to a receipt from your mail log
       --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or sole not closed]
   -h, --help               Print help

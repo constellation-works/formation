@@ -328,11 +328,136 @@ fn loading_the_same_file_twice_leaves_one_copy_and_a_changed_file_replaces_house
     assert_eq!(kept[0]["id"], day_id);
     assert_eq!(kept[0]["source"], "chat 1");
 
-    // An empty file takes every house entry away and still leaves the day grant.
-    load_ok(&root, &group, &json!({"version": 1}));
+    // A new row that still denies staffing is safe. Dropping it would widen the writer.
+    let mut retained = changed.clone();
+    retained["grants"][0]["source"] = json!("reconfirmed");
+    let retained_load = load_ok(&root, &group, &retained);
+    assert_eq!(retained_load["replaced"], 1);
+    let before = grants(&root, &group);
+    let empty = json!({"version": 1});
+    let mail = || staffed::unread(&home(&root), &group, "0-colonel");
+    let receipts = mail();
+    assert_eq!(load_code(&root, &group, &empty), "own_authority");
+    assert_eq!(mail(), receipts);
+    assert_eq!(grants(&root, &group), before);
+
+    let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+    command
+        .env("FORMATION_HOME", home(&root))
+        .args(["house", "load", "--group", &group]);
+    let loaded =
+        support::on_terminal_with_input(command, root.path(), &serde_json::to_vec(&empty).unwrap());
+    assert!(loaded.status.success(), "{}", loaded.stderr);
     let listed = grants(&root, &group);
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0]["id"], day_id);
+}
+
+#[test]
+fn empty_history_only_writes_a_document_in_json_mode() {
+    let (root, group) = setup_group();
+    let args = ["grant", "list", "--history", "--group", &group];
+    let mut json_args = args.to_vec();
+    json_args.push("--json");
+    for (format, output) in [
+        ("auto", run(&root, &args, None)),
+        (
+            "human",
+            run_env(&root, &args, None, &[("FORMATION_FORMAT", "human")]),
+        ),
+        ("json", run(&root, &json_args, None)),
+    ] {
+        assert!(output.status.success(), "{format}: {output:?}");
+        assert_eq!(output.stderr, b"No grant history in this group.\n");
+        if format == "json" {
+            let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(doc, json!({"grants": []}));
+        } else {
+            assert!(output.stdout.is_empty(), "{format}: {output:?}");
+        }
+    }
+}
+
+/// A changed catalog is a diff. A later loader must not take credit for a carried row.
+#[cfg(unix)]
+#[test]
+fn history_distinguishes_a_terminal_writer_from_the_seat_removing_a_withhold() {
+    let (root, group) = setup_group();
+    let terminal_load = || {
+        let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+        command
+            .env("FORMATION_HOME", home(&root))
+            .args(["house", "load", "--group", &group]);
+        let loaded = support::on_terminal_with_input(
+            command,
+            root.path(),
+            &serde_json::to_vec(&file()).unwrap(),
+        );
+        assert!(loaded.status.success(), "{}", loaded.stderr);
+    };
+    terminal_load();
+    let before = grants(&root, &group);
+    assert_eq!(before[0]["entered_by"], "general");
+
+    let mut changed = file();
+    changed["grants"][1]["workspace"] = json!("orbit");
+    let carried = changed["grants"][0].clone();
+    changed["grants"].as_array_mut().unwrap().push(carried);
+    let result = load_ok(&root, &group, &changed);
+    assert_eq!(result["replaced"], 1);
+    assert!(
+        !result["notified"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("0-colonel"))
+    );
+    let active = grants(&root, &group);
+    assert_eq!(active.len(), 2);
+    assert_eq!(active[0], before[0]);
+    assert_eq!(active[1]["entered_by"], "0-colonel");
+    assert_eq!(active[1]["workspace"], "orbit");
+    let history = ok_json(
+        &root,
+        &["grant", "list", "--history", "--group", &group, "--json"],
+    );
+    let rows = history["grants"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0]["revoked"], false);
+    assert_eq!(rows[1]["id"], before[1]["id"]);
+    assert_eq!(rows[1]["workspace"], "site");
+    assert_eq!(rows[1]["entered_by"], "general");
+    assert_eq!(rows[1]["entered_via"], "terminal");
+    assert_eq!(rows[1]["revoked_by"], "0-colonel");
+    assert_eq!(rows[1]["revoked_via"], "relay");
+    assert!(rows[1]["revoked_at"].is_string());
+    assert_eq!(rows[2]["id"], active[1]["id"]);
+    assert_eq!(rows[2]["entered_via"], "relay");
+    let text = ok_text(&root, &["grant", "list", "--history", "--group", &group]);
+    assert!(
+        text.contains("ENTERED BY") && text.contains("REVOKED BY"),
+        "{text}"
+    );
+    assert!(
+        text.lines().any(
+            |line| ["site", "land", "general (terminal)", "0-colonel (relay)"]
+                .iter()
+                .all(|part| line.contains(part))
+        ),
+        "{text}"
+    );
+
+    terminal_load();
+    let restored = ok_json(
+        &root,
+        &["grant", "list", "--history", "--group", &group, "--json"],
+    );
+    let rows = restored["grants"].as_array().unwrap();
+    assert_eq!(rows.len(), 4);
+    assert_eq!(rows[0]["revoked"], false);
+    assert_eq!(rows[2]["entered_by"], "0-colonel");
+    assert_eq!(rows[2]["revoked_by"], "general");
+    assert_eq!(rows[2]["revoked_via"], "terminal");
+    assert_eq!(rows[3]["entered_via"], "terminal");
 }
 
 #[test]
@@ -539,23 +664,21 @@ fn a_class_the_file_adds_is_granted_checked_listed_and_settled_like_a_catalog_cl
         ],
     );
     assert!(check("site-lt").status.success());
-    ok_json(
-        &root,
-        &[
-            "grant",
-            "add",
-            "--group",
-            &group,
-            "--as",
-            "0-colonel",
-            "--to",
-            "colonel",
-            "--class",
-            "wording",
-            "--source",
-            "approved for this shift",
-        ],
-    );
+    let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+    command.env("FORMATION_HOME", home(&root)).args([
+        "grant",
+        "add",
+        "--group",
+        &group,
+        "--to",
+        "colonel",
+        "--class",
+        "wording",
+        "--source",
+        "approved for this shift",
+        "--json",
+    ]);
+    support::general::json_of(&support::on_terminal(command));
     let opened = ok_json(
         &root,
         &[

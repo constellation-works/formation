@@ -1,8 +1,8 @@
-use formation_store::contract::{GENERAL, rfc3339};
+use formation_store::contract::GENERAL;
 use formation_store::{GroupId, HomeStore};
 
-use super::{ADMIRAL, Error, Outcome, SeatRef, SeatStatus, touch_group};
-use crate::runtime;
+use super::{Error, Outcome, SeatMailbox, SeatRef, reach, touch_group};
+use crate::runtime::presence::mailbox_statuses;
 
 pub(super) fn run(
     home: &HomeStore,
@@ -17,31 +17,19 @@ pub(super) fn run(
             mailboxes.push(tx.messages().operator_mailbox(GENERAL)?);
             mailboxes.sort_by(|left, right| left.name.cmp(&right.name));
         }
-        let seats = statuses(mailboxes, now);
+        let seats = mailbox_statuses(mailboxes, now)
+            .into_iter()
+            .map(|status| {
+                let reach = reach::read(tx, &status.name, now)?;
+                Ok(SeatMailbox {
+                    codex: reach
+                        .as_ref()
+                        .is_some_and(|(seat, _)| super::codex::observed(seat)),
+                    status,
+                    recipient_state: reach.map(|(_, state)| state),
+                })
+            })
+            .collect::<Result<_, Error>>()?;
         Ok(Outcome::Seats(seats))
     })
-}
-
-pub(crate) fn statuses(
-    mailboxes: Vec<formation_store::contract::Mailbox>,
-    now: i64,
-) -> Vec<SeatStatus> {
-    mailboxes
-        .into_iter()
-        .map(|mailbox| {
-            let held = (!matches!(mailbox.name.as_str(), ADMIRAL | GENERAL))
-                .then(|| runtime::held(mailbox.seen, now));
-            SeatStatus {
-                name: mailbox.name,
-                undelivered: mailbox.undelivered,
-                unacknowledged: mailbox.unacknowledged,
-                held,
-                seen: if mailbox.seen > 0 {
-                    rfc3339(mailbox.seen)
-                } else {
-                    None
-                },
-            }
-        })
-        .collect()
 }

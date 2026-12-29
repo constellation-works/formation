@@ -27,11 +27,16 @@ You own one repository for the whole shift: its base branch, backlog, pull reque
 | Small fixes | Leave them to the drain, if one runs | Leave them to the drain |
 
 - Before a sergeant takes a task that a drain could also take, claim it or hold it from the drain. Never let two writers work on one task.
-- An idle drain in defend mode means nobody is working. Report it. The general starts drains, unless your grant covers that.
+- Report an idle drain at once with the ready count. The general starts drains, unless your grant covers that.
 - Mode changes are the colonel's. When asked, [check and accept the handoff](colonel.md#change-a-mode) from your own seat.
 
 ## Each wake
 
+- If you own attention, read `orbit attention` and check the whole board. A watch reports an item only once. Look for work even when no mail arrived.
+- In attack mode, choose your first task and give each available sergeant one. A `no-drain` tag keeps automated drains out. You can take or assign the work within your grants. Keep the tag, read the hold reason, and respect any separate stop or required decision.
+- Route security work for independent review of the exact commit. Record the verdict on the task. Check your authority and the required checks before landing.
+- Bring new features, designs and breaking changes to your superior together with a recommendation for each.
+- Before you end a turn, start the next task you can. For anything left, name who is working on it, whose action it needs or what the general must decide.
 - Take the oldest thing that is stuck. In both modes that means a red base branch, a stopped drain, a failed or stuck run, a blocked task, or a pull request that is red, conflicting or waiting.
 - Before touching a run, task or pull request, read it and check that no drain or other seat has claimed it.
 - The second time you see the same failure, file a friction with both task IDs.
@@ -80,6 +85,14 @@ Who repairs a red or conflicting pull request depends on who opened it.
 
 - You hold `ship` and `land` for your repository by default. [Check](authority.md#check-before-you-settle) before you use them, since the general may have limited them.
 - Read the whole diff. Confirm it weakens no check and that required checks passed on the exact commit.
+- In a landing request, name the held files the pull request touches from a comparison, never from memory. Let `<base>` be the target branch commit and `<head>` the exact pull request head. Compare the merge base of those commits with the pull request head:
+  ```sh
+  git diff --no-renames --name-only "$(git merge-base <base> <head>)" <head>
+  ```
+  This lists pull request changes since the branch point, including both old and new paths for renamed or moved files. It does not count changes made only on the target branch after the branch point. Intersect the result with the hold's path list and name every held file in the intersection (or say the intersection is empty). Name the exact `<base>` and `<head>` commit IDs you compared.
+- A review names the exact head it read. A later commit needs a new look.
+- After a re-merge onto a moved base, a reviewer compares against the merge commit's actual base parent, not a base named in mail or in an earlier request, which may be older than that parent. Use `git show --remerge-diff <merge>` to see hand-made resolutions.
+- Use `git patch-id --verbatim` per file as a comparison aid. `--verbatim` keeps whitespace in the ID calculation, but patch IDs ignore hunk line numbers, so matching IDs can describe edits at different locations. Inspect the actual changed hunks when placement or surrounding context matters; a matching ID alone does not confirm that the merge left work unchanged.
 - Never review your own change. Ask the colonel for a major when the risk is high or the house rules call for a review.
 - Do not turn on automatic merging unless your authority and the repository's rules allow it.
 - Report a finished set, not each merge.

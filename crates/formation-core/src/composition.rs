@@ -9,7 +9,7 @@
 )]
 
 use cw_base::{Error, Kind};
-use formation_store::contract::{ADMIRAL, GENERAL, GroupLifecycle};
+use formation_store::contract::{ADMIRAL, GENERAL, GroupIdOrigin, GroupLifecycle};
 use formation_store::{GroupId, HomeStore, InvalidGroupId, InvalidSessionId, SessionId, Store};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -157,25 +157,76 @@ impl Env {
         self.terminal
     }
 
+    /// Keep the provider and variable paired with the session Formation actually binds.
+    pub(crate) fn session_source(&self) -> Option<(&'static str, &'static str, &OsString)> {
+        [
+            (ENV_CLAUDE_SESSION, "claude-code", &self.claude_session),
+            (ENV_CODEX_SESSION, "codex", &self.codex_session),
+            (
+                ENV_ANTIGRAVITY_SESSION,
+                "antigravity",
+                &self.antigravity_session,
+            ),
+        ]
+        .into_iter()
+        .find_map(|(key, provider, value)| Some((key, provider, value.as_ref()?)))
+    }
+
     /// Whether an unnamed target may default to the operator's: a terminal call for no other seat.
     fn is_operator(&self) -> bool {
         self.terminal && self.seat.as_deref().is_none_or(|seat| seat == GENERAL)
     }
 
-    /// Resolve an unnamed join from the caller's open Scribe group.
+    /// Resolve an unnamed join only through a group opened with an explicit Scribe id.
     ///
     /// # Errors
-    /// Refuses when the session or a unique Scribe seat cannot be resolved.
+    /// Refuses when the session or a unique linked Scribe seat cannot be resolved,
+    /// or when a configured group does not exist.
     pub fn scribe_join(
         mut self,
-        explicit_group: bool,
         run: impl FnOnce() -> Result<Vec<u8>, String>,
     ) -> Result<(Self, String), Error> {
         let session = resolve_session(&self)?.ok_or(ComposeError::SeatRequired)?;
-        let (group, seat) = lookup_scribe_seat(session.as_str(), run)?;
-        if !explicit_group {
-            self.explicit_group = Some(group.into());
+        let configured = self.has_configured_target();
+        let home = open_existing_home_store(&self)?;
+        let target = if configured {
+            Some(resolve_join_target(&self, home.as_ref(), Some(&session))?)
+        } else {
+            session_group(home.as_ref(), &session)?
+        };
+        let groups = match &home {
+            Some(home) => home.read_compat()?.groups().list()?,
+            None => Vec::new(),
+        };
+        let mut linked = groups
+            .iter()
+            .filter(|record| {
+                record.id_origin == GroupIdOrigin::Scribe
+                    && !matches!(record.lifecycle, GroupLifecycle::Closed(_))
+                    && target.as_ref().is_none_or(|id| id == &record.id)
+            })
+            .peekable();
+        if linked.peek().is_none() {
+            // A configured group absent from Formation gets the refusal a named
+            // join returns; one that exists but is not an open linked group
+            // keeps the seat hint. Neither path invokes Scribe.
+            if configured
+                && let Some(group) = &target
+                && !groups.iter().any(|record| &record.id == group)
+            {
+                if legacy_room(&self, group.as_str())?.is_some() {
+                    return Err(ComposeError::LegacyReadOnly(group.as_str().to_owned()).into());
+                }
+                return Err(ComposeError::JoinGroupNotFound(group.as_str().to_owned()).into());
+            }
+            return Err(ComposeError::NoScribeSeat.into());
         }
+        let (group, seat) = lookup_scribe_seat(
+            session.as_str(),
+            |id| linked.clone().any(|record| record.id.as_str() == id),
+            run,
+        )?;
+        self.explicit_group = Some(group.into());
         Ok((self, seat))
     }
 }
@@ -284,7 +335,7 @@ enum ComposeError {
     GroupNotFound(GroupId),
     #[error("seat required: pass --as <seat> or join this group from your session")]
     SeatRequired,
-    #[error("no scribe seat found; join the scribe group first or pass the seat")]
+    #[error("no linked Scribe seat found; pass the seat and group to formation mail join")]
     NoScribeSeat,
     #[error("multiple scribe seats found: {0}")]
     AmbiguousScribeSeat(String),
@@ -501,6 +552,14 @@ pub(crate) fn create_home_store(env: &Env) -> Result<HomeStore, Error> {
     HomeStore::create(&formation_home(env)?)
 }
 
+/// `<home>/rooms`, which holds the legacy rooms. Every reader that finds a room by name comes
+/// through here, so all refuse a linked, foreign or shared directory alike. It may be absent.
+fn rooms_dir(env: &Env) -> Result<PathBuf, Error> {
+    let rooms = formation_home(env)?.join("rooms");
+    Store::check_rooms(&rooms)?;
+    Ok(rooms)
+}
+
 /// Whether `<home>/rooms/<name>` holds a legacy room.
 pub(crate) fn legacy_room_exists(env: &Env, name: &str) -> Result<bool, Error> {
     Ok(legacy_room(env, name)?.is_some())
@@ -508,7 +567,7 @@ pub(crate) fn legacy_room_exists(env: &Env, name: &str) -> Result<bool, Error> {
 
 /// The store at `<home>/rooms/<name>`, if there is one.
 pub(crate) fn legacy_room(env: &Env, name: &str) -> Result<Option<Store>, Error> {
-    match Store::open(&formation_home(env)?.join("rooms").join(name)) {
+    match Store::open(&rooms_dir(env)?.join(name)) {
         Ok(store) => Ok(Some(store)),
         Err(error) if error.kind() == Kind::NotFound => Ok(None),
         Err(error) => Err(error),
@@ -517,7 +576,7 @@ pub(crate) fn legacy_room(env: &Env, name: &str) -> Result<Option<Store>, Error>
 
 /// Check the closure of a named compatibility room without opening it for writes.
 pub(crate) fn legacy_room_closed(env: &Env, id: &GroupId) -> Result<Option<bool>, Error> {
-    let path = formation_home(env)?.join("rooms").join(id.as_str());
+    let path = rooms_dir(env)?.join(id.as_str());
     let store = match Store::open(&path) {
         Ok(store) => store,
         Err(error) if error.kind() == Kind::NotFound => return Ok(None),
@@ -635,7 +694,7 @@ pub(crate) fn compose_named_home_group(
 }
 
 pub(crate) fn discover_rooms(env: &Env) -> Result<Vec<DiscoveredRoom>, Error> {
-    let home = formation_home(env)?.join("rooms");
+    let home = rooms_dir(env)?;
     Store::room_names(&home)?
         .into_iter()
         .map(|name| {
@@ -760,7 +819,8 @@ fn compose_home_caller(
             None => {
                 if require_caller || as_seat.is_some() {
                     return Err(ComposeError::UnauthorizedSession(format!(
-                        "session is not bound to an active seat in group `{group}`"
+                        "session is not bound to an active seat in group `{group}`; if another \
+                         session took its seat over, the group's colonel settles who holds it"
                     ))
                     .into());
                 }
@@ -874,12 +934,7 @@ pub(crate) fn known_session(env: &Env) -> Result<Option<SessionId>, Error> {
 }
 
 fn resolve_session(env: &Env) -> Result<Option<SessionId>, Error> {
-    let raw = env
-        .claude_session
-        .as_ref()
-        .or(env.codex_session.as_ref())
-        .or(env.antigravity_session.as_ref());
-    let Some(raw) = raw else {
+    let Some((_, _, raw)) = env.session_source() else {
         return Ok(None);
     };
     let text = raw
@@ -904,7 +959,7 @@ fn parse_room_spec(env: &Env, raw: &str) -> Result<ResolvedRoom, Error> {
     }
 
     validate_identifier(raw, ComposeError::InvalidRoom)?;
-    let path = formation_home(env)?.join("rooms").join(raw);
+    let path = rooms_dir(env)?.join(raw);
     Ok(ResolvedRoom {
         path,
         record: raw.to_owned(),
@@ -965,22 +1020,66 @@ fn validate_identifier(value: &str, error: ComposeError) -> Result<(), Error> {
 
 fn lookup_scribe_seat(
     session: &str,
+    eligible: impl Fn(&str) -> bool,
     run: impl FnOnce() -> Result<Vec<u8>, String>,
 ) -> Result<(String, String), Error> {
+    // Require objects, not positional arrays that could impersonate a legacy seat.
+    type ExtraFields = std::collections::BTreeMap<String, serde::de::IgnoredAny>;
     #[derive(serde::Deserialize)]
     struct List {
-        items: Vec<Group>,
+        items: Vec<RawGroup>,
+        #[serde(flatten)]
+        _extra: ExtraFields,
+    }
+    /// A list item as ordered fields, so its `id` can be read before any
+    /// strict join-shape validation runs. Keeping the fields in order also
+    /// preserves duplicate keys for the records that are validated.
+    struct RawGroup {
+        fields: Vec<(String, serde_json::Value)>,
+    }
+    impl<'de> serde::Deserialize<'de> for RawGroup {
+        fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+        where
+            D: serde::Deserializer<'de>,
+        {
+            struct Fields;
+            impl<'de> serde::de::Visitor<'de> for Fields {
+                type Value = RawGroup;
+
+                fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                    formatter.write_str("a Scribe group object")
+                }
+
+                fn visit_map<A>(self, mut access: A) -> Result<RawGroup, A::Error>
+                where
+                    A: serde::de::MapAccess<'de>,
+                {
+                    let mut fields = Vec::new();
+                    while let Some(key) = access.next_key::<String>()? {
+                        fields.push((key, access.next_value()?));
+                    }
+                    Ok(RawGroup { fields })
+                }
+            }
+            deserializer.deserialize_map(Fields)
+        }
     }
     #[derive(serde::Deserialize)]
     struct Group {
         id: String,
         closed: Option<serde_json::Value>,
         seats: Vec<Seat>,
+        #[serde(default)]
+        seatless_join: bool,
+        #[serde(flatten)]
+        _extra: ExtraFields,
     }
     #[derive(serde::Deserialize)]
     struct Seat {
         name: String,
         transcripts: Vec<String>,
+        #[serde(flatten)]
+        _extra: ExtraFields,
     }
 
     let unavailable = |message: String| -> Error {
@@ -993,11 +1092,41 @@ fn lookup_scribe_seat(
     let list: List =
         serde_json::from_slice(&output).map_err(|error| unavailable(error.to_string()))?;
     let mut matches = Vec::new();
-    for group in list
-        .items
-        .into_iter()
-        .filter(|group| group.closed.is_none())
-    {
+    for item in list.items {
+        let id = {
+            let mut ids = item
+                .fields
+                .iter()
+                .filter_map(|(key, value)| (key == "id").then_some(value));
+            let Some(value) = ids.next() else {
+                return Err(unavailable("missing group id".to_owned()));
+            };
+            let Some(id) = value.as_str() else {
+                return Err(unavailable("invalid group id".to_owned()));
+            };
+            if ids.next().is_some() {
+                return Err(unavailable("duplicate field `id`".to_owned()));
+            }
+            id.to_owned()
+        };
+        // Validate the strict join-shape fields only for eligible records,
+        // so a malformed ineligible item cannot refuse a selected group's
+        // named seat. Short joins can expose a placeholder label in a
+        // transitional seat chain, so seatless records never match below.
+        if !eligible(&id) {
+            continue;
+        }
+        for key in ["closed", "seats", "seatless_join"] {
+            if item.fields.iter().filter(|(name, _)| name == key).count() > 1 {
+                return Err(unavailable(format!("duplicate field `{key}`")));
+            }
+        }
+        let object: serde_json::Map<String, serde_json::Value> = item.fields.into_iter().collect();
+        let group: Group = serde_json::from_value(serde_json::Value::Object(object))
+            .map_err(|error| unavailable(error.to_string()))?;
+        if group.seatless_join || group.closed.is_some() {
+            continue;
+        }
         for seat in group.seats {
             if seat.transcripts.iter().any(|id| id == session) {
                 matches.push((group.id.clone(), seat.name));

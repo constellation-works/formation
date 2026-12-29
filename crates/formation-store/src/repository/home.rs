@@ -23,8 +23,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::contract::handoff::{
-    ArchivedHandoffGap, HandoffArchive, HandoffDraft, HandoffTarget, OpeningPredecessor,
-    WriteHandoff,
+    ArchivedHandoffGap, HandoffArchive, HandoffDraft, OpeningPredecessor, WriteHandoff,
 };
 use crate::contract::{
     BeginSeatStart, CloseGroup, ConfirmSeatStart, GROUP_FORMAT_VERSION, GroupChange,
@@ -53,6 +52,7 @@ pub use message::{GroupMessages, GroupMessagesMut};
 pub use request::{GroupRequestMut, GroupRequestRead};
 pub use roster::{GroupRosterRead, GroupRosterSeats};
 pub use rule::{GroupRuleMut, GroupRuleRead};
+pub(crate) use seat::verify_loaded_generation;
 pub use seat::{GroupSeats, GroupSeatsRead};
 pub use transfer::{HomeTransferMut, HomeTransferRead};
 pub use watch::{GroupWatch, GroupWatchLease, GroupWatchRead};
@@ -240,6 +240,7 @@ pub struct GroupSnapshot<'a> {
     has_pickup: bool,
     has_pickup_replace: bool,
     has_pickup_intent: bool,
+    has_seat_prior_seen: bool,
     has_unit: bool,
     has_mode: bool,
     has_handoff: bool,
@@ -259,6 +260,7 @@ impl<'a> GroupSnapshot<'a> {
             has_pickup: sqlite::has_home_pickup(version),
             has_pickup_replace: sqlite::has_home_pickup_replace(version),
             has_pickup_intent: sqlite::has_home_pickup_intent(version),
+            has_seat_prior_seen: sqlite::has_home_seat_prior_seen(version),
             has_unit: sqlite::has_home_unit(version),
             has_mode: sqlite::has_home_mode(version),
             has_handoff: sqlite::has_home_handoff(version),
@@ -299,14 +301,6 @@ impl<'a> GroupSnapshot<'a> {
             return Ok(Vec::new());
         }
         handoff::drafts(self.conn, self.group_id())
-    }
-
-    /// Historical revisions of one report in this group, oldest first.
-    pub fn handoff_history(&self, target: &HandoffTarget) -> Result<Vec<HandoffDraft>, Error> {
-        if !self.has_handoff {
-            return Ok(Vec::new());
-        }
-        handoff::history(self.conn, self.group_id(), target)
     }
 
     /// Frozen handoff if the group closed after filing at least one report.
@@ -372,6 +366,7 @@ impl<'a> GroupSnapshot<'a> {
             group_id: &self.record.id,
             available: self.has_coordination,
             has_session_routing: self.has_session_routing,
+            has_seat_prior_seen: self.has_seat_prior_seen,
         }
     }
 
@@ -904,23 +899,6 @@ impl HomeGroupRead<'_> {
     /// List all versioned groups stored in this home in ascending open-time and ID order.
     pub fn list(&self) -> Result<Vec<GroupRecord>, Error> {
         load_all_records(self.conn)
-    }
-
-    /// Look up the group bound to `attempt`, if any.
-    pub fn by_opening_attempt(
-        &self,
-        attempt: &OpeningAttempt,
-    ) -> Result<Option<GroupRecord>, Error> {
-        let Some(entry) = load_opening_attempt(self.conn, attempt)? else {
-            return Ok(None);
-        };
-        let record = load_record_by_id(self.conn, &entry.group_id)?.ok_or_else(|| {
-            Failure::HomeCorrupt(format!(
-                "opening attempt {} references missing group {}",
-                entry.attempt, entry.group_id
-            ))
-        })?;
-        Ok(Some(record))
     }
 
     /// Read the immutable opening-attempt record bound to `attempt`, if any.

@@ -37,12 +37,13 @@ pub(super) struct Add {
     command: Vec<String>,
 }
 
-pub(super) fn run(env: &Env, args: Add) -> ExitCode {
+pub(super) fn run(env: &Env, args: Add, queue: &dyn Fn(&str) -> bool) -> ExitCode {
     let cmd = set::Command::Add {
         name: args.name,
         to: args.to,
         every: Duration::from_secs(args.every),
         command: args.command,
+        queue,
     };
     set::exec(env, cmd, |result| {
         output::watch_set_result(result, output::WatchSetListFormat::Human)

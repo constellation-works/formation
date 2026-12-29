@@ -2,7 +2,7 @@
 title: "Vision: a channel that settles into its pathways"
 owner: claude
 created_date: 2026-11-16
-updated_date: 2026-12-21
+updated_date: 2026-12-25
 status: Draft
 feature: platoon-command
 doc_role: vision
@@ -74,8 +74,10 @@ These came from earlier trials and have no recorded run that settles them:
   mainly landing, drain control and recovery.
 - **Source repair by a sergeant.** No run records a sergeant repairing or refreshing a red
   or conflicting pull request through Orbit.
-- **A hold longer than 55 minutes** on a Claude chat, and whether mail wakes a timer that
-  runs all night.
+- **A hold longer than 55 minutes** in a Claude Desktop chat, and whether Formation mail
+  wakes a hold that runs all night. [Trial 6](../shift-messaging/2_design.md#claude-long-hold-trial-2026-12-24)
+  held a headless chat for 43,200 seconds, and a test message woke it. It did not cover a
+  Desktop chat, Formation mail, an app quit or update, or a Mac that sleeps.
 - **Turn-end notes on Codex.** An idle parent was not woken when a child finished. Whether
   that holds on every build is unknown.
 - **Clearing a session and coming back.** One attempt to recover a handoff failed. Whether

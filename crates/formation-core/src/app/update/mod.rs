@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 
 use crate::Env;
 use crate::composition;
+use crate::runtime::hidden;
 use crate::runtime::{self, App, AuditAction, Ctx, RoomAccess};
 use version::Version;
 
@@ -126,7 +127,9 @@ pub enum Action {
 /// What `formation update` did.
 #[derive(Debug, serde::Serialize)]
 pub struct Report {
-    /// The running executable.
+    /// The running executable, rendered lossily as JSON so a non-UTF-8 path cannot fail
+    /// serialization; the recovery `command` carries the exact directory bytes.
+    #[serde(serialize_with = "serialize_binary")]
     pub binary: PathBuf,
     /// Who owns it.
     pub owner: Owner,
@@ -196,6 +199,15 @@ impl<'a> App for Update<'a> {
 /// Install a release and converge the skill and hooks.
 pub fn exec<R>(env: &Env, cmd: Command<'_>, finish: impl FnOnce(Result<Report, Error>) -> R) -> R {
     runtime::exec::<Update<'_>, R>(env, cmd, finish)
+}
+
+/// The executable as a JSON string: a valid UTF-8 path is unchanged and invalid
+/// sequences become U+FFFD, matching the human report.
+fn serialize_binary<S>(binary: &Path, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    serializer.serialize_str(&binary.to_string_lossy())
 }
 
 fn update(env: &Env, formation_home: &Path, cmd: &Command<'_>) -> Result<Report, Error> {
@@ -276,12 +288,31 @@ fn update(env: &Env, formation_home: &Path, cmd: &Command<'_>) -> Result<Report,
 /// with the embedded key, then install the matching asset. Nothing downloaded is executed.
 fn installer_command(dir: &Path, target: Version, asset: &str) -> String {
     let quote = |text: &str| format!("'{}'", text.replace('\'', "'\\''"));
-    let dir = dir.to_string_lossy();
     let base = format!("{RELEASES}/download/v{target}");
     let fetch = concat!(
         "curl --disable --fail --silent --show-error --location",
         " --proto '=https' --proto-redir '=https'"
     );
+    let (set_dir, stage, dest) = match dir.to_str() {
+        Some(text) if !text.chars().any(hidden) => (
+            String::new(),
+            quote(&format!("{text}/.formation.XXXXXX")),
+            quote(&format!("{text}/formation")),
+        ),
+        _ => (
+            format!(
+                concat!(
+                    // Keep the trailing newline(s) of a physical cwd when resolving a relative $d.
+                    "case \"$d\" in /*) ;; *) p=$(pwd -P && printf X) ",
+                    "&& p=${{p%X}} && p=${{p%?}} && d=\"${{p%/}}/$d\";; esac ",
+                    "&& t=$(printf '%b' '{}X') && t=${{t%X}} && cd -- \"$t\" && "
+                ),
+                encode_printf_bytes(path_bytes(dir))
+            ),
+            String::from(".formation.XXXXXX"),
+            String::from("./formation"),
+        ),
+    };
     format!(
         concat!(
             "(LC_ALL=C; export LC_ALL; d=$(mktemp -d) && s= ",
@@ -303,7 +334,7 @@ fn installer_command(dir: &Path, target: Version, asset: &str) -> String {
             "&& actual=$(shasum -a 256 < \"$d/formation\"); then :; ",
             "else exit 1; fi; }} ",
             "&& actual=${{actual%% *}} && [ \"$actual\" = \"$expected\" ] ",
-            "&& s=$(mktemp {stage}) && install -m 0755 \"$d/formation\" \"$s\" ",
+            "&& {set_dir}s=$(mktemp {stage}) && install -m 0755 \"$d/formation\" \"$s\" ",
             "&& mv -f \"$s\" {dest} && s=)",
         ),
         fetch = fetch,
@@ -313,9 +344,43 @@ fn installer_command(dir: &Path, target: Version, asset: &str) -> String {
         tag = target,
         asset = quote(asset),
         bin = quote(&format!("{base}/{asset}")),
-        stage = quote(&format!("{dir}/.formation.XXXXXX")),
-        dest = quote(&format!("{dir}/formation")),
+        set_dir = set_dir,
+        stage = stage,
+        dest = dest,
     )
+}
+
+#[cfg(unix)]
+fn path_bytes(path: &Path) -> std::borrow::Cow<'_, [u8]> {
+    use std::os::unix::ffi::OsStrExt;
+    std::borrow::Cow::Borrowed(path.as_os_str().as_bytes())
+}
+
+#[cfg(not(unix))]
+fn path_bytes(path: &Path) -> std::borrow::Cow<'_, [u8]> {
+    match path.to_string_lossy() {
+        std::borrow::Cow::Borrowed(text) => std::borrow::Cow::Borrowed(text.as_bytes()),
+        std::borrow::Cow::Owned(text) => std::borrow::Cow::Owned(text.into_bytes()),
+    }
+}
+
+/// Encode raw path bytes for POSIX `printf '%b' '...'` using only printable ASCII.
+/// Bytes outside `0x20..=0x7e` become `\0ooo` (always three octal digits after `\0` so a
+/// following digit is never absorbed).
+fn encode_printf_bytes(bytes: std::borrow::Cow<'_, [u8]>) -> String {
+    use std::fmt::Write as _;
+    let mut encoded = String::with_capacity(bytes.len() + 8);
+    for &byte in bytes.as_ref() {
+        match byte {
+            b'\'' => encoded.push_str("'\\''"),
+            b'\\' => encoded.push_str("\\\\"),
+            0x20..=0x7e => encoded.push(char::from(byte)),
+            other => {
+                let _ = write!(encoded, "\\0{other:03o}");
+            }
+        }
+    }
+    encoded
 }
 
 /// Replace a release binary with the target release after checking both signed digests;

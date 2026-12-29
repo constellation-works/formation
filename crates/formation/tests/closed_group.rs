@@ -14,7 +14,6 @@ mod support;
 
 use cw_testkit::TempRoot;
 use formation_store::Store;
-use formation_store::contract::{CardLine, Request, RequestOption, RequestState};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
@@ -57,6 +56,10 @@ assert db.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()[0] == 0
 db.close()
 ";
 
+/// The shared diagnostic every legacy writer refuses with (see `runtime::legacy_read_only`).
+const LEGACY_READ_ONLY_MESSAGE: &str =
+    "this is a legacy group and read-only; `group show`, `roster show` and `mail log` read it";
+
 const WRITERS: &[&[&str]] = &[
     &["watch", "run"],
     &["grant", "revoke", "1"],
@@ -69,6 +72,18 @@ const WRITERS: &[&[&str]] = &[
     &["watch", "stop"],
 ];
 
+const READERS: &[&[&str]] = &[
+    &["mail", "log", "--as", "demo-capt"],
+    &["mail", "sent", "--as", "demo-capt"],
+    &["watch", "list", "--as", "demo-capt"],
+    &["status", "--as", "demo-capt"],
+    &["group", "handoff"],
+    &["group", "show"],
+    &["request", "list"],
+    &["grant", "list"],
+    &["rule", "list"],
+];
+
 type Files = BTreeMap<PathBuf, (u32, Vec<u8>)>;
 
 struct Home(TempRoot);
@@ -79,31 +94,40 @@ impl Home {
     fn closed(roster: bool) -> Self {
         let home = Self(TempRoot::new("FORMATION").unwrap());
         let live = home.room("live");
-        let store = legacy_room::create(&live, roster);
+        let _ = legacy_room::create(&live, roster);
+        let seats = live.join("seats");
+        fs::create_dir(&seats).unwrap();
+        fs::set_permissions(&seats, fs::Permissions::from_mode(0o700)).unwrap();
         for seat in ["0-chief", "demo-capt"] {
-            store.seat_dir(seat).unwrap();
+            let dir = seats.join(seat);
+            fs::create_dir(&dir).unwrap();
+            fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
         }
         if roster {
-            let line = CardLine {
-                position: 1,
-                label: "handoff".to_owned(),
-                text: "see\u{202e} log".to_owned(),
-            };
-            store
-                .write(|tx| {
-                    tx.cards().stamp("demo-capt", 1_699_999_200, "0-chief")?;
-                    tx.cards().set("demo-capt", &line)?;
-                    tx.requests().insert(&waiting_request())
-                })
-                .unwrap();
+            // A future seen value ensures closure is what makes this seat offline.
+            legacy_room::exec_sql(
+                &live,
+                "UPDATE seats SET seen = 4102444800 WHERE name = 'demo-capt';
+                 UPDATE messages SET delivered = sent WHERE recipient = 'demo-capt';
+                 INSERT INTO seat_card (seat, filed_at, filed_by)
+                 VALUES ('demo-capt', 1699999200, '0-chief');
+                 INSERT INTO seat_card_line (seat, position, label, text)
+                 VALUES ('demo-capt', 1, 'handoff', 'see' || char(0x202e) || ' log');
+                 INSERT INTO room_request (
+                     id, asker, class, workspace, record, ask, options, recommendation,
+                     blocking, opened_at, updated_at, holder, settlement, advice,
+                     overturned, binds
+                 ) VALUES (
+                     'old-r1', '0-chief', 'design', 'all', 'task', 'Which?',
+                     '[{\"label\":\"a\",\"text\":\"text\"},{\"label\":\"b\",\"text\":\"text\"}]',
+                     'a', 0, 0, 0, 'admiral', NULL, '[]', '[]', '[\"all\"]'
+                 );",
+            );
         }
         for path in ["seats", "seats/0-chief"] {
             fs::set_permissions(live.join(path), fs::Permissions::from_mode(0o755)).unwrap();
         }
-        let pinned = store.read().unwrap();
-        legacy_room::close(&store);
-        copy_room(&live, &home.room("old"));
-        drop(pinned);
+        legacy_room::close_keeping_wal(&live, &home.room("old"));
         fs::remove_dir_all(live).unwrap();
         home
     }
@@ -164,34 +188,6 @@ impl Home {
     }
 }
 
-/// A request the chief passed up, open and held by `admiral`.
-fn waiting_request() -> Request {
-    let at = time::OffsetDateTime::UNIX_EPOCH;
-    let option = |label: &str| RequestOption {
-        label: label.to_owned(),
-        text: "text".to_owned(),
-    };
-    Request {
-        id: "old-r1".to_owned(),
-        asker: "0-chief".to_owned(),
-        class: "design".to_owned(),
-        workspace: "all".to_owned(),
-        binds: vec!["all".to_owned()],
-        record: "task".to_owned(),
-        ask: "Which?".to_owned(),
-        options: vec![option("a"), option("b")],
-        recommendation: "a".to_owned(),
-        blocking: false,
-        opened_at: at,
-        updated_at: at,
-        state: RequestState::Open {
-            holder: Some("admiral".to_owned()),
-        },
-        advice: Vec::new(),
-        overturned: Vec::new(),
-    }
-}
-
 /// The mode and bytes of every entry under `dir`.
 fn files(dir: &Path) -> Files {
     let mut found = Files::new();
@@ -210,20 +206,6 @@ fn files(dir: &Path) -> Files {
         }
     }
     found
-}
-
-fn copy_room(from: &Path, to: &Path) {
-    fs::create_dir(to).unwrap();
-    fs::set_permissions(to, fs::metadata(from).unwrap().permissions()).unwrap();
-    for entry in fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_room(&entry.path(), &target);
-        } else {
-            fs::copy(entry.path(), target).unwrap();
-        }
-    }
 }
 
 #[test]
@@ -268,6 +250,57 @@ fn an_open_request_carries_out_of_a_closed_legacy_group_and_leaves_it_unchanged(
         assert_eq!(listed[0]["holder"], "general", "{listed}");
         assert_eq!(listed[0]["asker"], "0-chief", "{listed}");
         assert!(files(&home.room("old")) == before, "folded {folded}");
+    }
+}
+
+/// Every reader refuses a `rooms` directory that is a link or open to others, with one message
+/// that names it, and reads again once a plain private directory is back.
+#[test]
+fn every_reader_refuses_a_rooms_directory_that_is_not_plain_and_private() {
+    let home = Home::closed(true);
+    let rooms = home.room("old").parent().unwrap().to_owned();
+    let moved = rooms.with_file_name("moved");
+    let mode = |mode| fs::set_permissions(&rooms, fs::Permissions::from_mode(mode)).unwrap();
+    let readers: Vec<Vec<&str>> = READERS
+        .iter()
+        .chain(&[
+            &["roster", "list"][..],
+            &["roster", "show", "demo-capt"],
+            &["mail", "inbox", "--as", "demo-capt"],
+            &["mail", "who", "--as", "demo-capt"],
+        ])
+        .map(|args| [*args, &["--group", "old"]].concat())
+        .chain([vec!["group", "list"]])
+        .collect();
+    let refused = || {
+        let mut messages: Vec<String> = Vec::new();
+        for args in &readers {
+            let out = home.run("json", args, b"");
+            assert_eq!(out.status.code(), Some(1), "{args:?}: {out:?}");
+            let answer: Value = serde_json::from_slice(&out.stderr).unwrap();
+            assert_eq!(answer["code"], "mail_file", "{args:?}: {answer}");
+            messages.push(answer["error"].as_str().unwrap().to_owned());
+        }
+        messages.dedup();
+        assert_eq!(messages.len(), 1, "{messages:?}");
+        let back = format!(
+            "put a plain private directory (mode 700) back at {}",
+            rooms.display()
+        );
+        assert!(messages[0].ends_with(&back), "{messages:?}");
+    };
+
+    fs::rename(&rooms, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, &rooms).unwrap();
+    refused();
+    fs::remove_file(&rooms).unwrap();
+    fs::rename(&moved, &rooms).unwrap();
+    mode(0o755);
+    refused();
+    mode(0o700);
+    for args in &readers {
+        let out = home.run("json", args, b"");
+        assert!(out.status.success(), "{args:?}: {out:?}");
     }
 }
 
@@ -362,20 +395,18 @@ fn assert_reads_and_refusals(home: &Home) {
     let inbox = ["mail", "inbox", "--as", "demo-capt", "--wait", "60"];
     assert_eq!(home.read(&inbox)["messages"][0]["body"], "note");
     let who = home.read(&["mail", "who", "--as", "demo-capt"]);
+    assert_eq!(who["seats"][1]["name"], "admiral", "{who}");
+    for field in ["held", "seen", "recipient_state"] {
+        assert_eq!(who["seats"][1][field], Value::Null, "{who}");
+    }
+    assert_eq!(who["seats"][2]["name"], "demo-capt", "{who}");
+    assert_eq!(who["seats"][2]["undelivered"], 0, "{who}");
     assert_eq!(who["seats"][2]["unacknowledged"], 1, "{who}");
     assert_eq!(who["seats"][2]["held"], false, "{who}");
-    for args in [
-        &["mail", "log", "--as", "demo-capt"][..],
-        &["mail", "sent", "--as", "demo-capt"],
-        &["watch", "list", "--as", "demo-capt"],
-        &["status", "--as", "demo-capt"],
-        &["group", "handoff"],
-        &["group", "show"],
-        &["request", "list"],
-        &["grant", "list"],
-        &["rule", "list"],
-    ] {
-        let command = [args, &["--group", "old"]].concat();
+    assert_eq!(who["seats"][2]["recipient_state"], "away", "{who}");
+    assert_eq!(who["seats"][2]["seen"], "2100-01-01T00:00:00Z", "{who}");
+    for args in READERS {
+        let command = [*args, &["--group", "old"]].concat();
         let out = home.run("json", &command, b"");
         assert!(out.status.success(), "{args:?}: {out:?}");
         assert!(files(&old) == before, "{args:?} changed the closed group");
@@ -388,8 +419,8 @@ fn a_schema_25_group_without_a_roster_lists_its_seats_and_empty_records() {
     let home = Home::closed(false);
     let old = home.room("old");
     home.python(TO_SCHEMA_25);
-    // Python removes the sidecars that a closed group still has.
-    drop(Store::open(&old).unwrap().read().unwrap());
+    // Confirm the schema-25 room reads cleanly without recreating sidecars.
+    drop(Store::open(&old).unwrap().read_compat().unwrap());
     let before = files(&old);
 
     let listing = home.read(&["roster", "list"]);
@@ -455,6 +486,7 @@ fn a_refused_write_on_a_closed_group_prints_one_json_object() {
         assert!(out.stdout.is_empty(), "{id}: {out:?}");
         let error: Value = serde_json::from_slice(&out.stderr).unwrap();
         assert_eq!(error["code"], "legacy_read_only", "{error}");
+        assert_eq!(error["error"], LEGACY_READ_ONLY_MESSAGE, "{id}: {error}");
         assert!(files(&old) == before, "{id} changed the closed group");
     }
 }
@@ -503,6 +535,10 @@ fn refuse_writers(home: &Home, before: &Files) {
         assert_eq!(out.status.code(), Some(1), "{args:?}: {out:?}");
         let error: Value = serde_json::from_slice(&out.stderr).unwrap();
         assert_eq!(error["code"], "legacy_read_only", "{args:?}: {error}");
+        assert_eq!(
+            error["error"], LEGACY_READ_ONLY_MESSAGE,
+            "{args:?}: {error}"
+        );
         assert!(files(&old) == *before, "{args:?} changed the closed group");
     };
     for writer in WRITERS {

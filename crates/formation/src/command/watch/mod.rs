@@ -4,7 +4,7 @@ mod add;
 mod check;
 mod list;
 mod pause;
-mod probe;
+pub(super) mod probe;
 mod remove;
 mod resume;
 mod run;
@@ -48,16 +48,15 @@ pub(crate) fn run(
 ) -> ExitCode {
     let json = matches!(&args.action, Action::List(value) if value.json);
     let mode = output::resolve_mode(json);
-    let target = match contract::resolve_target(&env, global, mode) {
-        Ok(target) => target,
+    let env = match contract::scope_env(env, global, args.seat, mode) {
+        Ok(env) => env,
         Err(code) => return code,
     };
-    let env = env.with_mail_options(target, args.seat);
     match args.action {
-        Action::Add(args) => add::run(&env, args),
-        Action::Remove(args) => remove::run(&env, args),
-        Action::Pause(args) => pause::run(&env, args),
-        Action::Resume(args) => resume::run(&env, args),
+        Action::Add(args) => add::run(&env, args, queue),
+        Action::Remove(args) => remove::run(&env, args, queue),
+        Action::Pause(args) => pause::run(&env, args, queue),
+        Action::Resume(args) => resume::run(&env, args, queue),
         Action::List(args) => list::run(&env, args),
         Action::Run(_) => run::run(&env, queue),
         Action::Stop(_) => stop::run(&env),

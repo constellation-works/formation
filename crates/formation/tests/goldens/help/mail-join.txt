@@ -11,4 +11,7 @@ Options:
       --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or sole not closed]
   -h, --help               Print help
 
-Without a seat, the seat and group come from this session's open Scribe group.
+With --scribe-id at opening, a join also requests Scribe membership.
+Scribe can then save typed messages. A failed request leaves the Formation seat joined.
+Omitting the seat is deprecated. Use formation mail join <seat> --group <group>.
+Legacy lookup still works for linked Scribe groups with named seats.

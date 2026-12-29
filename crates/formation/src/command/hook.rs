@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use super::common::probe::{SignalGuard, stop_requested};
 use super::common::stdin::{self, ReadError};
+use super::watch::probe::ShellProbeRunner;
 use crate::output;
 
 const MAX_BYTES: u64 = 1024 * 1024;
@@ -46,7 +47,33 @@ enum HookEvent {
     Stop,
 }
 
-pub(crate) fn run(env: &Env, args: Hook) -> ExitCode {
+/// The process that started this hook, so that a wait does not outlive its chat.
+struct HostProcess {
+    #[cfg(unix)]
+    id: u32,
+}
+
+impl HostProcess {
+    fn current() -> Self {
+        Self {
+            #[cfg(unix)]
+            id: std::os::unix::process::parent_id(),
+        }
+    }
+
+    /// Whether that process has ended, which gives this one another parent.
+    #[cfg(unix)]
+    fn gone(&self) -> bool {
+        std::os::unix::process::parent_id() != self.id
+    }
+
+    #[cfg(not(unix))]
+    fn gone(&self) -> bool {
+        false
+    }
+}
+
+pub(crate) fn run(env: &Env, args: Hook, queue: &dyn Fn(&str) -> bool) -> ExitCode {
     let event = match args.event {
         HookEvent::UserPrompt if args.hold > 0 => {
             return output::hook_error("hook_usage", "--hold is only for --event stop");
@@ -81,6 +108,7 @@ pub(crate) fn run(env: &Env, args: Hook) -> ExitCode {
         Provider::Antigravity => hook::Provider::Antigravity,
     };
     let _signals = (args.hold > 0).then(SignalGuard::install);
+    let host = HostProcess::current();
     hook::exec(
         env,
         Command {
@@ -88,7 +116,9 @@ pub(crate) fn run(env: &Env, args: Hook) -> ExitCode {
             event,
             session,
             pid: std::process::id(),
-            stopped: &stop_requested,
+            stopped: &|| stop_requested() || host.gone(),
+            runner: &ShellProbeRunner,
+            queue,
         },
         |result| match result {
             Ok(None) => match args.provider {

@@ -23,6 +23,7 @@ A desktop seat renames its chat with the host's title tool, using the title from
 
 ## Mail and waking
 
+- A desktop seat stops working after it answers. Before you end a turn, check your assigned work and start the next task your orders allow. A lieutenant checks the [whole board](lieutenant.md#each-wake).
 - Mail arrives with the next typed turn, and again when a turn ends if some is waiting.
 - Formation can queue a wake for an idle desktop chat. The line it queues only tells you to read your mail. It approves nothing.
 - A child that finishes, or messages an idle parent, does not start a turn for the parent. Do not count on it.

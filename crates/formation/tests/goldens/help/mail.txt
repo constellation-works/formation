@@ -2,21 +2,16 @@ Exchange messages in a private local group
 
 Usage: formation mail [OPTIONS] <COMMAND>
 
-Join:
-  join   Register this seat, or rebind it to this session
-  who    List every joined seat, not only those seen lately: undelivered, unacknowledged, held, seen
-
-Send:
-  send   Send to a joined seat, present or not. Reuse the ID when retrying
-  sent   List this seat's most recent sends and their delivery state
-
-Read:
-  inbox  Read unacknowledged messages or wait for up to 900 seconds
+Commands:
   show   Show an envelope and its thread in full
+  who    List every joined seat: whether it will read mail now, when it was last active, unread counts
+  inbox  Read unacknowledged messages or wait for up to 900 seconds
+  sent   List this seat's most recent sends and their delivery state
   log    List group mail, newest first
-  ack    Mark a receipt in this seat's inbox as handled
-
-Help:
+  join   Register this seat, or rebind it to this session
+  send   Send to a joined seat, present or not. Reuse the ID when retrying
+  ack    Mark receipts in this seat's inbox as handled, all or none
+  leave  Give up this session's own seat when it is not on the roster
   help   Print this message or the help of the given subcommand(s)
 
 Options:

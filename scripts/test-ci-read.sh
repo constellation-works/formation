@@ -4,7 +4,21 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$root/.orbit/tmp"
+scratch=""
+unrelated_before_scratch=""
+unrelated_during_scratch=""
+cleanup() {
+  if [[ -n "${scratch:-}" ]]; then rm -rf "$scratch"; fi
+  if [[ -n "${unrelated_before_scratch:-}" ]]; then rm -rf "$unrelated_before_scratch"; fi
+  if [[ -n "${unrelated_during_scratch:-}" ]]; then rm -rf "$unrelated_during_scratch"; fi
+}
+trap cleanup EXIT
 scratch=$(mktemp -d "$root/.orbit/tmp/ci-read-test.XXXXXXXX")
+# The outer run points this at a file in its own scratch so the nested
+# empty-matrix check below can verify cleanup of this exact directory.
+if [[ "${CI_READ_TEST_EMPTY_IDENTITY_MATRIX:-0}" == 1 && -n "${CI_READ_TEST_SCRATCH_PATH_FILE:-}" ]]; then
+  printf '%s\n' "$scratch" > "$CI_READ_TEST_SCRATCH_PATH_FILE"
+fi
 cat > "$scratch/gh" <<'GH'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -109,128 +123,292 @@ if [[ "$controls_output" != "$expected" ]]; then
   printf 'control characters in names: expected %q, got %q\n' "$expected" "$controls_output" >&2
   exit 1
 fi
-# Conflicts are immediate and independent of check rollup results.
 CI_READ_RUNS='[]'
 CI_READ_WORKFLOWS='{"total_count":0,"workflows":[]}'
-# Independent producers sharing a label must not hide each other's unresolved failures;
-# retries for the same logical check must still supersede, and raw identity must stay
-# separate from control-character display cleanup. A details URL missing on one attempt
-# of a named-workflow CheckRun matches only when that workflow and check name have at
-# most one distinct known origin; when two or more distinct known origins share them,
-# missing-URL entries stay separate regardless of completion order or timestamp ties.
-# A missing URL on an unnamed CheckRun stays separate too, since origin is its only
-# producer evidence.
-CI_READ_FIXTURE=$(jq -cn '
+# Every row gives the reader its own rollup and asserts the exit status and both streams.
+# Named workflows may match a missing details URL to a lone known origin. With multiple
+# known origins, missing-URL attempts form a separate group regardless of timestamp order.
+# An unnamed workflow always needs matching origins. An unfinished entry (no result,
+# PENDING, EXPECTED, or an empty-string conclusion/state) takes no part in the grouping:
+# it neither supersedes a finished entry nor counts as an origin.
+if [[ "${CI_READ_TEST_EMPTY_IDENTITY_MATRIX:-0}" != 1 ]]; then
+  # Scope the cleanup check to the nested invocation's own scratch, reported
+  # through CI_READ_TEST_SCRATCH_PATH_FILE, never to every ci-read-test.*
+  # entry in the checkout: a concurrent invocation may create or remove its
+  # entry during the check, and matching counts cannot prove identity.
+  # The two unrelated fixtures simulate that concurrency deterministically:
+  # one entry exists before the nested run and is gone after it, and another
+  # appears after the nested run returns but before the assertion.
+  unrelated_before_scratch=$(mktemp -d "$root/.orbit/tmp/ci-read-test.XXXXXXXX")
+  nested_scratch_file="$scratch/nested-scratch"
+  status=0
+  empty_output=$(CI_READ_TEST_EMPTY_IDENTITY_MATRIX=1 \
+    CI_READ_TEST_SCRATCH_PATH_FILE="$nested_scratch_file" bash "$0" 2>&1) || status=$?
+  if [[ "$status" -ne 1 || "$empty_output" != 'identity matrix is empty' ]]; then
+    printf 'empty identity matrix: expected exit 1 and the empty-matrix diagnostic, got exit %s and output %q\n' \
+      "$status" "$empty_output" >&2
+    rm -rf "$unrelated_before_scratch"
+    exit 1
+  fi
+  if [[ ! -s "$nested_scratch_file" ]]; then
+    printf '%s\n' 'empty identity matrix: nested invocation did not report its scratch directory' >&2
+    rm -rf "$unrelated_before_scratch"
+    exit 1
+  fi
+  nested_scratch=$(cat "$nested_scratch_file")
+  case "$nested_scratch" in
+    "$root/.orbit/tmp/ci-read-test."*) ;;
+    *)
+      printf 'empty identity matrix: nested invocation reported an unexpected scratch path %q\n' \
+        "$nested_scratch" >&2
+      rm -rf "$unrelated_before_scratch"
+      exit 1
+      ;;
+  esac
+  unrelated_during_scratch=$(mktemp -d "$root/.orbit/tmp/ci-read-test.XXXXXXXX")
+  rm -rf "$unrelated_before_scratch"
+  unrelated_before_scratch=""
+  if [[ -e "$nested_scratch" ]]; then
+    printf 'empty identity matrix: expected nested scratch cleanup, but scratch %s remains\n' \
+      "$nested_scratch" >&2
+    rm -rf "$unrelated_during_scratch"
+    exit 1
+  fi
+  if [[ ! -e "$unrelated_during_scratch" ]]; then
+    printf 'empty identity matrix: unrelated scratch %s was removed during the check\n' \
+      "$unrelated_during_scratch" >&2
+    exit 1
+  fi
+  rm -rf "$unrelated_during_scratch"
+  unrelated_during_scratch=""
+fi
+if [[ "${CI_READ_TEST_EMPTY_IDENTITY_MATRIX:-0}" == 1 ]]; then
+  : > "$scratch/identity-matrix"
+else
+jq -nr '
   (now - 120 | todateiso8601) as $recent
   | (now - 1140 | todateiso8601) as $mid
   | (now - 1200 | todateiso8601) as $old
-  | [
-      {number: 4, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
-       statusCheckRollup: [
-         {__typename: "CheckRun", name: "verify", conclusion: "FAILURE", completedAt: $old},
-         {__typename: "StatusContext", context: "verify", state: "SUCCESS", createdAt: $recent}
-       ]},
-      {number: 5, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
-       statusCheckRollup: [
-         {name: "verify", conclusion: "FAILURE", completedAt: $old},
-         {context: "verify", state: "SUCCESS", createdAt: $recent}
-       ]},
-      {number: 6, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
-       statusCheckRollup: [
-         {__typename: "CheckRun", name: "verify", workflowName: "CI", conclusion: "FAILURE", completedAt: $old},
-         {__typename: "CheckRun", name: "verify", workflowName: "Nightly", conclusion: "SUCCESS", completedAt: $recent}
-       ]},
-      {number: 7, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
-       statusCheckRollup: [
-         {__typename: "CheckRun", name: "verify", workflowName: "CI", conclusion: "FAILURE", completedAt: $old},
-         {__typename: "CheckRun", name: "verify", workflowName: "CI", conclusion: "SUCCESS", completedAt: $recent}
-       ]},
-      {number: 8, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
-       statusCheckRollup: [
-         {__typename: "CheckRun", name: "verify", detailsUrl: "https://ci-a.example/runs/1", conclusion: "FAILURE", completedAt: $old},
-         {__typename: "CheckRun", name: "verify", detailsUrl: "https://ci-b.example/runs/2", conclusion: "SUCCESS", completedAt: $recent},
-         {__typename: "CheckRun", name: "flaky", detailsUrl: "https://ci-a.example/runs/1", conclusion: "FAILURE", completedAt: $old},
-         {__typename: "CheckRun", name: "flaky", detailsUrl: "https://CI-A.example/runs/2", conclusion: "SUCCESS", completedAt: $recent}
-       ]},
-      {number: 9, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
-       statusCheckRollup: [
-         {__typename: "CheckRun", name: "verify\tjob", conclusion: "FAILURE", completedAt: $old},
-         {__typename: "CheckRun", name: "verify\njob", conclusion: "SUCCESS", completedAt: $recent}
-       ]},
-      {number: 10, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
-       statusCheckRollup: [
-         {__typename: "StatusContext", context: "deploy", targetUrl: "https://node1.example/1", state: "FAILURE", createdAt: $old},
-         {__typename: "StatusContext", context: "deploy", targetUrl: "https://node2.example/2", state: "SUCCESS", createdAt: $recent}
-       ]},
-      {number: 11, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
-       statusCheckRollup: [
-         {__typename: "StatusContext", context: "verify", state: "FAILURE", createdAt: $old},
-         {__typename: "CheckRun", name: "verify", conclusion: "SUCCESS", completedAt: $recent}
-       ]},
-      {number: 12, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
-       statusCheckRollup: [
-         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "", conclusion: "FAILURE", completedAt: $old},
-         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "https://builds.example/runs/21", conclusion: "SUCCESS", completedAt: $recent}
-       ]},
-      {number: 13, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
-       statusCheckRollup: [
-         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "https://builds.example/runs/21", conclusion: "FAILURE", completedAt: $old},
-         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "", conclusion: "SUCCESS", completedAt: $recent}
-       ]},
-      {number: 14, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
-       statusCheckRollup: [
-         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "https://ci-a.example/runs/1", conclusion: "FAILURE", completedAt: $old},
-         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "https://ci-b.example/runs/2", conclusion: "SUCCESS", completedAt: $recent}
-       ]},
-      {number: 15, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
-       statusCheckRollup: [
-         {__typename: "CheckRun", name: "verify", detailsUrl: "", conclusion: "FAILURE", completedAt: $old},
-         {__typename: "CheckRun", name: "verify", detailsUrl: "https://builds.example/runs/21", conclusion: "SUCCESS", completedAt: $recent}
-       ]},
-      {number: 18, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
-       statusCheckRollup: [
-         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "https://ci-a.example/runs/1", conclusion: "FAILURE", completedAt: $old},
-         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "https://ci-b.example/runs/1", conclusion: "SUCCESS", completedAt: $mid},
-         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "", conclusion: "SUCCESS", completedAt: $recent}
-       ]},
-      {number: 19, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
-       statusCheckRollup: [
-         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "https://ci-a.example/runs/1", conclusion: "SUCCESS", completedAt: $old},
-         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "https://ci-b.example/runs/1", conclusion: "FAILURE", completedAt: $old},
-         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "", conclusion: "SUCCESS", completedAt: $recent}
-       ]},
-      {number: 20, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
-       statusCheckRollup: [
-         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "https://ci-a.example/runs/1", conclusion: "SUCCESS", completedAt: $old},
-         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "https://ci-b.example/runs/1", conclusion: "FAILURE", completedAt: $mid},
-         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "", conclusion: "SUCCESS", completedAt: $recent}
-       ]},
-      {number: 21, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
-       statusCheckRollup: [
-         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "", conclusion: "FAILURE", completedAt: $old},
-         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "https://ci-a.example/runs/1", conclusion: "SUCCESS", completedAt: $mid},
-         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "https://ci-b.example/runs/1", conclusion: "SUCCESS", completedAt: $recent}
-       ]},
-      {number: 22, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
-       statusCheckRollup: [
-         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "https://ci-a.example/runs/1", conclusion: "FAILURE", completedAt: $old},
-         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "https://CI-A.example/runs/2", conclusion: "FAILURE", completedAt: $mid},
-         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "", conclusion: "SUCCESS", completedAt: $recent}
-       ]},
-      {number: 23, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
-       statusCheckRollup: [
-         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "", conclusion: "FAILURE", completedAt: $old},
-         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "https://ci-a.example/runs/1", conclusion: "FAILURE", completedAt: $mid},
-         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "https://ci-b.example/runs/1", conclusion: "SUCCESS", completedAt: $mid},
-         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "", conclusion: "SUCCESS", completedAt: $recent}
-       ]}
-    ]')
-identity_output=$(bash "$reader" example/repo main)
-expected=$'pr:4:abcdef012\tci_red | medium | PR #4 | verify failed at abcdef012 | gh pr checks 4 -R example/repo\npr:5:abcdef012\tci_red | medium | PR #5 | verify failed at abcdef012 | gh pr checks 5 -R example/repo\npr:6:abcdef012\tci_red | medium | PR #6 | verify failed at abcdef012 | gh pr checks 6 -R example/repo\npr:8:abcdef012\tci_red | medium | PR #8 | verify failed at abcdef012 | gh pr checks 8 -R example/repo\npr:9:abcdef012\tci_red | medium | PR #9 | verify job failed at abcdef012 | gh pr checks 9 -R example/repo\npr:11:abcdef012\tci_red | medium | PR #11 | verify failed at abcdef012 | gh pr checks 11 -R example/repo\npr:14:abcdef012\tci_red | medium | PR #14 | verify failed at abcdef012 | gh pr checks 14 -R example/repo\npr:15:abcdef012\tci_red | medium | PR #15 | verify failed at abcdef012 | gh pr checks 15 -R example/repo\npr:18:abcdef012\tci_red | medium | PR #18 | verify failed at abcdef012 | gh pr checks 18 -R example/repo\npr:19:abcdef012\tci_red | medium | PR #19 | verify failed at abcdef012 | gh pr checks 19 -R example/repo\npr:20:abcdef012\tci_red | medium | PR #20 | verify failed at abcdef012 | gh pr checks 20 -R example/repo\npr:21:abcdef012\tci_red | medium | PR #21 | verify failed at abcdef012 | gh pr checks 21 -R example/repo\npr:23:abcdef012\tci_red | medium | PR #23 | verify failed at abcdef012 | gh pr checks 23 -R example/repo'
-if [[ "$identity_output" != "$expected" ]]; then
-  printf 'check identity: expected %q, got %q\n' "$expected" "$identity_output" >&2
+  | def check($name; $result; $time):
+      {__typename: "CheckRun", name: $name, conclusion: $result, completedAt: $time};
+    def status($context; $result; $time):
+      {__typename: "StatusContext", context: $context, state: $result, createdAt: $time};
+    def ci($result; $time):
+      check("verify"; $result; $time) + {workflowName: "CI"};
+    def pr($rollup):
+      [{number: 16, headRefOid: "abcdef012345", baseRefName: "main",
+        mergeable: "MERGEABLE", statusCheckRollup: $rollup}];
+    def red($labels):
+      "pr:16:abcdef012\tci_red | medium | PR #16 | \($labels) failed at abcdef012 | gh pr checks 16 -R example/repo";
+    def label_error:
+      "PR check rollup entry has no usable label (missing both name and context) on PR #16";
+  # Columns are case name, exit status, stdout, stderr message and rollup.
+    [
+      ["checkrun-failure-with-same-name-status-success", 0, red("verify"), "", [
+        check("verify"; "FAILURE"; $old),
+        status("verify"; "SUCCESS"; $recent)
+      ]],
+      ["status-failure-with-same-name-checkrun-success", 0, red("verify"), "", [
+        status("verify"; "FAILURE"; $old),
+        check("verify"; "SUCCESS"; $recent)
+      ]],
+      ["inferred-checkrun-and-status", 0, red("verify"), "", [
+        (check("verify"; "FAILURE"; $old) | del(.__typename)),
+        (status("verify"; "SUCCESS"; $recent) | del(.__typename))
+      ]],
+      ["same-display-name-statuses-with-distinct-raw-labels", 0, red("deploy job"), "", [
+        status("deploy\tjob"; "FAILURE"; $old) + {targetUrl: "https://node1.example/1"},
+        status("deploy\njob"; "SUCCESS"; $recent) + {targetUrl: "https://node2.example/2"}
+      ]],
+      ["same-status-context-with-different-target-urls", 0, "", "", [
+        status("deploy"; "FAILURE"; $old) + {targetUrl: "https://node1.example/1"},
+        status("deploy"; "SUCCESS"; $recent) + {targetUrl: "https://node2.example/2"}
+      ]],
+      ["same-name-checkruns-in-distinct-workflows", 0, red("verify"), "", [
+        ci("FAILURE"; $old),
+        check("verify"; "SUCCESS"; $recent) + {workflowName: "Nightly"}
+      ]],
+      ["same-workflow-with-no-known-origin", 0, "", "", [
+        ci("FAILURE"; $old), ci("SUCCESS"; $recent)
+      ]],
+      ["unnamed-workflow-with-distinct-origins", 0, red("verify"), "", [
+        check("verify"; "FAILURE"; $old) + {detailsUrl: "https://ci-a.example/runs/1"},
+        check("verify"; "SUCCESS"; $recent) + {detailsUrl: "https://ci-b.example/runs/2"}
+      ]],
+      ["unnamed-workflow-with-same-origin-different-case-and-path", 0, "", "", [
+        check("flaky"; "FAILURE"; $old) + {detailsUrl: "https://ci-a.example/runs/1"},
+        check("flaky"; "SUCCESS"; $recent) + {detailsUrl: "https://CI-A.example/runs/2"}
+      ]],
+      ["same-display-name-checkruns-with-distinct-raw-labels", 0, red("verify job"), "", [
+        check("verify\tjob"; "FAILURE"; $old),
+        check("verify\njob"; "SUCCESS"; $recent)
+      ]],
+      ["restored-details-url", 0, "", "", [
+        ci("FAILURE"; $old) + {detailsUrl: ""},
+        ci("SUCCESS"; $recent) + {detailsUrl: "https://builds.example/runs/21"}
+      ]],
+      ["retry-omits-details-url-with-one-known-origin", 0, "", "", [
+        ci("FAILURE"; $old) + {detailsUrl: "https://builds.example/runs/21"},
+        ci("SUCCESS"; $recent)
+      ]],
+      ["same-workflow-with-distinct-origins", 0, red("verify"), "", [
+        ci("FAILURE"; $old) + {detailsUrl: "https://ci-a.example/runs/1"},
+        ci("SUCCESS"; $recent) + {detailsUrl: "https://ci-b.example/runs/2"}
+      ]],
+      ["restored-details-url-with-unnamed-workflow", 0, red("verify"), "", [
+        check("verify"; "FAILURE"; $old) + {detailsUrl: ""},
+        check("verify"; "SUCCESS"; $recent) + {detailsUrl: "https://builds.example/runs/21"}
+      ]],
+      ["retry-without-url-after-failure-at-first-origin", 0, red("verify"), "", [
+        ci("FAILURE"; $old) + {detailsUrl: "https://ci-a.example/runs/1"},
+        ci("SUCCESS"; $mid) + {detailsUrl: "https://ci-b.example/runs/1"},
+        ci("SUCCESS"; $recent) + {detailsUrl: ""}
+      ]],
+      ["retry-without-url-after-tied-origins", 0, red("verify"), "", [
+        ci("SUCCESS"; $old) + {detailsUrl: "https://ci-a.example/runs/1"},
+        ci("FAILURE"; $old) + {detailsUrl: "https://ci-b.example/runs/1"},
+        ci("SUCCESS"; $recent) + {detailsUrl: ""}
+      ]],
+      ["retry-without-url-after-failure-at-second-origin", 0, red("verify"), "", [
+        ci("SUCCESS"; $old) + {detailsUrl: "https://ci-a.example/runs/1"},
+        ci("FAILURE"; $mid) + {detailsUrl: "https://ci-b.example/runs/1"},
+        ci("SUCCESS"; $recent)
+      ]],
+      ["failure-without-url-before-two-known-origins", 0, red("verify"), "", [
+        ci("FAILURE"; $old) + {detailsUrl: ""},
+        ci("SUCCESS"; $mid) + {detailsUrl: "https://ci-a.example/runs/1"},
+        ci("SUCCESS"; $recent) + {detailsUrl: "https://ci-b.example/runs/1"}
+      ]],
+      ["retry-without-url-after-two-paths-on-one-origin", 0, "", "", [
+        ci("FAILURE"; $old) + {detailsUrl: "https://ci-a.example/runs/1"},
+        ci("FAILURE"; $mid) + {detailsUrl: "https://CI-A.example/runs/2"},
+        ci("SUCCESS"; $recent) + {detailsUrl: ""}
+      ]],
+      ["retry-without-url-clears-only-the-failure-without-url", 0, red("verify"), "", [
+        ci("FAILURE"; $old) + {detailsUrl: ""},
+        ci("FAILURE"; $mid) + {detailsUrl: "https://ci-a.example/runs/1"},
+        ci("SUCCESS"; $mid) + {detailsUrl: "https://ci-b.example/runs/1"},
+        ci("SUCCESS"; $recent) + {detailsUrl: ""}
+      ]],
+      ["unlabeled-successful-status", 5, "", label_error, [
+        status(null; "SUCCESS"; $old) | del(.context)
+      ]],
+      ["unlabeled-failed-checkrun", 5, "", label_error, [
+        check(null; "FAILURE"; $old) | del(.name)
+      ]],
+      ["unlabeled-untyped-failure", 5, "", label_error, [
+        {conclusion: "FAILURE", completedAt: $old}
+      ]],
+      ["empty-labels", 5, "", label_error, [
+        status(""; "FAILURE"; $old) + {name: ""}
+      ]],
+      ["blank-label", 5, "", label_error, [
+        check(" \t"; "FAILURE"; $old)
+      ]],
+      ["unlabeled-entry-with-forge-text", 5, "", label_error, [
+        (check(null; "FAILURE"; $old) | del(.name))
+        + {workflowName: "entry-text\nforged:3\tci_red\u0085\u2028\u202e"}
+      ]],
+      ["unlabeled-entry-beside-labeled-failure", 5, "", label_error, [
+        (check("verify"; "FAILURE"; $old) | del(.__typename)),
+        (status(null; "SUCCESS"; $old) | del(.context))
+      ]],
+      ["empty-preferred-labels-with-usable-fallbacks", 0, red("deploy, verify"), "", [
+        check(""; "FAILURE"; $old) + {context: "verify"},
+        status(""; "FAILURE"; $old) + {name: "deploy"}
+      ]],
+      ["unfinished-second-origin-leaves-superseded-failure", 0, "", "", [
+        ci("FAILURE"; $old) + {detailsUrl: ""},
+        ci("SUCCESS"; $recent) + {detailsUrl: "https://ci-a.example/runs/1"},
+        ci(null; "0001-01-01T00:00:00Z") + {detailsUrl: "https://ci-b.example/runs/2"}
+      ]],
+      ["unfinished-second-origin-keeps-failure-at-first-origin", 0, red("verify"), "", [
+        ci("FAILURE"; $old) + {detailsUrl: "https://ci-a.example/runs/1"},
+        ci(null; "0001-01-01T00:00:00Z") + {detailsUrl: "https://ci-b.example/runs/2"}
+      ]],
+      ["in-progress-without-completion-time-leaves-superseded-failure", 0, "", "", [
+        ci("FAILURE"; $old) + {detailsUrl: ""},
+        ci("SUCCESS"; $recent) + {detailsUrl: "https://ci-a.example/runs/1"},
+        ci(null; null) + {detailsUrl: "https://ci-b.example/runs/2"}
+      ]],
+      ["pending-status-with-real-time-keeps-older-failure", 0, red("deploy"), "", [
+        status("deploy"; "FAILURE"; "2000-01-01T00:00:00Z"),
+        status("deploy"; "PENDING"; "2000-01-01T00:01:00Z")
+      ]],
+      ["success-status-with-real-time-clears-older-failure", 0, "", "", [
+        status("deploy"; "FAILURE"; "2000-01-01T00:00:00Z"),
+        status("deploy"; "SUCCESS"; "2000-01-01T00:01:00Z")
+      ]],
+      ["expected-status-with-real-time-keeps-older-failure", 0, red("deploy"), "", [
+        status("deploy"; "FAILURE"; "2000-01-01T00:00:00Z"),
+        status("deploy"; "EXPECTED"; "2000-01-01T00:01:00Z")
+      ]],
+      ["empty-conclusion-second-origin-leaves-superseded-failure", 0, "", "", [
+        ci("FAILURE"; $old) + {detailsUrl: ""},
+        ci("SUCCESS"; $recent) + {detailsUrl: "https://ci-a.example/runs/1"},
+        ci(""; "") + {status: "IN_PROGRESS", detailsUrl: "https://ci-b.example/runs/2"}
+      ]],
+      ["empty-conclusion-null-completed-at-second-origin-leaves-superseded-failure", 0, "", "", [
+        ci("FAILURE"; $old) + {detailsUrl: ""},
+        ci("SUCCESS"; $recent) + {detailsUrl: "https://ci-a.example/runs/1"},
+        ci(""; null) + {status: "IN_PROGRESS", detailsUrl: "https://ci-b.example/runs/2"}
+      ]],
+      ["empty-conclusion-with-real-time-keeps-older-failure", 0, red("verify"), "", [
+        check("verify"; "FAILURE"; $old),
+        check("verify"; ""; $recent)
+      ]],
+      ["empty-state-with-real-time-keeps-older-failure", 0, red("deploy"), "", [
+        status("deploy"; "FAILURE"; $old),
+        status("deploy"; ""; $recent)
+      ]]
+    ][]
+  # A unit separator preserves empty columns and leaves compact JSON escapes intact.
+  | [.[0], (.[1] | tostring), .[2], .[3], (.[4] | pr(.) | tojson)] | join("\u001f")
+' > "$scratch/identity-matrix"
+fi
+if [[ ! -s "$scratch/identity-matrix" ]]; then
+  printf '%s\n' 'identity matrix is empty' >&2
   exit 1
 fi
+while IFS=$'\x1f' read -r case_name expected_status expected_stdout expected_stderr CI_READ_FIXTURE; do
+  status=0
+  bash "$reader" example/repo main >"$scratch/stdout" 2>"$scratch/stderr" || status=$?
+  # Drop jq's input location prefix and compare the complete diagnostic text.
+  sed 's/^jq: error (at [^)]*): //' "$scratch/stderr" > "$scratch/diagnostic"
+  printf '%s' "${expected_stdout:+$expected_stdout$'\n'}" > "$scratch/expected-stdout"
+  printf '%s' "${expected_stderr:+$expected_stderr$'\n'}" > "$scratch/expected-stderr"
+  if [[ "$status" -ne "$expected_status" ]] ||
+    ! cmp -s "$scratch/expected-stdout" "$scratch/stdout" ||
+    ! cmp -s "$scratch/expected-stderr" "$scratch/diagnostic"; then
+    printf 'check identity (%s): expected exit %s, stdout %q, stderr %q; got exit %s, stdout %q, stderr %q\n' \
+      "$case_name" "$expected_status" "$expected_stdout" "$expected_stderr" "$status" \
+      "$(cat "$scratch/stdout")" "$(cat "$scratch/diagnostic")" >&2
+    exit 1
+  fi
+done < "$scratch/identity-matrix"
+
+# The same logical check on another PR cannot supersede an older failure.
+CI_READ_FIXTURE=$(jq -cn '
+  (now - 1200 | todateiso8601) as $old
+  | (now - 120 | todateiso8601) as $recent
+  | [
+      {number: 16, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
+       statusCheckRollup: [
+         {__typename: "CheckRun", name: "verify", workflowName: "CI", conclusion: "FAILURE", completedAt: $old}
+       ]},
+      {number: 17, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
+       statusCheckRollup: [
+         {__typename: "CheckRun", name: "verify", workflowName: "CI", conclusion: "SUCCESS", completedAt: $recent}
+       ]}
+    ]')
+pr_isolation_output=$(bash "$reader" example/repo main)
+expected=$'pr:16:abcdef012\tci_red | medium | PR #16 | verify failed at abcdef012 | gh pr checks 16 -R example/repo'
+if [[ "$pr_isolation_output" != "$expected" ]]; then
+  printf 'cross-PR check isolation: expected %q, got %q\n' "$expected" "$pr_isolation_output" >&2
+  exit 1
+fi
+
+# Conflicts are immediate and independent of check rollup results.
 CI_READ_FIXTURE='[{"number":3,"headRefOid":"fedcba987654","baseRefName":"main","mergeable":"CONFLICTING","statusCheckRollup":[]}]'
 conflict_output=$(bash "$reader" example/repo main)
 expected=$'conflict:3:fedcba987\tpr_conflict | medium | PR #3 | conflicts with main at fedcba987 | gh pr view 3 -R example/repo --json mergeable,headRefName,baseRefName'
@@ -238,60 +416,35 @@ if [[ "$conflict_output" != "$expected" ]]; then
   printf 'conflict: expected %q, got %q\n' "$expected" "$conflict_output" >&2
   exit 1
 fi
-# Valid JSON with a rollup entry missing both labels must fail the read instead of
-# certifying a clean scan (a successful unlabeled entry) or emitting a blank-label
-# alert (a failed one). Each variant runs alone so every guard is exercised: missing
-# labels on either producer kind or with no typename, empty-string labels, a label
-# that is only blank characters, an entry whose other text holds control characters, and
-# an unlabeled entry beside a labeled failure.
-for unlabeled in status-success checkrun-failure untyped-failure empty-labels blank-label marked-entry mixed-valid; do
-  CI_READ_FIXTURE=$(jq -cn --arg old "$(jq -n -r '(now - 1200 | todateiso8601)')" --arg case "$unlabeled" '
-    [{number: 16, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
-      statusCheckRollup: (
-        if $case == "status-success" then
-          [{__typename: "StatusContext", state: "SUCCESS", createdAt: $old}]
-        elif $case == "checkrun-failure" then
-          [{__typename: "CheckRun", conclusion: "FAILURE", completedAt: $old}]
-        elif $case == "untyped-failure" then
-          [{conclusion: "FAILURE", completedAt: $old}]
-        elif $case == "empty-labels" then
-          [{__typename: "StatusContext", context: "", name: "", state: "FAILURE", createdAt: $old}]
-        elif $case == "blank-label" then
-          [{__typename: "CheckRun", name: " \t", conclusion: "FAILURE", completedAt: $old}]
-        elif $case == "marked-entry" then
-          [{__typename: "CheckRun", workflowName: "entry-text\nforged:3\tci_red\u0085\u2028\u202e",
-            conclusion: "FAILURE", completedAt: $old}]
-        else
-          [{name: "verify", conclusion: "FAILURE", completedAt: $old},
-           {__typename: "StatusContext", state: "SUCCESS", createdAt: $old}]
-        end)}]')
-  status=0
-  unlabeled_output=$(bash "$reader" example/repo main 2>"$scratch/stderr") || status=$?
-  if [[ "$status" -eq 0 || -n "$unlabeled_output" || ! -s "$scratch/stderr" ]]; then
-    printf 'unlabeled rollup entry (%s): expected nonzero status, empty stdout and nonempty stderr, got status %s and stdout %q\n' \
-      "$unlabeled" "$status" "$unlabeled_output" >&2
-    exit 1
-  fi
-  # The error is one line that names the pull request and carries nothing from the entry.
-  unlabeled_error=$(sed 's/^jq: error (at [^)]*): //' "$scratch/stderr")
-  expected='PR check rollup entry has no usable label (missing both name and context) on PR #16'
-  if [[ "$unlabeled_error" != "$expected" ]]; then
-    printf 'unlabeled rollup entry (%s): expected error %q, got %q\n' \
-      "$unlabeled" "$expected" "$unlabeled_error" >&2
-    exit 1
-  fi
-done
-# A blank preferred label does not hide a usable fallback label.
-CI_READ_FIXTURE=$(jq -cn '(now - 1200 | todateiso8601) as $old
-  | [{number: 17, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
-      statusCheckRollup: [
-        {__typename: "CheckRun", name: "", context: "verify", conclusion: "FAILURE", completedAt: $old},
-        {__typename: "StatusContext", context: "", name: "deploy", state: "FAILURE", createdAt: $old}
-      ]}]')
-fallback_output=$(bash "$reader" example/repo main)
-expected=$'pr:17:abcdef012\tci_red | medium | PR #17 | deploy, verify failed at abcdef012 | gh pr checks 17 -R example/repo'
-if [[ "$fallback_output" != "$expected" ]]; then
-  printf 'fallback label: expected %q, got %q\n' "$expected" "$fallback_output" >&2
+# An unfinished check carries completedAt 0001-01-01T00:00:00Z. That placeholder
+# must never reach fromdateiso8601 (macOS jq aborts on it), and the entry reads as
+# not finished: it reports nothing, hides no finished failure on the same pull
+# request or the same check, and does not fail the read. Every timestamp here is a
+# literal, so the case needs no platform date parsing.
+CI_READ_RUNS='[]'
+CI_READ_WORKFLOWS='{"total_count":0,"workflows":[]}'
+CI_READ_FIXTURE=$(jq -cn '
+  [
+    {number: 30, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
+     statusCheckRollup: [
+       {__typename: "CheckRun", name: "running-check", conclusion: null, completedAt: "0001-01-01T00:00:00Z"},
+       {__typename: "CheckRun", name: "old-failure", conclusion: "FAILURE", completedAt: "2000-01-01T00:00:00Z"}]},
+    {number: 31, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
+     statusCheckRollup: [
+       {__typename: "CheckRun", name: "queued-check", conclusion: null, completedAt: "0001-01-01T00:00:00Z"}]},
+    {number: 32, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
+     statusCheckRollup: [
+       {__typename: "CheckRun", name: "flaky-check", conclusion: "FAILURE", completedAt: "2000-01-01T00:00:00Z"},
+       {__typename: "CheckRun", name: "flaky-check", conclusion: null, completedAt: "0001-01-01T00:00:00Z"}]},
+    {number: 33, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
+     statusCheckRollup: [
+       {__typename: "CheckRun", name: "ghost-check", conclusion: "FAILURE", completedAt: "0001-01-01T00:00:00Z"},
+       {__typename: "StatusContext", context: "pending-status", state: "PENDING", createdAt: "0001-01-01T00:00:00Z"}]}
+  ]')
+placeholder_output=$(bash "$reader" example/repo main)
+expected=$'pr:30:abcdef012\tci_red | medium | PR #30 | old-failure failed at abcdef012 | gh pr checks 30 -R example/repo\npr:32:abcdef012\tci_red | medium | PR #32 | flaky-check failed at abcdef012 | gh pr checks 32 -R example/repo'
+if [[ "$placeholder_output" != "$expected" ]]; then
+  printf 'placeholder timestamp: expected %q, got %q\n' "$expected" "$placeholder_output" >&2
   exit 1
 fi
 # Malformed forge output must still fail the read instead of looking clean.
@@ -303,4 +456,4 @@ if [[ "$status" -eq 0 || -n "$malformed_output" || ! -s "$scratch/stderr" ]]; th
     "$status" "$malformed_output" >&2
   exit 1
 fi
-printf '%s\n' 'ci-read grace, supersession, identity, conflict, malformed-output, unlabeled-rollup, repository, active-workflow and control-character regressions passed'
+printf '%s\n' 'ci-read grace, supersession, identity, conflict, malformed-output, unlabeled-rollup, repository, active-workflow, placeholder-timestamp and control-character regressions passed'

@@ -11,15 +11,16 @@ pub(crate) struct GlobalOptions {
     pub(crate) group: Option<String>,
 }
 
-/// The group named with `--group`, or `None` to let the environment or session name it.
+/// Resolve the `--group` target and return `env` scoped with that group and `seat`.
 ///
 /// Refuses `FORMATION_ROOM` unless `--group` names the group. The variable is no longer read, and
 /// ignoring it would pick another group without saying so.
-pub(crate) fn resolve_target(
-    env: &Env,
+pub(crate) fn scope_env(
+    env: Env,
     global: &GlobalOptions,
+    seat: Option<String>,
     mode: Mode,
-) -> Result<Option<String>, ExitCode> {
+) -> Result<Env, ExitCode> {
     if global.group.is_none() && env.sets_a_room() {
         return Err(output::contract_usage_error(
             "room_setting_removed",
@@ -27,7 +28,7 @@ pub(crate) fn resolve_target(
             mode,
         ));
     }
-    Ok(global.group.clone())
+    Ok(env.with_mail_options(global.group.clone(), seat))
 }
 
 /// Refuse an explicit `--group` on a command that does not target a group.

@@ -3,20 +3,66 @@
 use cw_cli::{Cell, Column, Sink, Table};
 use formation_core::Error;
 use formation_core::app::request::{Listed, Outcome, Request, RequestAdvice, RequestOption};
-use formation_core::app::request::{RequestSettlement, RequestState};
+use formation_core::app::request::{
+    RequestSettlement, RequestState, decider, relay, reopen_relay, reopener,
+};
 use serde::Serialize;
+use std::borrow::Cow;
 use std::io::{self, Write};
 use std::process::ExitCode;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
-use super::common::text::{display, display_line};
+use super::common::text::display_line;
 use super::common::time::{short_time, today};
 use super::common::{Mode, terminal};
 
 /// Where `CHIEF` goes among the columns of `request list`: after `HOLDER`. A room with several
 /// chiefs gets the column; a room with one has none.
 const CHIEF_AT: usize = 3;
+
+/// A stored decision, and the seat that relayed it when the operator did not record it himself.
+#[derive(Serialize)]
+struct Ruling<'a> {
+    #[serde(flatten)]
+    settlement: &'a RequestSettlement,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    relayed_by: Option<&'a str>,
+    /// Given only for a relayed decision: whether the relaying seat had asked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    self_entered: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reopen_relayed_by: Option<&'a str>,
+    /// Given only for a relayed reopen: whether the relaying seat had asked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reopen_self_entered: Option<bool>,
+    #[serde(skip)]
+    decider: String,
+    #[serde(skip)]
+    reopener: Option<String>,
+}
+
+impl<'a> Ruling<'a> {
+    fn new(asker: &str, settlement: &'a RequestSettlement, operator: &str) -> Self {
+        let relay = relay(asker, settlement);
+        let reopen_relay = reopen_relay(asker, settlement);
+        Self {
+            settlement,
+            relayed_by: relay.map(|relay| relay.by),
+            self_entered: relay.map(|relay| relay.self_entered),
+            reopen_relayed_by: reopen_relay.map(|relay| relay.by),
+            reopen_self_entered: reopen_relay.map(|relay| relay.self_entered),
+            decider: decider(asker, settlement),
+            reopener: reopener(asker, settlement, operator),
+        }
+    }
+
+    /// Whether this is the operator's answer as someone else entered it, named or not.
+    fn is_reported(&self) -> bool {
+        let settlement = self.settlement;
+        matches!(settlement.seat.as_str(), "admiral" | "general") && !settlement.terminal
+    }
+}
 
 #[derive(Serialize)]
 struct Payload<'a> {
@@ -41,9 +87,9 @@ struct Payload<'a> {
     #[serde(with = "time::serde::rfc3339")]
     updated_at: OffsetDateTime,
     advice: &'a [RequestAdvice],
-    settlement: Option<&'a RequestSettlement>,
-    #[serde(skip_serializing_if = "<[RequestSettlement]>::is_empty")]
-    overturned: &'a [RequestSettlement],
+    settlement: Option<Ruling<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    overturned: Vec<Ruling<'a>>,
 }
 
 impl<'a> Payload<'a> {
@@ -59,7 +105,14 @@ impl<'a> Payload<'a> {
                 ("open", Some(seat.as_str()), Some("seat"), None)
             }
             RequestState::Open { holder: None } => ("open", Some("admiral"), Some("admiral"), None),
-            RequestState::Settled(settlement) => ("settled", None, None, Some(settlement)),
+            RequestState::Settled(settlement) => ("settled", None, None, Some(settlement.as_ref())),
+        };
+        let operator = if holder == Some("admiral")
+            || settlement.is_some_and(|entry| entry.seat == "admiral")
+        {
+            "admiral"
+        } else {
+            "general"
         };
         Self {
             id: &record.id,
@@ -79,8 +132,12 @@ impl<'a> Payload<'a> {
             opened_at: record.opened_at,
             updated_at: record.updated_at,
             advice: &record.advice,
-            settlement,
-            overturned: &record.overturned,
+            settlement: settlement.map(|entry| Ruling::new(&record.asker, entry, operator)),
+            overturned: record
+                .overturned
+                .iter()
+                .map(|entry| Ruling::new(&record.asker, entry, operator))
+                .collect(),
         }
     }
 
@@ -96,17 +153,33 @@ impl<'a> Payload<'a> {
         let options = self
             .options
             .iter()
-            .map(|option| format!("{}: {}", display(&option.label), display(&option.text)))
+            .map(|option| format!("{}: {}", option.label, option.text))
             .collect::<Vec<_>>()
             .join(" | ");
         let recommendation = self
             .advice
             .last()
             .map_or(self.recommendation, |advice| advice.option.as_str());
-        let settlement = self.settlement.or_else(|| self.overturned.last());
+        let settlement = self.settlement.as_ref().or_else(|| self.overturned.last());
+        // A relayed reopen can match the list even after a new settlement.
+        // Pair each reopen with the choice it overturned, so it is not read
+        // as the standing choice shown beside it in CHOICE.
+        let settled_by = settlement.map(|ruling| {
+            let mut attribution = ruling.decider.clone();
+            for entry in self.overturned.iter().rev() {
+                if let Some(who) = &entry.reopener {
+                    attribution.push_str(", reopened by ");
+                    attribution.push_str(who);
+                    attribution.push_str(" (");
+                    attribution.push_str(&entry.settlement.option);
+                    attribution.push(')');
+                }
+            }
+            attribution
+        });
         let limit = settlement
-            .and_then(|settlement| settlement.limit.as_deref())
-            .map(|limit| display(limit).into_owned());
+            .and_then(|ruling| ruling.settlement.limit.as_deref())
+            .map(str::to_owned);
         let state = if self.overturned.is_empty() {
             self.state
         } else if self.settlement.is_some() {
@@ -119,30 +192,28 @@ impl<'a> Payload<'a> {
             Some(state.to_owned()),
             self.holder.map(str::to_owned),
             Some(self.class.to_owned()),
-            Some(display(self.ask).into_owned()),
+            Some(self.ask.to_owned()),
             Some(options),
             Some(recommendation.to_owned()),
-            settlement.map(|settled| settled.seat.clone()),
-            settlement.map(|settled| settled.option.clone()),
+            settled_by,
+            settlement.map(|ruling| ruling.settlement.option.clone()),
             settlement.map(grant),
             limit,
         ];
         if by_chief {
             row.insert(CHIEF_AT, self.chief.map(str::to_owned));
         }
+        for text in row.iter_mut().flatten() {
+            if let Cow::Owned(shown) = display_line(text) {
+                *text = shown;
+            }
+        }
         row
     }
 }
 
-/// Select the rendering of a request result.
-#[derive(Clone, Copy)]
-pub(crate) enum Format {
-    Human,
-    Json,
-}
-
-pub(crate) fn write(result: Result<Outcome, Error>, format: Format) -> ExitCode {
-    let json = matches!(format, Format::Json);
+pub(crate) fn write(result: Result<Outcome, Error>, mode: Mode) -> ExitCode {
+    let json = mode == Mode::Json;
     match result {
         Ok(Outcome::Record(record)) => {
             let payload = Payload::new(&record);
@@ -165,7 +236,11 @@ pub(crate) fn write(result: Result<Outcome, Error>, format: Format) -> ExitCode 
         }
         Err(error) if json => super::error(&error),
         Err(error) => {
-            let _ = writeln!(io::stderr().lock(), "error: {error}");
+            let _ = writeln!(
+                io::stderr().lock(),
+                "error: {}",
+                display_line(&error.to_string())
+            );
             ExitCode::FAILURE
         }
     }
@@ -202,86 +277,92 @@ fn write_detail(out: &mut impl Write, record: &Payload<'_>) -> io::Result<()> {
     writeln!(
         out,
         "request   {}, {}{}",
-        record.id,
+        display_line(record.id),
         record.state,
         if record.blocking { ", blocking" } else { "" }
     )?;
     if let Some(holder) = record.holder {
-        writeln!(out, "holder    {holder}")?;
+        writeln!(out, "holder    {}", display_line(holder))?;
     }
-    writeln!(out, "asker     {}", record.asker)?;
-    writeln!(out, "class     {} ({})", record.class, record.workspace)?;
+    writeln!(out, "asker     {}", display_line(record.asker))?;
+    writeln!(
+        out,
+        "class     {} ({})",
+        display_line(record.class),
+        display_line(record.workspace)
+    )?;
     if record.binds.len() > 1 || matches!(record.binds, [only] if only != record.workspace) {
-        writeln!(out, "binds     {}", record.binds.join(", "))?;
+        writeln!(out, "binds     {}", display_line(&record.binds.join(", ")))?;
     }
-    writeln!(out, "record    {}", record.record)?;
+    writeln!(out, "record    {}", display_line(record.record))?;
     writeln!(
         out,
         "opened    {}, updated {}",
         short_stamp(record.opened_at)?,
         short_stamp(record.updated_at)?
     )?;
-    writeln!(out, "ask       {}", display(record.ask))?;
+    writeln!(out, "ask       {}", display_line(record.ask))?;
     for option in record.options {
         writeln!(
             out,
             "            {}  {}",
-            display(&option.label),
-            display(&option.text)
+            display_line(&option.label),
+            display_line(&option.text)
         )?;
     }
     writeln!(
         out,
         "advice    asker recommends {}",
-        display(record.recommendation)
+        display_line(record.recommendation)
     )?;
     for advice in record.advice {
         writeln!(
             out,
             "advice    {} recommends {} at {}",
-            advice.seat,
-            advice.option,
+            display_line(&advice.seat),
+            display_line(&advice.option),
             short_stamp(advice.at)?
         )?;
         if let Some(note) = &advice.note {
-            writeln!(out, "            {}", display(note))?;
+            writeln!(out, "            {}", display_line(note))?;
         }
     }
-    for settlement in record.overturned {
-        write_settlement(out, "overturned", settlement)?;
+    for ruling in &record.overturned {
+        write_settlement(out, "overturned", ruling)?;
     }
-    if let Some(settlement) = record.settlement {
-        write_settlement(out, "settled", settlement)?;
+    if let Some(ruling) = &record.settlement {
+        write_settlement(out, "settled", ruling)?;
     }
     Ok(())
 }
 
-fn write_settlement(
-    out: &mut impl Write,
-    label: &str,
-    settlement: &RequestSettlement,
-) -> io::Result<()> {
+fn write_settlement(out: &mut impl Write, label: &str, ruling: &Ruling<'_>) -> io::Result<()> {
+    let settlement = ruling.settlement;
     // Detail values start after a ten-column label field. A short label like
     // `settled` pads out to that field with no extra separator, while a full
     // ten-column label like `overturned` still needs one space after it.
     let separator = if label.len() < 10 { "" } else { " " };
     writeln!(
         out,
-        "{label:<10}{separator}{}, by {}{} at {} (grant {})",
-        settlement.option,
-        settlement.seat,
+        "{label:<10}{separator}{}, by {}{} at {} ({})",
+        display_line(&settlement.option),
+        display_line(&ruling.decider),
         if settlement.terminal {
             " (from a terminal)"
         } else {
             ""
         },
         short_stamp(settlement.at)?,
-        grant(settlement)
+        if ruling.is_reported() {
+            "no grant checked".to_owned()
+        } else {
+            format!("grant {}", display_line(&grant(ruling)))
+        }
     )?;
     if let Some(source) = &settlement.source {
         writeln!(out, "source    {}", display_line(source))?;
         if let Some(entered_by) = &settlement.entered_by {
-            writeln!(out, "entered   {entered_by}")?;
+            writeln!(out, "entered   {}", display_line(entered_by))?;
         } else if !settlement.terminal {
             writeln!(out, "entered   none")?;
         }
@@ -295,7 +376,7 @@ fn write_settlement(
         writeln!(
             out,
             "authority {}: {}{}",
-            entry.workspace,
+            display_line(&entry.workspace),
             entry
                 .grant_id
                 .map_or_else(|| "catalog".to_owned(), |id| format!("grant {id}")),
@@ -307,7 +388,18 @@ fn write_settlement(
         )?;
     }
     if let Some(note) = &settlement.note {
-        writeln!(out, "note      {}", display(note))?;
+        writeln!(out, "note      {}", display_line(note))?;
+    }
+    if let Some(reopener) = &ruling.reopener {
+        match settlement.reopened_at {
+            Some(at) => writeln!(
+                out,
+                "reopened  {} at {}",
+                display_line(reopener),
+                short_stamp(at)?
+            )?,
+            None => writeln!(out, "reopened  {}", display_line(reopener))?,
+        }
     }
     Ok(())
 }
@@ -322,20 +414,18 @@ fn write_rows(out: &mut impl Write, records: &[Payload<'_>], by_chief: bool) -> 
         let row: Vec<String> = record
             .row(by_chief)
             .into_iter()
-            .map(|cell| match cell {
-                // A cell of a tab-separated row stays on one line and in one column.
-                Some(cell) => display(&cell).replace('\t', "\\t").replace('\n', "\\n"),
-                None => "-".to_owned(),
-            })
+            .map(|cell| cell.unwrap_or_else(|| "-".to_owned()))
             .collect();
         writeln!(out, "{}", row.join("\t"))?;
     }
     Ok(())
 }
 
-/// `CHIEF`, when present, is never left out: it says whose chat holds the context. `ASK` and
-/// `LIMIT` are cut to fit. While prose would be too narrow to read, the kit leaves out
-/// `OPTIONS`, then `RECOMMEND`, then `GRANT`, then `LIMIT`; `request show` prints all of them.
+/// `CHIEF`, when present, is never left out: it says whose chat holds the context. `ASK`,
+/// `SETTLED BY` and `LIMIT` are cut to fit; `request show` and `--json` print each in full. A
+/// relayed `SETTLED BY` is long, so it is cut rather than leaving `CHOICE` out with it. While
+/// prose would be too narrow to read, the kit leaves out `OPTIONS`, then `RECOMMEND`, then
+/// `GRANT`, then `LIMIT`; `request show` prints all of them.
 fn request_table(records: &[Payload<'_>], by_chief: bool) -> Table {
     let mut columns: Vec<Column> = vec![
         Column::new("ID"),
@@ -345,7 +435,7 @@ fn request_table(records: &[Payload<'_>], by_chief: bool) -> Table {
         Column::new("ASK").truncatable(),
         Column::new("OPTIONS").optional(1),
         Column::new("RECOMMEND").optional(2),
-        Column::new("SETTLED BY"),
+        Column::new("SETTLED BY").truncatable(),
         Column::new("CHOICE"),
         Column::new("GRANT").right().optional(3),
         Column::new("LIMIT").truncatable().optional(4),
@@ -360,7 +450,11 @@ fn request_table(records: &[Payload<'_>], by_chief: bool) -> Table {
     table
 }
 
-fn grant(settlement: &RequestSettlement) -> String {
+fn grant(ruling: &Ruling<'_>) -> String {
+    if ruling.is_reported() {
+        return "none".to_owned();
+    }
+    let settlement = ruling.settlement;
     if settlement.terminal
         || settlement.source.is_some()
         || matches!(settlement.seat.as_str(), "admiral" | "general")

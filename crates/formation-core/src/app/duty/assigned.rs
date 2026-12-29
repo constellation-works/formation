@@ -12,7 +12,7 @@ use super::{Action, PhaseDuty, Scope, digest, parse};
 use crate::app::artifact;
 use crate::app::redact::persisted;
 use crate::composition;
-use crate::runtime::Ctx;
+use crate::runtime::{Ctx, holds_session};
 
 /// A requested phase transition.
 pub struct Change {
@@ -65,7 +65,7 @@ fn refused(message: &str) -> Error {
 
 fn active(state: Option<GroupSeatState>) -> Result<Occupant, Error> {
     let state = state
-        .filter(|candidate| candidate.retired_at.is_none() && candidate.session_id.is_some())
+        .filter(holds_session)
         .ok_or_else(|| refused("a current joined seat is required"))?;
     Ok(Occupant {
         seat: state.name,

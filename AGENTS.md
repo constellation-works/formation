@@ -18,8 +18,9 @@ Keep the template architecture: the CLI maps arguments and outcomes, core apps o
 
 ## Gates
 
-- Complete the four [test evidence fields](.github/pull_request_template.md) in the PR body, or in the change record for direct commits. CI checks the fields on ready PRs. Reviewers check the substance.
-- Start at the public boundary. Extend an existing table for another input to the same invariant. Justify a unit test under STD-04 §R23. Keep sole security and incident guards under §R25. Compare test times on like runners and use no count ceiling.
+- Complete the four [test evidence fields](.github/pull_request_template.md) in the PR body, or the change record for direct commits. CI checks ready PRs. Reviewers check the substance.
+- No task edits `CHANGELOG.md` (STD-09 R20).
+- Start at the public boundary. Extend a table for another input to the same invariant. Justify a unit test under STD-04 §R23. Keep sole security and incident guards under §R25. Compare test times on like runners; use no count ceiling.
 
 - Run the [development gates](docs/development.md) before handoff.
 
@@ -38,13 +39,15 @@ Keep the template architecture: the CLI maps arguments and outcomes, core apps o
 
 | Contract | Code | Usage | Design | Shipped skill |
 | --- | --- | --- | --- | --- |
-| Request routing | `crates/formation-core/src/app/request/rule.rs` | `docs/usage.md` | `docs/design/delegated-authority/2_design.md`; `docs/design/platoon-command/2_design.md` | `plugin/skills/formation/references/mail.md` |
+| Request routing | `crates/formation-core/src/app/request/`; `crates/formation-core/src/app/roster/keeper.rs` | `docs/usage.md` | `docs/design/delegated-authority/2_design.md`; `docs/design/platoon-command/2_design.md` | `plugin/skills/formation/references/mail.md` |
 | Threaded mail | `crates/formation/src/output/mail.rs` | `docs/usage.md` | `docs/design/mail-log/2_design.md` | `plugin/skills/formation/references/mail.md` |
 | Init | `crates/formation-core/src/app/init/`; `crates/formation/src/command/init.rs`; `crates/formation-store/src/repository/scaffold.rs` | `docs/usage.md`; `README.md`; `npm/README.md` | `docs/design/setup/2_design.md`; `docs/design/setup/4_decisions.md` | `—` |
 | Update | `crates/formation-core/src/app/update/mod.rs`; `crates/formation/src/command/update.rs` | `docs/usage.md`; `npm/README.md` | `docs/design/setup/2_design.md`; `docs/design/setup/4_decisions.md` | `—` |
 | Rule catalog | `crates/formation-core/src/app/grant/house.rs`; `crates/formation-core/src/app/grant/binding.rs`; `crates/formation-core/src/app/grant/rule.rs` | `docs/usage.md` | `docs/design/rule-catalog/2_design.md` | `plugin/skills/formation/references/start.md` |
-| Grant list | `crates/formation/src/command/grant/list.rs`; `crates/formation/src/output/grant.rs` | `docs/usage.md` | `docs/design/delegated-authority/2_design.md` | `plugin/skills/formation/references/authority.md` |
+| Grant list | `crates/formation-core/src/app/grant/`; `crates/formation/src/command/grant/list.rs`; `crates/formation/src/output/grant.rs` | `docs/usage.md` | `docs/design/delegated-authority/2_design.md` | `plugin/skills/formation/references/authority.md` |
 | Seat brief | `crates/formation-core/src/app/roster/brief/`; `crates/formation-core/src/app/roster/seat.rs`; `crates/formation-core/src/app/roster/legacy.rs`; `crates/formation/src/output/roster/seat.rs`; `crates/formation-store/src/contract/card.rs`; `crates/formation-store/src/contract/roster.rs`; `crates/formation-store/src/repository/card.rs`; `crates/formation-store/src/repository/roster.rs` | `docs/usage.md` | `docs/design/platoon-command/2_design.md` | `—` |
+| Gates | `Makefile`; `scripts/`; `.github/workflows/ci.yml` | `docs/development.md` | `—` | `—` |
+| Top-level help | `crates/formation/src/cli.rs`; `crates/formation/src/command/mod.rs` | `crates/formation/tests/goldens/help/root.txt` | `—` | `—` |
 
 <!-- canon:begin -->
 <!-- Managed by canon sync; edits inside this block are overwritten. -->

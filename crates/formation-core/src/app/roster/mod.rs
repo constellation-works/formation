@@ -6,13 +6,13 @@ mod close;
 mod group;
 mod handoff;
 pub(crate) mod keeper;
-mod legacy;
+pub(super) mod legacy;
 mod lifecycle;
 mod pickup;
 pub mod plan;
 mod predecessor;
 mod rule;
-mod seat;
+pub(super) mod seat;
 mod staffing;
 #[cfg(test)]
 mod tests;
@@ -26,10 +26,10 @@ use std::collections::{BTreeSet, HashSet};
 
 use crate::Env;
 use crate::runtime;
-use crate::runtime::App;
 use crate::runtime::AuditAction;
 use crate::runtime::Ctx;
 use crate::runtime::RoomAccess;
+use crate::runtime::presence::{SeatStatus, mailbox_statuses};
 
 pub use brief::MAX_INPUT_BYTES;
 pub use catalog::{RankDefinition, UnitDefinition};
@@ -37,6 +37,7 @@ pub use close::{
     CloseEvidenceInput, CloseEvidenceKind, CloseEvidenceReceipt, CloseEvidenceRequest,
     CloseRequest, ClosedGroup, FencePort, PlainCloseRequest, UnusedGroup, host_close_fence,
 };
+pub(in crate::app) use close::{DutyParticipants, duty_gaps};
 pub use formation_store::contract::handoff::HandoffTarget;
 pub use formation_store::contract::roster::PlatoonMode;
 pub use group::{
@@ -58,6 +59,7 @@ pub use seat::{
     SeatDetail, SeatDutyRef, SeatHistoryView, SeatListEntry, SeatListFilter, SeatListing,
     SeatMutation, SeatRetirement, UpdateSeatRequest,
 };
+pub(in crate::app) use staffing::start_holds_seat;
 pub use staffing::{
     ApplyRequest, DutyPin, GroupChangeReport, GroupOpening, OpenRequest, OpeningOutcome,
     PlanApplication, StaffedSeat, Staffing, UpdateChange, UpdateRequest,
@@ -200,7 +202,7 @@ pub struct ViewSeat {
     /// Record.
     pub record: Option<String>,
     /// Joined state, if joined.
-    pub live: Option<crate::app::mail::SeatStatus>,
+    pub live: Option<SeatStatus>,
 }
 
 /// A read-only roster and its joined seats.
@@ -223,7 +225,7 @@ pub struct View {
     /// Planned seats.
     pub seats: Vec<ViewSeat>,
     /// Joined seats absent from the roster.
-    pub not_on_roster: Vec<crate::app::mail::SeatStatus>,
+    pub not_on_roster: Vec<SeatStatus>,
 }
 
 /// The command surface refusing a new assignment; each keeps its own wording.
@@ -253,14 +255,23 @@ impl From<GuardFailure> for cw_base::Error {
     }
 }
 
-struct Roster;
+/// Values still needing the live authority lines are completed above both readers.
+pub(super) enum Dispatch {
+    Ready(Outcome),
+    Show(String),
+    Changed(Box<seat::Change>),
+}
 
-impl App for Roster {
-    type Command = Command;
+/// Live lines supplied by the caller from the same snapshot as the brief.
+pub(super) struct Authority {
+    pub settles: String,
+    pub rule_count: usize,
+}
 
-    type Outcome = Outcome;
+pub(super) struct Roster;
 
-    fn room_access(cmd: &Command) -> RoomAccess<'_> {
+impl Roster {
+    pub(super) fn room_access(cmd: &Command) -> RoomAccess<'_> {
         match cmd {
             Command::CheckPlan(_)
             | Command::ListRanks
@@ -291,7 +302,7 @@ impl App for Roster {
         }
     }
 
-    fn audit(cmd: &Command) -> Option<AuditAction> {
+    pub(super) fn audit(cmd: &Command) -> Option<AuditAction> {
         match cmd {
             Command::CheckPlan(_)
             | Command::ListRanks
@@ -322,7 +333,7 @@ impl App for Roster {
         }
     }
 
-    fn run(ctx: &Ctx<'_>, cmd: Command) -> Result<Outcome, cw_base::Error> {
+    pub(super) fn dispatch(ctx: &Ctx<'_>, cmd: Command) -> Result<Dispatch, cw_base::Error> {
         match cmd {
             Command::CheckPlan(bytes) => check_plan(&bytes).map(Outcome::Plan),
             Command::ListRanks => Ok(Outcome::Ranks(catalog::ranks())),
@@ -366,17 +377,20 @@ impl App for Roster {
                 pickup::start(ctx, request).map(|report| Outcome::Started(Box::new(report)))
             }
             Command::AddSeat(request) => {
-                seat::add(ctx, request).map(|mutation| Outcome::SeatMutated(Box::new(mutation)))
+                return seat::add(ctx, request).map(Box::new).map(Dispatch::Changed);
             }
             Command::ListSeats(filter) => seat::list(ctx, filter).map(Outcome::SeatListed),
             Command::ShowSeat(id) => {
-                seat::show(ctx, &id).map(|detail| Outcome::SeatShown(Box::new(detail)))
+                return Ok(Dispatch::Show(id));
             }
             Command::UpdateSeat(request) => {
-                seat::update(ctx, request).map(|mutation| Outcome::SeatMutated(Box::new(mutation)))
+                return seat::update(ctx, request)
+                    .map(Box::new)
+                    .map(Dispatch::Changed);
             }
             Command::RetireSeat(request) => seat::retire(ctx, request).map(Outcome::SeatRetired),
         }
+        .map(Dispatch::Ready)
     }
 }
 
@@ -433,7 +447,7 @@ pub(crate) fn view_snapshot(
     let stamp = snapshot.roster().application()?;
     let closure = snapshot.closure()?;
     let status = Status::from_closed(closure.is_some());
-    let mut live = crate::app::mail::who::statuses(snapshot.seats().mailboxes()?, now);
+    let mut live = mailbox_statuses(snapshot.seats().mailboxes()?, now);
     live.retain(|seat| seat.name != formation_store::contract::ADMIRAL);
     if status == Status::Closed {
         for seat in &mut live {
@@ -480,6 +494,17 @@ pub(crate) fn view_snapshot(
     })
 }
 
+fn check_not_closed(record: &GroupRecord) -> Result<(), cw_base::Error> {
+    if matches!(record.lifecycle, GroupLifecycle::Closed(_)) {
+        return Err(GuardFailure::Refused(
+            "group_state",
+            format!("group `{}` is closed", record.id),
+        )
+        .into());
+    }
+    Ok(())
+}
+
 fn check_assignable(record: &GroupRecord, kind: AssignableKind) -> Result<(), cw_base::Error> {
     let id = &record.id;
     let message = match (&record.lifecycle, kind) {
@@ -496,7 +521,7 @@ fn check_assignable(record: &GroupRecord, kind: AssignableKind) -> Result<(), cw
             record.revision
         ),
         (GroupLifecycle::Closed(_), AssignableKind::Seat | AssignableKind::Unit) => {
-            format!("group `{id}` is closed")
+            return check_not_closed(record);
         }
         (GroupLifecycle::Closed(_), AssignableKind::Staffing) => format!("group {id} is closed"),
     };
@@ -540,6 +565,22 @@ fn authorize_structural(
         ),
     )
     .into())
+}
+
+/// List what still ties a seat outside the roster to the group.
+pub(super) fn seat_obligations(
+    group: &GroupTx<'_>,
+    seat: &str,
+    now: i64,
+) -> Result<Vec<String>, cw_base::Error> {
+    occupied_obligations(
+        group,
+        &group.roster().seats()?,
+        seat,
+        &HashSet::new(),
+        &retired_set_tx(group)?,
+        now,
+    )
 }
 
 /// List what still ties `seat` to the group. `retiring_seats` leave in the same change, so their
@@ -597,10 +638,12 @@ fn occupied_obligations(
     }
 
     let lease = group.watch().readers(now)?;
-    if lease
-        .reader
-        .as_ref()
-        .is_some_and(|reader| reader.seat == seat && reader.expires_at > now)
+    // The seat's own waiting hook reads only while no other reader does. It ends when the seat
+    // leaves, and nobody can stop it by hand in an idle chat, so it holds nothing up.
+    if let Some(reader) = lease.reader.as_ref()
+        && reader.seat == seat
+        && reader.expires_at > now
+        && !group.hook_waiter().is_waiter(seat, reader.pid, now)?
     {
         blockers.push("active watch reader lease".to_owned());
     }

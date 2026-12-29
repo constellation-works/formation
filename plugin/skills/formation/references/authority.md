@@ -49,8 +49,8 @@ formation request open --class <class> --record <task or pull request> \
 - Give two to four options and one recommendation.
 - `--record` names what the decision is about. If it has no task or pull request, use your own record, or your unit's name if you have none.
 - Add `--blocking` if your work has stopped.
-- Pass `--binds <repo>` when the decision binds any repository besides the `--workspace` target. Without it, the request binds only the target, and settlement checks authority for that repository alone. Once you pass `--binds`, list every repository the decision binds, the target included: `--binds` sets the whole list, so the target is bound only if you name it, and you repeat `--binds <repo>` for each one.
-- A request whose target is `all` binds `all` when you leave `--binds` out. Only the general can settle a request that binds `all`.
+- The target always counts. Use `--workspace <repo>` for the target and repeat `--binds <repo>` for additional repositories. With only `--binds`, the first repository is the target. With neither, it is your first assigned repository or `all` if you have none.
+- Check the target even on an earlier request whose `binds` omit it. A target or binding of `all` requires the general's decision. Only a permitted seat may relay that answer.
 - It goes to your superior. A sergeant's goes to its lieutenant, a lieutenant's to its captain or the colonel, and a captain's or major's to the colonel. The colonel's goes to the general.
 - Keep the affected work on hold and carry on with the rest.
 - `ruling_exists` means this record already has a decision. Read it. If your question still stands, open it again with `--after <request>`.
@@ -68,11 +68,13 @@ Settle it if it binds only named repositories and a checked grant covers every o
 
 ## Record the general's answer
 
-When the general decides a request in your chat:
+Only the opening colonel may relay the general's answer to a `grant` request. For any other class, the seat the general told can record the answer. Use the following command when you may relay it.
 
 ```sh
 formation request settle <id> --option <label> --general --source "<chat and time>" --group <group>
 ```
+
+The record and its mail say `general, relayed by <your seat>`, and `self-entered` if you asked. It stays your report of the general's words. The colonel's log to the general lists these with `request list --relayed`, `grant list --relayed`, `rule list --relayed` (active) and `rule list --relayed --retired` (retired, including retirements a seat recorded).
 
 If the general overturns a decision, run `request reopen <id> --general`. That command takes no `--source`, so put the general's words and where they were said on your record.
 
@@ -85,7 +87,9 @@ formation grant add --to <rank or seat> --class <class> --workspace <repo or all
 formation grant revoke <id> --group <group>
 ```
 
-- Enter a grant only on the general's words, quoted in `--source`.
+- Only the joined opening colonel and the general from a terminal can add, withhold or revoke a grant or load the catalog. The colonel must cite the general's words in `--source` for a grant or withhold.
+- If the general grants authority in another seat's chat, that seat opens a `grant` request. The opening colonel records the answer and cites the request when entering the grant.
+- Ask the general to use a terminal for a grant to the opening colonel or a change that widens its authority, including a change to the winning entry. A refused change leaves records and mail alone.
 - `grant withhold` takes the same flags and removes a default.
 - Day grants end with the group. Never copy one into the house catalog or renew one yourself.
 
@@ -95,5 +99,6 @@ A TOML or JSON file of the general's standing choices: extra classes, withholds 
 
 - The general approves each change to it as a diff. No command edits it.
 - It cannot give authority, change a built-in class or give a class to a rank. If one entry is refused, the whole file is. Report the `code` and go on without it.
-- Loading again replaces everything from the file. Day grants stay.
+- Reloading keeps unchanged withholds under their original writer and leaves day grants alone.
+- Use `formation grant list --history --group <group>` to see who entered and who removed a grant or withhold. Add `--json` for timestamps and the origin of each action. An unknown writer stays unknown. Check current authority with `grant check`.
 - `rule list --seat <seat>` shows the rules that bind a seat. A rule says how to work. It never permits a decision.

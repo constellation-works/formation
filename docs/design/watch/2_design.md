@@ -2,7 +2,7 @@
 title: Formation — Watch set design
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-22
+updated_date: 2026-12-28
 status: Accepted
 feature: watch
 doc_role: design
@@ -49,6 +49,8 @@ formation watch remove release --to <seat>
 
 `add` with a name that exists replaces that watch and keeps its remembered fingerprints. `remove` forgets them. A change takes effect at the reader's next pass, at most ten seconds later, and nothing restarts. Adding or replacing a watch for `general` requires the colonel's rank in the applied roster, as the `to` row says; the general's terminal can still remove such a watch with an explicit `--to general`.
 
+A seat may change another seat's watch, so a change is not silent. The seat that receives the watch and the seat that added it are each mailed one line that names the watch, the change and the seat that made it. The seat making the change gets none, and neither does `general`. Adding the same watch again changes nothing and mails nobody. Neither does removing a paused watch, or any watch after `watch stop`, because nothing was being read.
+
 ### Groups
 
 A watch command acts on one group, selected by the session's seat or `--group`. The set, the lease and the remembered fingerprints live in the group's records in `formation.sqlite3`, so nothing is shared between groups. Three rules follow from that:
@@ -61,7 +63,7 @@ A session from another group, an unbound session and a replaced session are refu
 
 ### The reader
 
-`formation watch run` is the only process that executes probes for a group.
+`formation watch run` is the normal reader for a group. When none is alive, [a waiting Claude hook](#a-waiting-claude-hook-reads) reads instead. Nothing else executes the set's probes.
 
 - **It runs what is due.** Each pass it reads the set, runs every `on` watch whose interval has passed, and mails new items to that watch's recipient. Probes run side by side with the 60-second limit they have today.
 - **It holds a lease.** The reader records its seat, process id and a beat every 15 seconds. A second `formation watch run` finds a live lease and waits as a standby.
@@ -70,7 +72,20 @@ A session from another group, an unbound session and a replaced session are refu
 
 Each lieutenant starts `formation watch run` in the background at the start of a shift. The first one reads and the others stand by, so the set is read for as long as any one of them is alive.
 
-A probe runs in the reader's environment, which may be another seat's shell. A probe that needs a tool or a token the reader lacks fails there, and that shows as `read failed` in the list and in the recipient's mail.
+A probe runs in the reader's environment, which may be another seat's shell. A probe that needs a tool or a token the reader lacks fails there, and that shows as `read failed` in the list. The recipient is mailed when the next read of that watch fails too.
+
+### A waiting Claude hook reads
+
+A Claude chat that has ended its turn keeps a Stop hook waiting for mail, for up to 55 minutes. While no reader is alive, that hook also reads the watches.
+
+- **Who may.** The hook's seat receives or added a watch that is `on`, no `watch stop` mark is set, and no reader or standby is live. These are the seats that get the [stopped-reader line](#a-reader-that-stops), and each may already run `formation watch run`.
+- **Who takes over.** The hook looks when it starts to wait and every 15 seconds after that. It takes the lease in one write transaction, so one hook reads and the others go on waiting for mail. A hook is never a standby.
+- **`watch run` stays the normal reader.** Started while a hook reads, it stands by and takes over when the hook ends.
+- **Mail comes first.** The hook ends when it has mail for its own chat, when its hold runs out, or when the chat closes. It then cancels its probes and gives the lease back. Another waiting hook looks within 15 seconds.
+- **It does not outlive its chat.** The app ends the hook when the chat closes. If it does not, the hook sees that the process that started it is gone, and ends itself. A killed hook's lease runs out after 45 seconds.
+- **It holds no seat back.** `mail leave` and `roster retire` do not count the reader lease of the seat's own waiting hook, because nobody can stop that hook by hand. The hook ends when its seat does.
+
+Reading pauses when nobody waits: every chat is in a turn, or idle for more than 55 minutes. Codex and Antigravity hooks do not wait, so they never read.
 
 ### Seeing what is watched
 
@@ -95,13 +110,13 @@ A reader can end without a `stop`: its session closes, it is killed, or the mach
 watch: nothing has read this room's 4 watches since 03:40Z. Start a reader: formation watch run
 ```
 
-Each seat gets the line once per stoppage. A seat that neither receives nor added a watch gets nothing.
+Each seat gets the line once per stoppage. A seat that neither receives nor added a watch gets nothing. A Claude Stop hook that waits hands over no line, because it [reads the watches itself](#a-waiting-claude-hook-reads).
 
 ### Writing a probe
 
 A probe prints one line per item as `<fingerprint><TAB><text>`. Exit 0 with no output reports a complete empty read. A non-zero exit reports a failed read.
 
-Exit 0 may carry a first line `!formation-watch-partial <warning>` without a tab before one or more usable item lines. The reader delivers new items and one failure notice per episode. A partial read cannot prove absence. `watch list` reports a partial result and `watch check` carries a JSON `warning` with the inspected items. A reader that predates partial results rejects the control line as invalid probe output.
+Exit 0 may carry a first line `!formation-watch-partial <warning>` without a tab before one or more usable item lines. The reader delivers new items and one failure notice per episode, from the second incomplete read in a row. The first one shows only in `watch list`, because many are gone at the next read. A partial read cannot prove absence. `watch list` reports a partial result and `watch check` carries a JSON `warning` with the inspected items. A reader that predates partial results rejects the control line as invalid probe output.
 
 `formation watch check -- <command>` runs the command once under the reader's limits and prints the parsed items, or the line that broke the contract. It hands nothing over and mails nobody, so a seat can test a script before adding it.
 
@@ -110,6 +125,8 @@ Exit 0 may carry a first line `!formation-watch-partial <warning>` without a tab
 Today a fingerprint that was sent once is never sent again. In this design a fingerprint missing from two successful reads in a row is forgotten, and if the item comes back it is mailed as new. A failed or partial read cannot age an unseen fingerprint. A fingerprint seen during a partial read clears its prior absence count. An item that flickers for a single complete read stays quiet.
 
 The cost falls on probes that list only part of a condition, because an unlisted item looks cleared. The shipped attention probe reads the first 20 items, so it changes to read them all.
+
+That probe's fingerprint is Orbit's item ID and the severity. Orbit's own fingerprint also covers the reason and the next command. In group g-27 one item whose suggested command alternated between two texts was mailed eight times.
 
 ### Watch mail is data
 
@@ -130,7 +147,7 @@ A watch's mail carries text from outside the formation: a check's name, an atten
 | Alternative | Why not |
 | --- | --- |
 | Keep one process per seat and let it reread its probes | Each seat must keep its own process alive, and each death is silent. It fixes the first limit only |
-| The hook restarts a dead reader itself | A process spawned from a hook has the app's environment, and nothing yet shows that `gh` and `orbit` probes run there or that the process outlives the hook. [Decided 2](#decided) |
+| The hook starts a separate reader process | It could read past the hook's 55 minutes. But no chat would own it, it could run on after the app is closed, and only `watch stop` would end it. The waiting hook [reads itself](#a-waiting-claude-hook-reads) instead |
 | An OS service per host | Installing one is the operator's act on each machine. Standbys cover a reader's death without it |
 | A file that declares the set, loaded at start | A captain's set is two `add` lines in its brief. It returns when a set outgrows that |
 | Mute for single items in the set | Fingerprints already stop repeats, and `pause` covers a whole watch. The sentry keeps its mute file |
@@ -141,7 +158,7 @@ A watch's mail carries text from outside the formation: a check's name, an atten
 On 2026-11-26 (UTC) the operator approved all three recommendations.
 
 1. **The shape is the set in the room,** one reader with standbys, and `watch list`.
-2. **When no reader is left, the hooks tell the affected seats.** A reader started by a hook is trialled after the first build, and is added only if `gh` and `orbit` probes run in the hook's environment and the process outlives the hook.
+2. **When no reader is left, the hooks tell the affected seats.** A reader started by a hook is trialled after the first build, and is added only if `gh` and `orbit` probes run in the hook's environment and the process outlives the hook. Both trials ran ([evidence](#hook-reader-trials-december-2026)). The operator allowed the change to the Claude hook on 2026-12-27, and the [waiting hook reads](#a-waiting-claude-hook-reads); no separate process is started.
 3. **A cleared fingerprint is forgotten after two clean reads,** and the attention probe changes to read every item.
 
 ## Build
@@ -169,6 +186,13 @@ Each through the built executable, as the watch tests are today.
 | `check` hands nothing over | Run `check`, then the reader. The reader still mails the items |
 | A returning condition is mailed again | Present, absent for two reads, present: mailed twice. Absent for one read: mailed once. Failed reads between do not count |
 | `list` reads true | A golden for the table and one for `--json`, with a live reader, a standby and no reader |
+| A waiting hook reads when nobody else does | Two hooks wait and no reader runs: one reads, and each item is mailed once. Stop it, and the other reads. Kill that one, and a standing-by `watch run` reads. After `watch stop` no hook reads. A seat without a watch never does |
+| A reading hook ends with its seat and its chat | Leave the seat, and end the process that started the hook. Both times the hook and its leases are gone within seconds |
+
+### Hook reader trials, December 2026
+
+- **2026-12-24, headless chat.** Claude Code 2.1.355 as bundled with the desktop app, one Stop hook with `asyncRewake`. `ci-read.sh` and `attention-read.sh` both exited 0 with a login shell's `PATH`. With only the system directories on `PATH`, `gh` and `orbit` were not found. Two children of the hook ran on for their full five minutes after the chat had closed.
+- **2026-12-27, Claude Desktop chat.** The app gave the hook the login shell's full `PATH`. Both probes exited 0, and the attention read matched the same read from a shell line for line. The hook's parent was the chat's own `claude` process. Archiving the chat sent the hook `SIGTERM`, and it ended at once. Quitting the whole app was not tried.
 
 Then one formation day: every captain's watches appear in `watch list` at the start and at the close, and the day's stopped-reader lines are counted.
 

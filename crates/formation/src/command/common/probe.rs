@@ -571,3 +571,47 @@ fn first_non_empty_line(bytes: &[u8]) -> Option<String> {
         .find(|line| !line.trim().is_empty())
         .map(|line| line.trim_end_matches('\r').to_owned())
 }
+
+/// Keep stdin open across a bounded request/response exchange. The guard sweeps
+/// the process group and reaps the server even if it never closes its pipes.
+/// The outer `None` means the child could not be started at all; `Some` carries
+/// the exchange result, which is itself `None` when a started child fails.
+pub(super) fn exchange<T: Send + 'static>(
+    mut command: ProcessCommand,
+    talk: impl FnOnce(std::process::ChildStdin, io::Take<std::process::ChildStdout>) -> Option<T>
+    + Send
+    + 'static,
+) -> Option<Option<T>> {
+    let _signals = SignalGuard::install();
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let input = child.stdin.take();
+    let output = child.stdout.take();
+    let mut guard = ChildGuard::new(child);
+    let (input, output) = (input?, output?.take(MAX_STDOUT_BYTES as u64));
+    let (send, receive) = mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .spawn(move || {
+            let _ = send.send(talk(input, output));
+        })
+        .ok()?;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !stop_requested() && Instant::now() < deadline {
+        match receive.recv_timeout(POLL_SLICE) {
+            Ok(value) => return Some(value),
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+    }
+    guard.terminate_and_reap();
+    Some(None)
+}

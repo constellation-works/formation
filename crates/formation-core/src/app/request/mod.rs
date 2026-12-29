@@ -1,7 +1,9 @@
 //! Room-scoped requests, advice, delegated settlements and routing.
 
+mod carry;
 mod change;
 mod list;
+mod operator;
 mod rule;
 
 use cw_base::Error;
@@ -17,6 +19,7 @@ use crate::runtime::{App, AuditAction, Ctx, RoomAccess, Target};
 pub use formation_store::contract::{
     Request, RequestAdvice, RequestOption, RequestSettlement, RequestState, WorkspaceAuthority,
 };
+pub use rule::{Relay, decider, relay, reopen_relay, reopener};
 
 /// Data supplied when opening a request.
 pub struct Open {
@@ -32,9 +35,9 @@ pub struct Open {
     pub recommendation: String,
     /// Whether this request is holding up work.
     pub blocking: bool,
-    /// Target workspace: `all` or a workspace in the applied roster; absent keeps the asker's own.
+    /// Target workspace. Defaults to the first bind, then the asker's first workspace or `all`.
     pub workspace: Option<String>,
-    /// Workspaces bound by this decision; empty defaults to the target workspace.
+    /// Additional workspaces to bind alongside the target.
     pub binds: Vec<String>,
     /// Option to settle with the caller's own authority, when opening and settling at once.
     pub settle: Option<String>,
@@ -48,6 +51,8 @@ pub struct Filter {
     pub waiting: Option<String>,
     /// Seat whose settlements to show.
     pub settled_by: Option<String>,
+    /// Only decisions a seat recorded as the operator's answer.
+    pub relayed: bool,
     /// Inclusive lower bound on activity time, in RFC 3339.
     pub since: Option<String>,
 }
@@ -164,10 +169,18 @@ impl<'a> App for RequestApp<'a> {
 
     fn run(ctx: &Ctx<'_>, cmd: Command<'a>) -> Result<Outcome, Error> {
         match cmd {
-            Command::Change { change, queue } => {
-                change::run(ctx, change, queue).map(|request| Outcome::Record(Box::new(request)))
-            }
-            Command::Carry(from) => change::carry(ctx, &from).map(Outcome::List),
+            Command::Change { change, queue } => match ctx.target()? {
+                Target::Legacy(_) => Err(runtime::legacy_read_only()),
+                Target::Home(home_group) => {
+                    if operator::is_operator_change(&home_group.caller, &change) {
+                        operator::group_operator_change(ctx, home_group, change, queue)
+                    } else {
+                        change::run_group(ctx, home_group, change, queue)
+                    }
+                    .map(|request| Outcome::Record(Box::new(request)))
+                }
+            },
+            Command::Carry(from) => carry::run(ctx, &from).map(Outcome::List),
             Command::List(filter) => match ctx.target()? {
                 Target::Legacy(_) => {
                     let snapshot = read_snapshot(ctx)?;

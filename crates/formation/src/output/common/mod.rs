@@ -1,6 +1,6 @@
 //! Shared output primitives used by two or more Formation commands.
 
-pub(crate) mod error;
+pub(in crate::output) mod error;
 pub(crate) mod json;
 pub(crate) mod logging;
 pub(crate) mod mode;
@@ -13,9 +13,12 @@ pub(in crate::output) mod time;
 
 use std::io::{self, IsTerminal, Stdout};
 
+pub(crate) use error::clap_usage_error;
 pub(crate) use error::contract_usage_error;
 pub(crate) use error::error;
-pub(crate) use error::failure;
+pub(in crate::output) use error::failure;
+pub(crate) use error::input_failure;
+pub(crate) use error::refusal;
 pub(crate) use logging::init_logging;
 pub(crate) use mode::Mode;
 pub(in crate::output) use stream::stdout_result;

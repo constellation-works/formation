@@ -10,8 +10,8 @@ use formation_store::contract::roster::Rank;
 use formation_store::contract::{
     ArtifactAccess, ArtifactAttribution, ArtifactFileName, ArtifactId, ArtifactRecord,
     ArtifactSource, ArtifactVisibility, CloseGroup, GroupChangeKind, GroupCloseKind, GroupClosure,
-    GroupLifecycle, GroupSeatState, PrivateStatus, RequestState, SeatHistoryEvent, SeatStartState,
-    WatchState, bounded_identifier, rfc3339,
+    GroupLifecycle, GroupSeatState, PrivateStatus, RequestState, SeatHistoryEntry,
+    SeatHistoryEvent, SeatStartState, WatchState, bounded_identifier, rfc3339,
 };
 use formation_store::{GroupSnapshot, HomeStore, SessionId};
 use serde::{Deserialize, Serialize};
@@ -158,6 +158,29 @@ struct Review {
     reports: Vec<HandoffDraft>,
 }
 
+/// Closing duty obligations selected at one group revision, before verifying retained bytes.
+pub(super) struct ClosingDuties {
+    bound: Option<GroupSeatState>,
+    items: Vec<DutyItem>,
+}
+
+enum DutyItem {
+    Gap(Gap),
+    Verified {
+        seat: String,
+        record: Box<ArtifactRecord>,
+    },
+}
+
+/// Which seats duty evidence covers.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) enum DutyParticipants {
+    /// Planned seats and seat rows that have not retired, for starting reminders.
+    StartingCurrentSeats,
+    /// Seats that have participated, for the close review.
+    CloseReview,
+}
+
 pub(super) fn save_evidence(
     ctx: &Ctx<'_>,
     request: CloseEvidenceRequest,
@@ -190,7 +213,7 @@ pub(super) fn save_evidence(
             let bytes = formation_store::scaffold::read_owned(&path, MAX_INVENTORY_BYTES)?
                 .ok_or_else(|| refusal("close inventory file does not exist"))?;
             let inventory: Inventory = serde_json::from_slice(&bytes)
-                .map_err(|_| refusal("inventory file does not have the documented JSON fields"))?;
+                .map_err(|error| refusal(&format!("inventory file: {error}")))?;
             validate_inventory(&inventory, request.revision)?;
             ("close-inventory.json", bytes, CloseEvidenceKind::Inventory)
         }
@@ -269,15 +292,8 @@ pub(super) fn run(ctx: &Ctx<'_>, request: CloseRequest) -> Result<ClosedGroup, E
         .map(|caller| snapshot.session_route(caller))
         .transpose()?
         .flatten();
-    let access = match bound.as_ref() {
-        None => ArtifactAccess::Operator,
-        Some(seat) => ArtifactAccess::VerifiedSeat {
-            group_id: &id,
-            seat_id: &seat.name,
-            occupant_generation: seat.generation,
-            session_id: session.as_ref(),
-        },
-    };
+    let access = reader_access(&id, bound.as_ref(), session.as_ref())
+        .ok_or_else(|| refusal("closing seat changed during verification"))?;
     let colonels = group
         .roster()
         .seats()?
@@ -519,9 +535,18 @@ fn local_review(group: &GroupSnapshot<'_>, actor: &str, now: i64) -> Result<Revi
         || !leases.standbys.is_empty()
         || group.hook_waiter().has_live_waiter(now)?
     {
-        return Err(refusal(
-            "reader, standby or hook waiter leases are still live",
-        ));
+        let detail = match duty_gaps(group, DutyParticipants::CloseReview) {
+            Ok(gaps) => gaps.join("; "),
+            Err(_) => "duty gaps unavailable".to_owned(),
+        };
+        return Err(refusal(&format!(
+            "reader, standby or hook waiter leases are still live{}",
+            if detail.is_empty() {
+                String::new()
+            } else {
+                format!("; {detail}")
+            }
+        )));
     }
     if group
         .seat_starts()?
@@ -584,19 +609,35 @@ fn local_review(group: &GroupSnapshot<'_>, actor: &str, now: i64) -> Result<Revi
     for gap in handoff::coverage(group, &units, &review.reports, true)? {
         review.gaps.push(Gap::new(gap.id, gap.message));
     }
-    duty_evidence(group, &seats, &mut review)?;
+    // Close verifies the bytes of every collected record itself.
+    duty_evidence(group, &seats, &mut review, DutyParticipants::CloseReview)?;
     Ok(review)
 }
 
 fn duty_evidence(
     group: &GroupSnapshot<'_>,
-    seats: &[formation_store::contract::GroupSeatState],
+    seats: &[GroupSeatState],
     review: &mut Review,
+    participants: DutyParticipants,
+) -> Result<(), Error> {
+    collect_duties(group, seats, participants, false, |item| match item {
+        DutyItem::Gap(gap) => review.gaps.push(gap),
+        DutyItem::Verified { record, .. } => review.evidence.push(*record),
+    })
+}
+
+fn collect_duties(
+    group: &GroupSnapshot<'_>,
+    seats: &[GroupSeatState],
+    participants: DutyParticipants,
+    closing_only: bool,
+    mut on_item: impl FnMut(DutyItem),
 ) -> Result<(), Error> {
     let Some(pin) = group.pinned_duty()? else {
-        review
-            .gaps
-            .push(Gap::new("duty-pin", "pinned duties unavailable"));
+        on_item(DutyItem::Gap(Gap::new(
+            "duty-pin",
+            "pinned duties unavailable",
+        )));
         return Ok(());
     };
     if duty::digest(pin.text.as_bytes()) != pin.digest {
@@ -605,12 +646,35 @@ fn duty_evidence(
     let duties = duty::parse(&pin.text).map_err(|_| refusal("pinned duties are unreadable"))?;
     for member in group.roster().seats()? {
         let Some(seat) = seats.iter().find(|seat| seat.name == member.name) else {
+            if participants == DutyParticipants::StartingCurrentSeats && !closing_only {
+                let scope =
+                    duty::Scope::parse(&member.role).ok_or_else(|| refusal("unknown duty rank"))?;
+                for _assignment in duties.assigned(scope).iter().filter(|duty| {
+                    !duty.instructions.is_empty() && matches!(duty.phase, duty::Phase::Starting)
+                }) {
+                    on_item(DutyItem::Gap(Gap::new(
+                        format!("duty/{}/starting", member.name),
+                        format!(
+                            "{} starting duty lacks current verified evidence",
+                            member.name
+                        ),
+                    )));
+                }
+            }
             continue;
         };
+        if participants == DutyParticipants::StartingCurrentSeats && seat.retired_at.is_some() {
+            continue;
+        }
         let history = group.duty_history(&seat.name)?;
-        if seat.session_id.is_none()
+        if participants == DutyParticipants::CloseReview
+            && seat.session_id.is_none()
             && history.is_empty()
-            && group.seats().history(&seat.name)?.is_empty()
+            && group
+                .seats()
+                .history(&seat.name)?
+                .iter()
+                .all(planned_retirement)
         {
             continue;
         }
@@ -628,7 +692,11 @@ fn duty_evidence(
         };
         for assignment in duties.assigned(scope).iter().filter(|duty| {
             !duty.instructions.is_empty()
-                && matches!(duty.phase, duty::Phase::Starting | duty::Phase::Closing)
+                && if closing_only {
+                    matches!(duty.phase, duty::Phase::Closing)
+                } else {
+                    matches!(duty.phase, duty::Phase::Starting | duty::Phase::Closing)
+                }
         }) {
             let phase = assignment.phase.name();
             let latest = history.iter().rev().find(|event| {
@@ -640,19 +708,153 @@ fn duty_evidence(
             let verified = latest
                 .filter(|event| event.action == Action::Verify)
                 .and_then(|event| event.artifact.as_deref());
-            if let Some(key) = verified
-                && let Some(record) = group.artifacts().get(&artifact_id(key)?)?
-            {
-                review.evidence.push(record);
-            } else {
-                review.gaps.push(Gap::new(
+            let record = match verified {
+                Some(key) => group.artifacts().get(&artifact_id(key)?)?,
+                None => None,
+            };
+            match record {
+                Some(record) => on_item(DutyItem::Verified {
+                    seat: seat.name.clone(),
+                    record: Box::new(record),
+                }),
+                None => on_item(DutyItem::Gap(Gap::new(
                     format!("duty/{}/{phase}", seat.name),
                     format!("{} {phase} duty lacks current verified evidence", seat.name),
-                ));
+                ))),
             }
         }
     }
     Ok(())
+}
+
+/// The record left by retiring a seat that never joined. Retiring a seat that has joined, even
+/// after it is unbound, records a later generation.
+fn planned_retirement(event: &SeatHistoryEntry) -> bool {
+    event.event == SeatHistoryEvent::Retire && event.generation == 1
+}
+
+pub(in crate::app) fn duty_gaps(
+    group: &GroupSnapshot<'_>,
+    participants: DutyParticipants,
+) -> Result<Vec<String>, Error> {
+    let mut review = Review {
+        gaps: Vec::new(),
+        evidence: Vec::new(),
+        reports: Vec::new(),
+    };
+    duty_evidence(group, &group.seats().list()?, &mut review, participants)?;
+    Ok(review.gaps.iter().map(describe).collect())
+}
+
+/// Select closing duty gaps and closing artifact records from `group` without opening a second
+/// reader or reading any artifact file. `bound` is the caller's seat at the same revision.
+pub(super) fn select_closing_duties(
+    group: &GroupSnapshot<'_>,
+    seats: &[GroupSeatState],
+    bound: Option<GroupSeatState>,
+) -> Result<ClosingDuties, Error> {
+    let mut items = Vec::new();
+    collect_duties(group, seats, DutyParticipants::CloseReview, true, |item| {
+        items.push(item);
+    })?;
+    Ok(ClosingDuties { bound, items })
+}
+
+/// Verify retained bytes of closing artifacts selected earlier, counting verified evidence only
+/// while its retained bytes still verify for the suspending caller.
+pub(super) fn verify_closing_duties(
+    store: &HomeStore,
+    id: &formation_store::GroupId,
+    session: Option<&SessionId>,
+    duties: ClosingDuties,
+) -> Vec<String> {
+    verify_closing_duties_with(store, id, session, duties, verified_record)
+}
+
+#[cfg(test)]
+pub(super) fn verify_closing_duties_with_hooks(
+    store: &HomeStore,
+    id: &formation_store::GroupId,
+    session: Option<&SessionId>,
+    duties: ClosingDuties,
+    before_verify: &mut dyn FnMut(&ArtifactRecord),
+) -> Vec<String> {
+    verify_closing_duties_with(store, id, session, duties, |store, record, access| {
+        before_verify(record);
+        verified_record(store, record, access)
+    })
+}
+
+fn verify_closing_duties_with<F>(
+    store: &HomeStore,
+    id: &formation_store::GroupId,
+    session: Option<&SessionId>,
+    duties: ClosingDuties,
+    mut verify: F,
+) -> Vec<String>
+where
+    F: FnMut(&HomeStore, &ArtifactRecord, ArtifactAccess<'_>) -> Option<ArtifactRecord>,
+{
+    let Some(access) = reader_access(id, duties.bound.as_ref(), session) else {
+        return vec!["closing duty gaps unavailable".into()];
+    };
+    duties
+        .items
+        .into_iter()
+        .filter_map(|item| match item {
+            DutyItem::Gap(gap) => Some(describe(&gap)),
+            DutyItem::Verified { seat, record } => {
+                verify(store, &record, access).is_none().then(|| {
+                    describe(&Gap::new(
+                        format!("duty/{seat}/closing"),
+                        format!(
+                            "{seat} closing duty evidence {}/{} is unavailable or failed \
+                             integrity checks",
+                            record.group_id, record.artifact_id
+                        ),
+                    ))
+                })
+            }
+        })
+        .collect()
+}
+
+fn reader_access<'a>(
+    id: &'a formation_store::GroupId,
+    bound: Option<&'a GroupSeatState>,
+    session: Option<&'a SessionId>,
+) -> Option<ArtifactAccess<'a>> {
+    match (session, bound) {
+        (None, None) => Some(ArtifactAccess::Operator),
+        (Some(caller), Some(seat))
+            if seat.group_id == *id && seat.session_id.as_ref() == Some(caller) =>
+        {
+            Some(ArtifactAccess::VerifiedSeat {
+                group_id: id,
+                seat_id: &seat.name,
+                occupant_generation: seat.generation,
+                session_id: Some(caller),
+            })
+        }
+        _ => None,
+    }
+}
+
+/// The stored record, when its retained bytes still verify as `record` describes them.
+fn verified_record(
+    store: &HomeStore,
+    record: &ArtifactRecord,
+    access: ArtifactAccess<'_>,
+) -> Option<ArtifactRecord> {
+    store
+        .verify_artifact(&record.group_id, &record.artifact_id, access)
+        .ok()
+        .filter(|result| result.record == *record && result.verified_sha256.is_some())
+        .map(|result| result.record)
+}
+
+fn describe(gap: &Gap) -> String {
+    format!("{} ({})", gap.id, gap.message)
 }
 
 /// Who confirmed that outside writers are quiet, when and for which revision, from the stored
@@ -737,11 +939,9 @@ fn verify_evidence(
         if !seen.insert((record.group_id.to_string(), record.artifact_id.to_string())) {
             continue;
         }
-        match store.verify_artifact(&record.group_id, &record.artifact_id, access) {
-            Ok(result) if result.record == *record && result.verified_sha256.is_some() => {
-                verified.push(result.record);
-            }
-            _ => gaps.push(Gap::new(
+        match verified_record(store, record, access) {
+            Some(record) => verified.push(record),
+            None => gaps.push(Gap::new(
                 format!("evidence/{}/{}", record.group_id, record.artifact_id),
                 "required duty evidence is unavailable or failed integrity checks",
             )),
@@ -818,7 +1018,6 @@ fn close_reason(
     gaps: &[Gap],
     handoffs: &[Handoff],
 ) -> Result<String, Error> {
-    let describe = |gap: &Gap| format!("{} ({})", gap.id, gap.message);
     if let Some(reason) = incomplete {
         if reason.trim().is_empty() || reason.len() > 2048 || handoffs.is_empty() {
             return Err(refusal(

@@ -17,10 +17,11 @@ pub(super) struct Pause {
     to: Option<String>,
 }
 
-pub(super) fn run(env: &Env, args: Pause) -> ExitCode {
+pub(super) fn run(env: &Env, args: Pause, queue: &dyn Fn(&str) -> bool) -> ExitCode {
     let cmd = set::Command::Pause {
         name: args.name,
         to: args.to,
+        queue,
     };
     set::exec(env, cmd, |result| {
         output::watch_set_result(result, output::WatchSetListFormat::Human)

@@ -27,18 +27,25 @@ pub(crate) struct Status {
     json: bool,
 }
 
-pub(crate) fn run(env: Env, global: &GlobalOptions, args: Status) -> ExitCode {
+pub(crate) fn run(
+    env: Env,
+    global: &GlobalOptions,
+    args: Status,
+    codex: &[(&str, std::ffi::OsString)],
+) -> ExitCode {
     let mode = crate::output::resolve_mode(args.json);
-    let target = match contract::resolve_target(&env, global, mode) {
-        Ok(target) => target,
+    let env = match contract::scope_env(env, global, args.seat, mode) {
+        Ok(env) => env,
         Err(code) => return code,
     };
-    let env = env.with_mail_options(target, args.seat);
     let options = status::Options {
         recent: args.recent,
         after_revision: args.after_revision,
     };
     status::exec(&env, options, |result| {
+        if let Ok(status::Outcome::Group(view)) = &result {
+            super::common::codex_hook::check(&env, view.codex, codex);
+        }
         crate::output::status(result, mode, args.full)
     })
 }

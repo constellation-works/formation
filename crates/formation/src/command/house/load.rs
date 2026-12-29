@@ -39,20 +39,23 @@ pub(super) fn run(
     queue: &dyn Fn(&str) -> bool,
 ) -> ExitCode {
     let mode = output::resolve_mode(false);
-    let target = match contract::resolve_target(&env, global, mode) {
-        Ok(target) => target,
+    let env = match contract::scope_env(env, global, args.as_seat, mode) {
+        Ok(env) => env,
         Err(code) => return code,
     };
-    let env = env.with_mail_options(target, args.as_seat);
     match stdin::read_bounded(MAX_BYTES) {
         Ok(bytes) => grant::exec(
             &env,
             grant::Command::Load { bytes, queue },
             |result| match result {
                 Ok(out) => output::grant_write(&out, mode),
-                Err(error) => output::grant_refusal(&error, mode),
+                Err(error) => output::refusal(&error, mode),
             },
         ),
-        Err(error) => output::house_input_failure(&error.into_io(MAX_BYTES, "house catalog"), mode),
+        Err(error) => output::input_failure(
+            "house_input",
+            &error.into_io(MAX_BYTES, "house catalog"),
+            mode,
+        ),
     }
 }

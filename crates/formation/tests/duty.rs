@@ -119,7 +119,11 @@ fn hex_digest(bytes: &[u8]) -> String {
 #[test]
 fn duty_check_accepts_only_global_and_rank_phase_text() {
     let cases: &[Case] = &[
-        ("shipped example", EXAMPLE, Ok(&["global", "colonel"])),
+        (
+            "shipped example",
+            EXAMPLE,
+            Ok(&["global", "colonel", "lieutenant"]),
+        ),
         ("global alone", b"[duty.global]\n", Ok(&["global"])),
         (
             "every rank table",
@@ -514,7 +518,18 @@ fn init_creates_the_duty_example_only_when_missing() {
     assert_eq!(init(&home), json!("unchanged"));
 
     let check = home.json(&["duty", "check", "--json"]);
-    assert_eq!(check["scopes"], json!(["global", "colonel"]));
+    assert_eq!(check["scopes"], json!(["global", "colonel", "lieutenant"]));
+
+    let shown = home.json(&["duty", "show", "lieutenant", "--json"]);
+    let phases = shown["phases"].as_array().unwrap();
+    assert_eq!(phases.len(), 3);
+    for phase in phases {
+        assert_eq!(phase["instructions"][0]["scope"], "global");
+        assert_eq!(phase["instructions"][1]["scope"], "lieutenant");
+    }
+    let during = phases[1]["instructions"][1]["text"].as_str().unwrap();
+    assert!(during.contains("no-drain"));
+    assert!(during.contains("Before ending a turn"));
 
     let edited = b"[duty.global]\nduring = \"Mine.\"\n";
     std::fs::write(home.duty(), edited).unwrap();

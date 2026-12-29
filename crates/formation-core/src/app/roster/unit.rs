@@ -8,33 +8,42 @@
 
 pub(super) mod company;
 pub(super) mod mode;
+mod pickup;
+mod retire;
+mod sync;
 
 use cw_base::{Error, Kind};
 use formation_store::contract::roster::{
     GENERAL, PlanPrivate, PlanUnit, PlatoonMode, PlatoonPlan, Rank, UnitKind,
 };
 use formation_store::contract::{
-    ArtifactId, ArtifactStatus, AuditInput, GroupChangeKind, GroupLifecycle, GroupSeatState,
+    ArtifactId, ArtifactStatus, AuditInput, GroupChangeKind, GroupSeatState,
     GroupUnitPrivateRecord, GroupUnitRecord, GroupUpdate, NewGroupUnit, NewGroupUnitPrivate,
     NewSeatStart, PinnedDuty, PrivateStatus, RequestState, RetireGroupUnit, SeatStart,
-    SeatStartState, UpdateGroupUnit, UpdateGroupUnitPrivate, rfc3339,
+    UpdateGroupUnit, UpdateGroupUnitPrivate, rfc3339,
 };
-use formation_store::{GroupId, GroupSnapshot, GroupTx, HomeStore, RosterSeat};
+use formation_store::{GroupId, GroupSnapshot, GroupTx, HomeStore, HomeTx, RosterSeat, SessionId};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::time::Instant;
 
+use self::pickup::validate_pickup_text;
 use super::catalog;
 use super::plan::{self, ExpandedPlan, ExpandedPrivate, ExpandedUnit};
 use super::seat::guard_start_in_flight;
-use super::staffing::DutyPin;
+use super::staffing::{DutyPin, start_action, start_view};
 use super::{
-    AssignableKind, authorize_structural, check_assignable, occupied_obligations, retired_set_tx,
-    validate_optional_text, validate_seat_id, validate_unit_id,
+    AssignableKind, authorize_structural, check_assignable, check_not_closed, occupied_obligations,
+    retired_set_tx, validate_optional_text, validate_seat_id, validate_unit_id,
 };
 use crate::app::duty;
 use crate::composition;
 use crate::runtime::{self, Ctx};
+
+pub(super) use retire::retire;
+pub(super) use sync::{
+    guard_retained_commanders, seed_units_from_expanded, sync_units_from_expanded, unit_diff_ids,
+};
 
 /// How these commands name themselves when they refuse a group target.
 const HOME_GROUP: &str = "unit commands";
@@ -47,9 +56,6 @@ const UNIT_ID_RESERVED: &str = "and cannot be used for a deployed instance";
 
 /// Who may change units, as the refusal words it.
 pub(super) const STRUCTURAL_RULE: &str = "only the colonel or the general changes units";
-
-// Marks a comma kept inside a coordinated list; no pickup word can equal it.
-const LIST_COMMA: &str = ",";
 
 /// Unit kinds managed directly by `unit add` and `unit retire`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -356,23 +362,46 @@ impl From<Failure> for Error {
     }
 }
 
-struct PlatoonPlanEntry<'a> {
-    unit_id: &'a str,
-    parent_id: &'a str,
-    repo: &'a str,
-    provider: &'a str,
+/// The validated flags of `unit add platoon`.
+struct PlatoonInput {
     mode: PlatoonMode,
-    lt_seat: &'a str,
-    model: Option<&'a str>,
-    effort: Option<&'a str>,
-    initial_squad: Option<&'a (String, String)>,
-    revision: u64,
+    provider: String,
+    repo: String,
+    scopes: Vec<String>,
 }
 
-enum PickupToken {
-    Word(String),
-    Comma,
-    Boundary,
+/// The validated flags of `unit add squad`.
+struct SquadInput {
+    parent_id: String,
+    reason: String,
+    exit_condition: String,
+    scopes: Vec<String>,
+}
+
+/// A `unit add` inside its home transaction, after the group and authority checks.
+struct UnitAddScope<'a> {
+    group: GroupTx<'a>,
+    revision: u64,
+    actor: String,
+    roster: Vec<RosterSeat>,
+    units: Vec<GroupUnitRecord>,
+    all_privates: Vec<GroupUnitPrivateRecord>,
+}
+
+/// Where a new platoon sits under its battalion or company.
+struct PlatoonPlacement<'a> {
+    parent: &'a GroupUnitRecord,
+    superior: &'a str,
+    via: String,
+    lt_seat: String,
+}
+
+/// The platoon a new squad reinforces.
+struct SquadPlatoon<'a> {
+    unit: &'a GroupUnitRecord,
+    lt_seat: &'a str,
+    provider: &'a str,
+    via: String,
 }
 
 /// Add a repository platoon or reinforce a platoon with a feature squad.
@@ -381,827 +410,6 @@ pub(super) fn add(ctx: &Ctx<'_>, request: AddUnitRequest) -> Result<UnitAddition
         UnitManageKind::Platoon => add_platoon(ctx, request),
         UnitManageKind::Squad => add_squad(ctx, request),
     }
-}
-
-/// Permanently retire an active platoon or squad after confirming pickup and non-abandonment.
-pub(super) fn retire(ctx: &Ctx<'_>, request: RetireUnitRequest) -> Result<UnitRetirement, Error> {
-    validate_unit_id(&request.id, UNIT_ID_RESERVED)?;
-    validate_optional_text(request.reason.as_deref(), "reason")?;
-
-    let (store, group_id) = composition::resolve_home_group(ctx.env, HOME_GROUP)?;
-    let session = composition::known_session(ctx.env)?;
-    let now = (ctx.clock)();
-    let at = now.unix_timestamp();
-    let start = Instant::now();
-
-    if !request.confirm {
-        let snapshot = store.read_compat()?;
-        let group = snapshot.group(&group_id)?;
-        let record = group.record();
-        if matches!(record.lifecycle, GroupLifecycle::Closed(_)) {
-            return Err(
-                Failure::Refused("group_state", format!("group `{group_id}` is closed")).into(),
-            );
-        }
-        let roster = group.roster().seats()?;
-        let _ = authorize_structural(
-            session.as_ref(),
-            |sess| snapshot.session_route(sess),
-            &group_id,
-            &roster,
-            STRUCTURAL_RULE,
-        )?;
-        let units = snapshot_units(&group)?;
-        let target = find_unit(&units, &request.id, group_id.as_str())?;
-        check_unit_kind(target, request.kind)?;
-        if target.retired_at.is_some() {
-            return Err(Failure::Refused(
-                "unit_retired",
-                format!(
-                    "unit `{}` is already retired in group `{group_id}`",
-                    target.unit_id
-                ),
-            )
-            .into());
-        }
-        return Err(Failure::Refused(
-            "confirmation_required",
-            format!(
-                "retiring {} `{}` in group `{group_id}` is permanent and reserves its ID against \
-                 reuse; pass --confirm with pickup details to retire",
-                request.kind.as_str(),
-                target.unit_id
-            ),
-        )
-        .into());
-    }
-
-    let claims = validate_pickup_text(request.claims.as_deref(), "claims", false)?;
-    let worktree = validate_pickup_text(request.worktree.as_deref(), "worktree", false)?;
-    let helper_results =
-        validate_pickup_text(request.helper_results.as_deref(), "helper-results", false)?;
-    let evidence = validate_pickup_evidence(&request.evidence)?;
-
-    store.write(|tx| {
-        let record = tx
-            .groups()
-            .get(&group_id)?
-            .ok_or_else(|| Failure::GroupNotFound(group_id.to_string()))?;
-        if matches!(record.lifecycle, GroupLifecycle::Closed(_)) {
-            return Err(
-                Failure::Refused("group_state", format!("group `{group_id}` is closed")).into(),
-            );
-        }
-        let group = tx.group(&group_id)?;
-        let roster = group.roster().seats()?;
-        let actor = authorize_structural(
-            session.as_ref(),
-            |sess| tx.session_route(sess),
-            &group_id,
-            &roster,
-            STRUCTURAL_RULE,
-        )?;
-        seed_units_from_plan_tx(&group, at)?;
-        let units = group.units()?;
-        let target = find_unit(&units, &request.id, group_id.as_str())?.clone();
-        check_unit_kind(&target, request.kind)?;
-        if target.retired_at.is_some() {
-            return Err(Failure::Refused(
-                "unit_retired",
-                format!(
-                    "unit `{}` is already retired in group `{group_id}`",
-                    target.unit_id
-                ),
-            )
-            .into());
-        }
-
-        mode::guard_pending(
-            &group,
-            target
-                .parent_id
-                .as_deref()
-                .filter(|_| target.kind == UnitKind::Squad)
-                .unwrap_or(&target.unit_id),
-        )?;
-        verify_artifact_evidence(&group, &evidence)?;
-
-        let (retiring_units, default_owner) = plan_retirement(&units, &target, group_id.as_str())?;
-        let retiring_seat_names: Vec<String> = retiring_units
-            .iter()
-            .filter_map(|unit| unit.commander_seat.clone())
-            .collect();
-        let retiring_seat_set: HashSet<&str> =
-            retiring_seat_names.iter().map(String::as_str).collect();
-        let retired_seats_before = retired_set_tx(&group)?;
-
-        let pickup_owner = resolve_pickup_owner(
-            request.pickup_by.as_deref(),
-            default_owner.as_deref(),
-            &roster,
-            &retired_seats_before,
-            &retiring_seat_set,
-        )?;
-
-        let mut active_privates = Vec::new();
-        for unit in &retiring_units {
-            for helper in group.unit_privates(Some(&unit.unit_id))? {
-                if helper.status == PrivateStatus::Active {
-                    active_privates.push(helper.private_id);
-                }
-            }
-        }
-        if !active_privates.is_empty() && is_empty_helper_pickup(&helper_results) {
-            return Err(Failure::Refused(
-                "retirement_abandonment",
-                format!(
-                    "cannot retire {} `{}` without picking up active private helper results ({}); \
-                     pass verified --helper-results describing what was collected",
-                    request.kind.as_str(),
-                    target.unit_id,
-                    active_privates.join(", ")
-                ),
-            )
-            .into());
-        }
-
-        for seat_name in &retiring_seat_names {
-            guard_start_in_flight(&store, &group, seat_name)?;
-            let obligations = occupied_obligations(
-                &group,
-                &roster,
-                seat_name,
-                &retiring_seat_set,
-                &retired_seats_before,
-                at,
-            )?;
-            if !obligations.is_empty() {
-                return Err(Failure::Refused(
-                    "seat_obligations",
-                    format!(
-                        "cannot retire {} `{}` while obligations remain on seat `{seat_name}`: {}",
-                        request.kind.as_str(),
-                        target.unit_id,
-                        obligations.join("; ")
-                    ),
-                )
-                .into());
-            }
-        }
-
-        let mut affected: Vec<String> = retiring_units
-            .iter()
-            .map(|unit| unit.unit_id.clone())
-            .chain(retiring_seat_names.iter().cloned())
-            .collect();
-        affected.sort_unstable();
-        affected.dedup();
-        let reason_text = request.reason.as_deref().unwrap_or("unit retire");
-        let updated = tx.groups().update(
-            &group_id,
-            &GroupUpdate {
-                expected_revision: record.revision,
-                kind: GroupChangeKind::Update,
-                title: None,
-                actor: Some(&actor),
-                reason: reason_text,
-                at,
-                affected_ids: &affected,
-                evidence_refs: &evidence,
-            },
-        )?;
-
-        let group = tx.group(&group_id)?;
-        let mut reconciled_privates = Vec::new();
-        let mut sessions_released = 0usize;
-        let mut retired_unit_ids = Vec::with_capacity(retiring_units.len());
-        let mut retired_seat_ids = Vec::with_capacity(retiring_seat_names.len());
-
-        for unit in &retiring_units {
-            let reconciled = group.retire_unit(&RetireGroupUnit {
-                unit_id: &unit.unit_id,
-                retired_at: at,
-                retired_by: &actor,
-                retire_reason: request.reason.as_deref(),
-                pickup_claims: &claims,
-                pickup_evidence: &evidence,
-                pickup_worktree: &worktree,
-                pickup_helper_results: &helper_results,
-                pickup_owner: &pickup_owner,
-            })?;
-            reconciled_privates.extend(reconciled);
-            retired_unit_ids.push(unit.unit_id.clone());
-
-            if let Some(seat_name) = unit.commander_seat.as_deref() {
-                let state = group.seats().get(seat_name)?;
-                match state {
-                    Some(existing) if existing.retired_at.is_some() => {}
-                    Some(existing) => {
-                        if existing.session_id.is_some() {
-                            sessions_released += 1;
-                        }
-                        let _ = group.seats().retire(seat_name, existing.generation, at)?;
-                    }
-                    None => {
-                        let _ = group.seats().retire_planned(seat_name, at)?;
-                    }
-                }
-                group.drop_planned_starts(&[seat_name.to_owned()])?;
-                group.invalidate_start_assignments(&[seat_name.to_owned()])?;
-                retired_seat_ids.push(seat_name.to_owned());
-            }
-        }
-
-        remove_units_from_plan_tx(&group, &retired_unit_ids, updated.revision)?;
-
-        runtime::record_group_transaction(
-            ctx,
-            &group,
-            runtime::AuditAction::new(
-                "unit retire",
-                [
-                    ("kind", AuditInput::Redacted),
-                    ("confirm", AuditInput::Flag(true)),
-                ],
-            ),
-            runtime::AuditCaller {
-                seat: &actor,
-                terminal: session.is_none(),
-            },
-            &target.unit_id,
-            now,
-            start,
-        )?;
-
-        Ok(UnitRetirement {
-            group: group_id.to_string(),
-            revision: updated.revision,
-            unit: target.unit_id,
-            kind: target.kind.as_str().to_owned(),
-            parent: target.parent_id.unwrap_or_default(),
-            retired_units: retired_unit_ids,
-            retired_seats: retired_seat_ids,
-            reconciled_privates,
-            retired_at: rfc3339(at).unwrap_or_default(),
-            retired_by: actor,
-            reason: request.reason,
-            pickup: UnitPickupRecord {
-                owner: pickup_owner,
-                claims,
-                evidence,
-                worktree,
-                helper_results,
-            },
-            sessions_released,
-            artifacts_preserved: true,
-            history_preserved: true,
-            grants_authority: false,
-            grants_routes: false,
-        })
-    })
-}
-
-/// Seed `group_unit` and `group_unit_private` from an expanded opening plan inside a group write
-/// transaction. Safe to call on group opening or lazily on first unit write.
-pub(super) fn seed_units_from_expanded(
-    group: &GroupTx<'_>,
-    expanded: &ExpandedPlan,
-    at: i64,
-    actor: Option<&str>,
-) -> Result<(), Error> {
-    let existing: HashSet<String> = group
-        .units()?
-        .into_iter()
-        .map(|unit| unit.unit_id)
-        .collect();
-    let existing_privates: HashSet<String> = group
-        .unit_privates(None)?
-        .into_iter()
-        .map(|helper| helper.private_id)
-        .collect();
-    let repo_by_unit = repo_map(expanded);
-
-    for unit in &expanded.units {
-        if existing.contains(&unit.id) {
-            continue;
-        }
-        let repo = resolved_unit_repo(unit, &repo_by_unit);
-        group.insert_unit(&NewGroupUnit {
-            unit_id: &unit.id,
-            kind: unit.kind,
-            parent_id: unit.parent.as_deref(),
-            commander_seat: unit.commander_seat.as_deref(),
-            repo,
-            provider: unit.provider.as_deref(),
-            mode: unit.mode,
-            scopes: &[],
-            worktree: None,
-            reason: None,
-            exit_condition: None,
-            via_seat: None,
-            request_id: None,
-            temporary: false,
-            created_at: at,
-            created_by: actor,
-        })?;
-    }
-
-    for unit in &expanded.units {
-        for helper in &unit.privates {
-            if existing_privates.contains(&helper.id) {
-                continue;
-            }
-            group.insert_unit_private(&NewGroupUnitPrivate {
-                private_id: &helper.id,
-                squad_id: &helper.squad,
-                platoon_id: &helper.platoon,
-                reports_to: &helper.reports_to,
-                provider: &helper.provider,
-                model: helper.model.as_deref(),
-                effort: helper.effort.as_deref(),
-                created_at: at,
-            })?;
-        }
-    }
-    Ok(())
-}
-
-/// Return unit and private helper IDs whose plan-owned fields changed between two plans.
-pub(super) fn unit_diff_ids(previous: &ExpandedPlan, proposed: &ExpandedPlan) -> Vec<String> {
-    let prev_repos = repo_map(previous);
-    let prop_repos = repo_map(proposed);
-    let prev_units: BTreeMap<&str, &ExpandedUnit> = previous
-        .units
-        .iter()
-        .map(|unit| (unit.id.as_str(), unit))
-        .collect();
-    let prop_units: BTreeMap<&str, &ExpandedUnit> = proposed
-        .units
-        .iter()
-        .map(|unit| (unit.id.as_str(), unit))
-        .collect();
-    let mut changed = BTreeSet::new();
-
-    for (id, next) in &prop_units {
-        let next_key = (
-            next.kind,
-            next.parent.as_deref(),
-            next.commander_seat.as_deref(),
-            resolved_unit_repo(next, &prop_repos),
-            next.provider.as_deref(),
-            next.mode,
-        );
-        match prev_units.get(id) {
-            None => {
-                changed.insert((*id).to_owned());
-            }
-            Some(old) => {
-                let old_key = (
-                    old.kind,
-                    old.parent.as_deref(),
-                    old.commander_seat.as_deref(),
-                    resolved_unit_repo(old, &prev_repos),
-                    old.provider.as_deref(),
-                    old.mode,
-                );
-                if old_key != next_key {
-                    changed.insert((*id).to_owned());
-                }
-            }
-        }
-    }
-    for id in prev_units.keys() {
-        if !prop_units.contains_key(id) {
-            changed.insert((*id).to_owned());
-        }
-    }
-
-    let prev_privates: BTreeMap<&str, &ExpandedPrivate> = previous
-        .units
-        .iter()
-        .flat_map(|unit| unit.privates.iter())
-        .map(|helper| (helper.id.as_str(), helper))
-        .collect();
-    let prop_privates: BTreeMap<&str, &ExpandedPrivate> = proposed
-        .units
-        .iter()
-        .flat_map(|unit| unit.privates.iter())
-        .map(|helper| (helper.id.as_str(), helper))
-        .collect();
-
-    for (id, next) in &prop_privates {
-        match prev_privates.get(id) {
-            None => {
-                changed.insert((*id).to_owned());
-            }
-            Some(old) if old != next => {
-                changed.insert((*id).to_owned());
-            }
-            Some(_) => {}
-        }
-    }
-    for id in prev_privates.keys() {
-        if !prop_privates.contains_key(id) {
-            changed.insert((*id).to_owned());
-        }
-    }
-
-    changed.into_iter().collect()
-}
-
-fn active_commanders_in_proposed<'a>(
-    proposed: &'a ExpandedPlan,
-    existing_units: &BTreeMap<&str, &GroupUnitRecord>,
-) -> BTreeMap<&'a str, &'a str> {
-    let mut commanders = BTreeMap::new();
-    for unit in &proposed.units {
-        if existing_units
-            .get(unit.id.as_str())
-            .is_some_and(|row| row.retired_at.is_some())
-        {
-            continue;
-        }
-        if let Some(seat) = unit.commander_seat.as_deref() {
-            commanders.entry(seat).or_insert(unit.id.as_str());
-        }
-    }
-    commanders
-}
-
-fn retained_commander_error(retained_unit: &str, seat: &str, target_unit: &str) -> Failure {
-    Failure::Refused(
-        "membership_lifecycle",
-        format!(
-            "cannot move commander {seat} from unit {retained_unit} to unit {target_unit}: \
-             {retained_unit} must be retained because a child unit, private helper, or seat \
-             history still references it; choose a different commander for {target_unit}"
-        ),
-    )
-}
-
-/// Refuse a plan that assigns an active unit's commander seat to a seat still held by an active
-/// unit that stays retained in `group_unit` outside the proposed plan — either because
-/// `delete_planned_unit` would retain it during this apply or because an earlier apply retained it
-/// without removing its row.
-pub(super) fn guard_retained_commanders(
-    previous: &ExpandedPlan,
-    proposed: &ExpandedPlan,
-    existing_units: &[GroupUnitRecord],
-    existing_privates: &[GroupUnitPrivateRecord],
-    has_seat_row: impl Fn(&str) -> bool,
-) -> Result<(), Error> {
-    if existing_units.is_empty() {
-        return Ok(());
-    }
-    let units_by_id: BTreeMap<&str, &GroupUnitRecord> = existing_units
-        .iter()
-        .map(|unit| (unit.unit_id.as_str(), unit))
-        .collect();
-    let proposed_active_commanders = active_commanders_in_proposed(proposed, &units_by_id);
-    if proposed_active_commanders.is_empty() {
-        return Ok(());
-    }
-    let prev_unit_ids: HashSet<&str> = previous.units.iter().map(|unit| unit.id.as_str()).collect();
-    let prop_units: BTreeMap<&str, &ExpandedUnit> = proposed
-        .units
-        .iter()
-        .map(|unit| (unit.id.as_str(), unit))
-        .collect();
-
-    let removing_unit_ids: BTreeSet<&str> = prev_unit_ids
-        .into_iter()
-        .filter(|id| {
-            !prop_units.contains_key(id)
-                && units_by_id
-                    .get(id)
-                    .is_some_and(|row| row.retired_at.is_none())
-        })
-        .collect();
-
-    // Track units that remain in `group_unit` after `sync_units_from_expanded` Steps 1-3:
-    // anything not being removed (retired, kept in proposed, or previously retained/out-of-plan),
-    // plus removing units blocked by a `group_seat` row or a non-active (reconciled) private.
-    let mut retained: HashSet<&str> = existing_units
-        .iter()
-        .map(|unit| unit.unit_id.as_str())
-        .filter(|id| !removing_unit_ids.contains(id))
-        .collect();
-    if !removing_unit_ids.is_empty() {
-        let mut parent_of: BTreeMap<&str, &str> = BTreeMap::new();
-        for unit in existing_units {
-            // Step 1 updates `parent_id` on active units kept in the proposed plan; retired,
-            // out-of-plan, and removed units keep their stored `parent_id`.
-            let effective_parent = if unit.retired_at.is_none() {
-                match prop_units.get(unit.unit_id.as_str()) {
-                    Some(next) => next.parent.as_deref(),
-                    None => unit.parent_id.as_deref(),
-                }
-            } else {
-                unit.parent_id.as_deref()
-            };
-            if let Some(parent_id) = effective_parent
-                && removing_unit_ids.contains(parent_id)
-            {
-                parent_of.insert(unit.unit_id.as_str(), parent_id);
-            }
-        }
-
-        let mut queue: Vec<&str> = retained.iter().copied().collect();
-        for id in &removing_unit_ids {
-            let Some(unit) = units_by_id.get(id) else {
-                continue;
-            };
-            if unit.commander_seat.as_deref().is_some_and(&has_seat_row) && retained.insert(id) {
-                queue.push(id);
-            }
-        }
-        for helper in existing_privates {
-            if helper.status != PrivateStatus::Active
-                && removing_unit_ids.contains(helper.squad_id.as_str())
-                && retained.insert(helper.squad_id.as_str())
-            {
-                queue.push(helper.squad_id.as_str());
-            }
-        }
-        // Propagate retention upward along effective parent pointers.
-        while let Some(child_id) = queue.pop() {
-            if let Some(&parent_id) = parent_of.get(child_id)
-                && retained.insert(parent_id)
-            {
-                queue.push(parent_id);
-            }
-        }
-    }
-
-    for (&unit_id, &unit) in &units_by_id {
-        if unit.retired_at.is_some()
-            || prop_units.contains_key(unit_id)
-            || !retained.contains(unit_id)
-        {
-            continue;
-        }
-        if let Some(seat) = unit.commander_seat.as_deref()
-            && let Some(&target_unit) = proposed_active_commanders.get(seat)
-        {
-            return Err(retained_commander_error(unit_id, seat, target_unit).into());
-        }
-    }
-    Ok(())
-}
-
-/// Reconcile `group_unit` and `group_unit_private` against an applied plan change.
-///
-/// Inserts newly added units and privates, updates plan-owned fields on active units and active
-/// privates, and deletes unjoined active units and active privates removed from the plan. Retired
-/// units (`retired_at IS NOT NULL`) and reconciled privates (`status = 'reconciled'`) are always
-/// preserved untouched.
-pub(super) fn sync_units_from_expanded(
-    group: &GroupTx<'_>,
-    previous: &ExpandedPlan,
-    proposed: &ExpandedPlan,
-    at: i64,
-    actor: Option<&str>,
-) -> Result<(), Error> {
-    let existing_units: BTreeMap<String, GroupUnitRecord> = group
-        .units()?
-        .into_iter()
-        .map(|unit| (unit.unit_id.clone(), unit))
-        .collect();
-    let existing_privates: BTreeMap<String, GroupUnitPrivateRecord> = group
-        .unit_privates(None)?
-        .into_iter()
-        .map(|helper| (helper.private_id.clone(), helper))
-        .collect();
-    let units_by_id: BTreeMap<&str, &GroupUnitRecord> = existing_units
-        .iter()
-        .map(|(id, unit)| (id.as_str(), unit))
-        .collect();
-    let proposed_active_commanders = active_commanders_in_proposed(proposed, &units_by_id);
-    let repo_by_unit = repo_map(proposed);
-
-    let prev_unit_ids: HashSet<&str> = previous.units.iter().map(|unit| unit.id.as_str()).collect();
-    let prop_unit_ids: HashSet<&str> = proposed.units.iter().map(|unit| unit.id.as_str()).collect();
-    let prev_private_ids: HashSet<&str> = previous
-        .units
-        .iter()
-        .flat_map(|unit| unit.privates.iter())
-        .map(|helper| helper.id.as_str())
-        .collect();
-    let prop_private_squads: BTreeMap<&str, &str> = proposed
-        .units
-        .iter()
-        .flat_map(|unit| unit.privates.iter())
-        .map(|helper| (helper.id.as_str(), helper.squad.as_str()))
-        .collect();
-
-    let removing_unit_ids: HashSet<&str> = prev_unit_ids
-        .difference(&prop_unit_ids)
-        .copied()
-        .filter(|id| {
-            existing_units
-                .get(*id)
-                .is_some_and(|row| row.retired_at.is_none())
-        })
-        .collect();
-
-    for existing in existing_units
-        .values()
-        .filter(|unit| unit.retired_at.is_none())
-    {
-        let proposed_unit = proposed
-            .units
-            .iter()
-            .find(|unit| unit.id == existing.unit_id);
-        if proposed_unit.is_none_or(|unit| {
-            unit.mode != existing.mode
-                || unit.commander_seat != existing.commander_seat
-                || unit.parent != existing.parent_id
-        }) {
-            let platoon = existing
-                .parent_id
-                .as_deref()
-                .filter(|_| existing.kind == UnitKind::Squad)
-                .unwrap_or(&existing.unit_id);
-            mode::guard_pending(group, platoon)?;
-        }
-    }
-    // 1. Insert new units and update changed plan-owned fields on active units.
-    for unit in &proposed.units {
-        let repo = resolved_unit_repo(unit, &repo_by_unit);
-        match existing_units.get(&unit.id) {
-            None => {
-                group.insert_unit(&NewGroupUnit {
-                    unit_id: &unit.id,
-                    kind: unit.kind,
-                    parent_id: unit.parent.as_deref(),
-                    commander_seat: unit.commander_seat.as_deref(),
-                    repo,
-                    provider: unit.provider.as_deref(),
-                    mode: unit.mode,
-                    scopes: &[],
-                    worktree: None,
-                    reason: None,
-                    exit_condition: None,
-                    via_seat: None,
-                    request_id: None,
-                    temporary: false,
-                    created_at: at,
-                    created_by: actor,
-                })?;
-            }
-            Some(existing) if existing.retired_at.is_some() => continue,
-            Some(existing) => {
-                let changed = existing.kind != unit.kind
-                    || existing.parent_id.as_deref() != unit.parent.as_deref()
-                    || existing.commander_seat.as_deref() != unit.commander_seat.as_deref()
-                    || existing.repo.as_deref() != repo
-                    || existing.provider.as_deref() != unit.provider.as_deref()
-                    || existing.mode != unit.mode;
-                if changed {
-                    let _ = group.update_unit(&UpdateGroupUnit {
-                        unit_id: &unit.id,
-                        kind: unit.kind,
-                        parent_id: unit.parent.as_deref(),
-                        commander_seat: unit.commander_seat.as_deref(),
-                        repo,
-                        provider: unit.provider.as_deref(),
-                        mode: unit.mode,
-                    })?;
-                }
-            }
-        }
-    }
-
-    // 2. Delete active privates removed from the plan, belonging to removed active squads, or
-    // moved from a removed active squad to a retired squad (which Step 3 will not reactivate)
-    // before deleting units so foreign keys stay satisfied. Reconciled privates are preserved.
-    for helper in existing_privates.values() {
-        if helper.status != PrivateStatus::Active {
-            continue;
-        }
-        let id = helper.private_id.as_str();
-        let moved_to_retired = prop_private_squads.get(id).is_some_and(|squad| {
-            existing_units
-                .get(*squad)
-                .is_some_and(|row| row.retired_at.is_some())
-        });
-        if prop_private_squads.contains_key(id)
-            && !(moved_to_retired && removing_unit_ids.contains(helper.squad_id.as_str()))
-        {
-            continue;
-        }
-        if prev_private_ids.contains(id) || removing_unit_ids.contains(helper.squad_id.as_str()) {
-            let _ = group.delete_active_unit_private(id)?;
-        }
-    }
-
-    // 3. Insert new privates and update changed plan-owned fields on active privates.
-    // Reconciled privates and retired squads are never overwritten or reactivated.
-    for unit in &proposed.units {
-        for helper in &unit.privates {
-            if existing_units
-                .get(&helper.squad)
-                .is_some_and(|squad| squad.retired_at.is_some())
-            {
-                continue;
-            }
-            match existing_privates.get(&helper.id) {
-                None => {
-                    group.insert_unit_private(&NewGroupUnitPrivate {
-                        private_id: &helper.id,
-                        squad_id: &helper.squad,
-                        platoon_id: &helper.platoon,
-                        reports_to: &helper.reports_to,
-                        provider: &helper.provider,
-                        model: helper.model.as_deref(),
-                        effort: helper.effort.as_deref(),
-                        created_at: at,
-                    })?;
-                }
-                Some(existing) if existing.status != PrivateStatus::Active => continue,
-                Some(existing) => {
-                    let changed = existing.squad_id != helper.squad
-                        || existing.platoon_id != helper.platoon
-                        || existing.reports_to != helper.reports_to
-                        || existing.provider != helper.provider
-                        || existing.model.as_deref() != helper.model.as_deref()
-                        || existing.effort.as_deref() != helper.effort.as_deref();
-                    if changed {
-                        let _ = group.update_unit_private(&UpdateGroupUnitPrivate {
-                            private_id: &helper.id,
-                            squad_id: &helper.squad,
-                            platoon_id: &helper.platoon,
-                            reports_to: &helper.reports_to,
-                            provider: &helper.provider,
-                            model: helper.model.as_deref(),
-                            effort: helper.effort.as_deref(),
-                        })?;
-                    }
-                }
-            }
-        }
-    }
-
-    // 4. Delete removed active unjoined units (squads before enclosing units).
-    // Retired units, units with remaining child rows, occupied seats, and squads still referenced
-    // by reconciled privates are preserved by the guarded store delete.
-    let mut to_remove: Vec<&GroupUnitRecord> = removing_unit_ids
-        .iter()
-        .copied()
-        .filter_map(|id| existing_units.get(id))
-        .collect();
-    to_remove.sort_unstable_by_key(|unit| {
-        let leaf_rank = match unit.kind {
-            UnitKind::Squad => 0u8,
-            UnitKind::Platoon => 1,
-            UnitKind::Company => 2,
-            UnitKind::Battalion => 3,
-            UnitKind::ArmyGroup => 4,
-        };
-        (leaf_rank, unit.unit_id.as_str())
-    });
-    for unit in to_remove {
-        if !group.delete_planned_unit(&unit.unit_id)?
-            && let Some(seat) = unit.commander_seat.as_deref()
-            && let Some(&target_unit) = proposed_active_commanders.get(seat)
-        {
-            return Err(retained_commander_error(&unit.unit_id, seat, target_unit).into());
-        }
-    }
-    for (unit_id, unit) in &existing_units {
-        if unit.retired_at.is_some()
-            || prop_unit_ids.contains(unit_id.as_str())
-            || removing_unit_ids.contains(unit_id.as_str())
-        {
-            continue;
-        }
-        if let Some(seat) = unit.commander_seat.as_deref()
-            && let Some(&target_unit) = proposed_active_commanders.get(seat)
-        {
-            return Err(retained_commander_error(unit_id, seat, target_unit).into());
-        }
-    }
-
-    Ok(())
-}
-
-fn repo_map(expanded: &ExpandedPlan) -> BTreeMap<&str, &str> {
-    expanded
-        .units
-        .iter()
-        .filter_map(|unit| Some((unit.id.as_str(), unit.repo.as_deref()?)))
-        .collect()
-}
-
-fn resolved_unit_repo<'a>(
-    unit: &'a ExpandedUnit,
-    repo_by_unit: &BTreeMap<&str, &'a str>,
-) -> Option<&'a str> {
-    unit.repo.as_deref().or_else(|| {
-        unit.parent
-            .as_deref()
-            .and_then(|parent| repo_by_unit.get(parent).copied())
-    })
 }
 
 /// Normalize one write scope token and validate it against path traversal or empty segments.
@@ -1261,6 +469,242 @@ pub(crate) fn scopes_overlap(left: &str, right: &str) -> bool {
 }
 
 fn add_platoon(ctx: &Ctx<'_>, request: AddUnitRequest) -> Result<UnitAddition, Error> {
+    let input = parse_platoon(&request)?;
+
+    let (store, group_id) = composition::resolve_home_group(ctx.env, HOME_GROUP)?;
+    let session = composition::known_session(ctx.env)?;
+    let now = (ctx.clock)();
+    let at = now.unix_timestamp();
+    let start = Instant::now();
+
+    let (outcome, unit_id) = store.write(|tx| {
+        let scope = open_unit_add(tx, &group_id, session.as_ref(), at)?;
+        let parent = resolve_platoon_parent(
+            &scope.units,
+            request.parent.as_deref(),
+            scope.group.group_id().as_str(),
+        )?;
+        let superior = parent.commander_seat.as_deref().ok_or_else(|| {
+            Failure::Refused(
+                "invalid_parent",
+                format!("parent unit `{}` has no commander seat", parent.unit_id),
+            )
+        })?;
+        let retired_seats = retired_set_tx(&scope.group)?;
+        if retired_seats.contains(superior) {
+            return Err(Failure::Refused(
+                "invalid_parent",
+                format!("parent commander seat `{superior}` is retired"),
+            )
+            .into());
+        }
+        let via = resolve_platoon_via(request.via.as_deref(), superior, &parent.unit_id)?;
+
+        let lt_seat = request
+            .seat
+            .clone()
+            .unwrap_or_else(|| format!("{}-lt", request.id));
+        validate_seat_id(&lt_seat, SEAT_ID_EXAMPLE)?;
+        let placement = PlatoonPlacement {
+            parent,
+            superior,
+            via,
+            lt_seat,
+        };
+
+        if let Some(unit_id) = replayed_unit(&scope, &request, |unit| {
+            Ok(platoon_matches(unit, &scope, &input, &placement, &request))
+        })? {
+            return Ok((UnitAddOutcome::Replayed, unit_id));
+        }
+
+        if placement.parent.kind == UnitKind::Company {
+            let count = scope
+                .units
+                .iter()
+                .filter(|unit| {
+                    unit.kind == UnitKind::Platoon
+                        && unit.parent_id.as_deref() == Some(placement.parent.unit_id.as_str())
+                        && unit.retired_at.is_none()
+                })
+                .count();
+            if count >= catalog::COMPANY_MAX_PLATOONS {
+                return Err(Failure::Refused(
+                    "company_platoon_limit",
+                    format!(
+                        "company `{}` already has {count} platoons; at most {} are allowed",
+                        placement.parent.unit_id,
+                        catalog::COMPANY_MAX_PLATOONS
+                    ),
+                )
+                .into());
+            }
+        }
+
+        if let Some(other) = scope.units.iter().find(|unit| {
+            unit.kind == UnitKind::Platoon
+                && unit.retired_at.is_none()
+                && unit.repo.as_deref() == Some(input.repo.as_str())
+        }) {
+            return Err(Failure::Refused(
+                "duplicate_repo",
+                format!(
+                    "repository `{}` is already owned by active platoon `{}`",
+                    input.repo, other.unit_id
+                ),
+            )
+            .into());
+        }
+
+        ensure_seat_available(
+            &scope.group,
+            &scope.roster,
+            &scope.units,
+            &placement.lt_seat,
+        )?;
+
+        let initial_squad = if input.mode == PlatoonMode::Attack {
+            let squad_id = format!("{}-squad-1", request.id);
+            validate_unit_id(&squad_id, UNIT_ID_RESERVED)?;
+            if scope.units.iter().any(|unit| unit.unit_id == squad_id)
+                || scope
+                    .all_privates
+                    .iter()
+                    .any(|helper| helper.private_id == squad_id)
+                || plan_has_advisor(&scope.group, &squad_id)?
+            {
+                return Err(Failure::Refused(
+                    "duplicate_id",
+                    format!("initial attack squad identifier `{squad_id}` is already in use"),
+                )
+                .into());
+            }
+            let sgt_seat =
+                allocate_sergeant_seat(&scope.group, &scope.roster, &scope.units, &request.id)?;
+            if sgt_seat == placement.lt_seat {
+                return Err(Failure::Refused(
+                    "duplicate_id",
+                    format!("seat `{sgt_seat}` collides with the lieutenant seat"),
+                )
+                .into());
+            }
+            Some((squad_id, sgt_seat))
+        } else {
+            None
+        };
+
+        let group = write_platoon(
+            tx,
+            &scope,
+            &request,
+            &input,
+            &placement,
+            initial_squad.as_ref(),
+            at,
+        )?;
+        runtime::record_group_transaction(
+            ctx,
+            &group,
+            runtime::AuditAction::new("unit add", [("kind", AuditInput::Redacted)]),
+            runtime::AuditCaller {
+                seat: &scope.actor,
+                terminal: session.is_none(),
+            },
+            &request.id,
+            now,
+            start,
+        )?;
+        Ok((UnitAddOutcome::Created, request.id))
+    })?;
+
+    build_unit_addition(&store, &group_id, &unit_id, outcome)
+}
+
+fn add_squad(ctx: &Ctx<'_>, request: AddUnitRequest) -> Result<UnitAddition, Error> {
+    let input = parse_squad(&request)?;
+
+    let (store, group_id) = composition::resolve_home_group(ctx.env, HOME_GROUP)?;
+    let session = composition::known_session(ctx.env)?;
+    let now = (ctx.clock)();
+    let at = now.unix_timestamp();
+    let start = Instant::now();
+
+    let (outcome, unit_id) = store.write(|tx| {
+        let scope = open_unit_add(tx, &group_id, session.as_ref(), at)?;
+        let platoon = resolve_squad_platoon(&scope, &request, &input.parent_id)?;
+        if let Some(unit_id) = replayed_unit(&scope, &request, |existing| {
+            let privates = scope.group.unit_privates(Some(&existing.unit_id))?;
+            Ok(squad_matches(
+                existing,
+                &privates,
+                &input,
+                &platoon,
+                &request,
+                &scope.roster,
+            ))
+        })? {
+            return Ok((UnitAddOutcome::Replayed, unit_id));
+        }
+
+        check_disjoint_writers(
+            &scope.units,
+            &input.parent_id,
+            &request.id,
+            &input.scopes,
+            request.worktree.as_deref(),
+        )?;
+
+        let sgt_seat = match request.seat.as_deref() {
+            Some(explicit) => {
+                ensure_seat_available(&scope.group, &scope.roster, &scope.units, explicit)?;
+                explicit.to_owned()
+            }
+            None => {
+                allocate_sergeant_seat(&scope.group, &scope.roster, &scope.units, &input.parent_id)?
+            }
+        };
+
+        for helper in &request.privates {
+            if scope.units.iter().any(|unit| unit.unit_id == helper.id)
+                || scope
+                    .all_privates
+                    .iter()
+                    .any(|existing| existing.private_id == helper.id)
+                || scope.roster.iter().any(|seat| seat.name == helper.id)
+                || helper.id == sgt_seat
+                || plan_has_advisor(&scope.group, &helper.id)?
+            {
+                return Err(Failure::Refused(
+                    "duplicate_id",
+                    format!(
+                        "private helper identifier `{}` collides with an existing group identifier",
+                        helper.id
+                    ),
+                )
+                .into());
+            }
+        }
+
+        let group = write_squad(tx, &scope, &request, &input, &platoon, &sgt_seat, at)?;
+        runtime::record_group_transaction(
+            ctx,
+            &group,
+            runtime::AuditAction::new("unit add", [("kind", AuditInput::Redacted)]),
+            runtime::AuditCaller {
+                seat: &scope.actor,
+                terminal: session.is_none(),
+            },
+            &request.id,
+            now,
+            start,
+        )?;
+        Ok((UnitAddOutcome::Created, request.id))
+    })?;
+
+    build_unit_addition(&store, &group_id, &unit_id, outcome)
+}
+
+fn parse_platoon(request: &AddUnitRequest) -> Result<PlatoonInput, Error> {
     validate_unit_id(&request.id, UNIT_ID_RESERVED)?;
     if request.exit_condition.is_some() {
         return Err(Failure::Usage(
@@ -1337,360 +781,15 @@ fn add_platoon(ctx: &Ctx<'_>, request: AddUnitRequest) -> Result<UnitAddition, E
         validate_request_id(req_id)?;
     }
     let scopes = normalize_scopes(&request.scopes)?;
-
-    let (store, group_id) = composition::resolve_home_group(ctx.env, HOME_GROUP)?;
-    let session = composition::known_session(ctx.env)?;
-    let now = (ctx.clock)();
-    let at = now.unix_timestamp();
-    let start = Instant::now();
-
-    let (outcome, unit_id) = store.write(|tx| {
-        let record = tx
-            .groups()
-            .get(&group_id)?
-            .ok_or_else(|| Failure::GroupNotFound(group_id.to_string()))?;
-        check_assignable(&record, AssignableKind::Unit)?;
-        let group = tx.group(&group_id)?;
-        let roster = group.roster().seats()?;
-        let actor = authorize_structural(
-            session.as_ref(),
-            |sess| tx.session_route(sess),
-            &group_id,
-            &roster,
-            STRUCTURAL_RULE,
-        )?;
-        seed_units_from_plan_tx(&group, at)?;
-        let units = group.units()?;
-        let all_privates = group.unit_privates(None)?;
-
-        let parent = resolve_platoon_parent(&units, request.parent.as_deref(), group_id.as_str())?;
-        let superior = parent.commander_seat.as_deref().ok_or_else(|| {
-            Failure::Refused(
-                "invalid_parent",
-                format!("parent unit `{}` has no commander seat", parent.unit_id),
-            )
-        })?;
-        let retired_seats = retired_set_tx(&group)?;
-        if retired_seats.contains(superior) {
-            return Err(Failure::Refused(
-                "invalid_parent",
-                format!("parent commander seat `{superior}` is retired"),
-            )
-            .into());
-        }
-        let via = resolve_platoon_via(request.via.as_deref(), superior, &parent.unit_id)?;
-
-        let requested_lt_seat = request
-            .seat
-            .clone()
-            .unwrap_or_else(|| format!("{}-lt", request.id));
-        validate_seat_id(&requested_lt_seat, SEAT_ID_EXAMPLE)?;
-
-        if let Some(req_id) = request.request_id.as_deref()
-            && let Some(existing) = group.unit_by_request_id(req_id)?
-        {
-            if existing.retired_at.is_some() {
-                return Err(Failure::Refused(
-                    "unit_retired",
-                    format!(
-                        "request `{req_id}` belongs to retired unit `{}` and cannot reactivate it",
-                        existing.unit_id
-                    ),
-                )
-                .into());
-            }
-            if existing.unit_id == request.id
-                && existing.kind == UnitKind::Platoon
-                && platoon_matches(
-                    &existing,
-                    &units,
-                    &parent.unit_id,
-                    &repo,
-                    &provider,
-                    mode,
-                    &requested_lt_seat,
-                    &scopes,
-                    &request,
-                    &via,
-                    &roster,
-                )
-            {
-                return Ok((UnitAddOutcome::Replayed, existing.unit_id));
-            }
-            return Err(Failure::Refused(
-                "unit_conflict",
-                format!(
-                    "request `{req_id}` is already bound to unit `{}` with a different assignment",
-                    existing.unit_id
-                ),
-            )
-            .into());
-        }
-
-        if let Some(existing) = units.iter().find(|unit| unit.unit_id == request.id) {
-            if existing.retired_at.is_some() {
-                return Err(Failure::Refused(
-                    "unit_retired",
-                    format!(
-                        "unit `{}` is retired in group `{group_id}` and cannot be reactivated",
-                        existing.unit_id
-                    ),
-                )
-                .into());
-            }
-            if existing.kind == UnitKind::Platoon
-                && platoon_matches(
-                    existing,
-                    &units,
-                    &parent.unit_id,
-                    &repo,
-                    &provider,
-                    mode,
-                    &requested_lt_seat,
-                    &scopes,
-                    &request,
-                    &via,
-                    &roster,
-                )
-                && existing.request_id.as_deref() == request.request_id.as_deref()
-            {
-                return Ok((UnitAddOutcome::Replayed, existing.unit_id.clone()));
-            }
-            return Err(Failure::Refused(
-                "unit_conflict",
-                format!(
-                    "unit `{}` already exists in group `{group_id}` with a different assignment",
-                    existing.unit_id
-                ),
-            )
-            .into());
-        }
-
-        if all_privates
-            .iter()
-            .any(|helper| helper.private_id == request.id)
-        {
-            return Err(Failure::Refused(
-                "duplicate_id",
-                format!(
-                    "identifier `{}` is already used by a private helper",
-                    request.id
-                ),
-            )
-            .into());
-        }
-        if plan_has_advisor(&group, &request.id)? {
-            return Err(Failure::Refused(
-                "duplicate_id",
-                format!("identifier `{}` is already used by an advisor", request.id),
-            )
-            .into());
-        }
-
-        if parent.kind == UnitKind::Company {
-            let count = units
-                .iter()
-                .filter(|unit| {
-                    unit.kind == UnitKind::Platoon
-                        && unit.parent_id.as_deref() == Some(parent.unit_id.as_str())
-                        && unit.retired_at.is_none()
-                })
-                .count();
-            if count >= catalog::COMPANY_MAX_PLATOONS {
-                return Err(Failure::Refused(
-                    "company_platoon_limit",
-                    format!(
-                        "company `{}` already has {count} platoons; at most {} are allowed",
-                        parent.unit_id,
-                        catalog::COMPANY_MAX_PLATOONS
-                    ),
-                )
-                .into());
-            }
-        }
-
-        if let Some(other) = units.iter().find(|unit| {
-            unit.kind == UnitKind::Platoon
-                && unit.retired_at.is_none()
-                && unit.repo.as_deref() == Some(repo.as_str())
-        }) {
-            return Err(Failure::Refused(
-                "duplicate_repo",
-                format!(
-                    "repository `{repo}` is already owned by active platoon `{}`",
-                    other.unit_id
-                ),
-            )
-            .into());
-        }
-
-        ensure_seat_available(&group, &roster, &units, &requested_lt_seat)?;
-
-        let initial_squad = if mode == PlatoonMode::Attack {
-            let squad_id = format!("{}-squad-1", request.id);
-            validate_unit_id(&squad_id, UNIT_ID_RESERVED)?;
-            if units.iter().any(|unit| unit.unit_id == squad_id)
-                || all_privates
-                    .iter()
-                    .any(|helper| helper.private_id == squad_id)
-                || plan_has_advisor(&group, &squad_id)?
-            {
-                return Err(Failure::Refused(
-                    "duplicate_id",
-                    format!("initial attack squad identifier `{squad_id}` is already in use"),
-                )
-                .into());
-            }
-            let sgt_seat = allocate_sergeant_seat(&group, &roster, &units, &request.id)?;
-            if sgt_seat == requested_lt_seat {
-                return Err(Failure::Refused(
-                    "duplicate_id",
-                    format!("seat `{sgt_seat}` collides with the lieutenant seat"),
-                )
-                .into());
-            }
-            Some((squad_id, sgt_seat))
-        } else {
-            None
-        };
-
-        let mut affected = vec![request.id.clone(), requested_lt_seat.clone()];
-        if let Some((ref squad_id, ref sgt_seat)) = initial_squad {
-            affected.push(squad_id.clone());
-            affected.push(sgt_seat.clone());
-        }
-        affected.sort_unstable();
-        let reason_text = request.reason.as_deref().unwrap_or("unit add platoon");
-        let updated = tx.groups().update(
-            &group_id,
-            &GroupUpdate {
-                expected_revision: record.revision,
-                kind: GroupChangeKind::Update,
-                title: None,
-                actor: Some(&actor),
-                reason: reason_text,
-                at,
-                affected_ids: &affected,
-                evidence_refs: &[],
-            },
-        )?;
-
-        let group = tx.group(&group_id)?;
-        group.insert_unit(&NewGroupUnit {
-            unit_id: &request.id,
-            kind: UnitKind::Platoon,
-            parent_id: Some(&parent.unit_id),
-            commander_seat: Some(&requested_lt_seat),
-            repo: Some(&repo),
-            provider: Some(&provider),
-            mode: Some(mode),
-            scopes: &[],
-            worktree: None,
-            reason: request.reason.as_deref(),
-            exit_condition: None,
-            via_seat: Some(&via),
-            request_id: request.request_id.as_deref(),
-            temporary: false,
-            created_at: at,
-            created_by: Some(&actor),
-        })?;
-
-        let lt_roster = RosterSeat {
-            name: requested_lt_seat.clone(),
-            role: Rank::Lieutenant.as_str().to_owned(),
-            workspace: Some(repo.clone()),
-            workspaces: vec![repo.clone()],
-            model: request.model.clone(),
-            effort: request.effort.clone(),
-            record: Some(request.id.clone()),
-            reports_to: Some(superior.to_owned()),
-        };
-        group
-            .roster()
-            .upsert_seat(&lt_roster, Some(&request.id), None)?;
-        let lt_action = start_action(&group_id, &requested_lt_seat, &provider);
-        let mut starts = vec![NewSeatStart {
-            seat: &requested_lt_seat,
-            action: &lt_action,
-        }];
-        let sgt_action;
-        if let Some((ref squad_id, ref sgt_seat)) = initial_squad {
-            group.insert_unit(&NewGroupUnit {
-                unit_id: squad_id,
-                kind: UnitKind::Squad,
-                parent_id: Some(&request.id),
-                commander_seat: Some(sgt_seat),
-                repo: Some(&repo),
-                provider: Some(&provider),
-                mode: None,
-                scopes: &scopes,
-                worktree: request.worktree.as_deref(),
-                reason: request.reason.as_deref(),
-                exit_condition: None,
-                via_seat: Some(&via),
-                request_id: None,
-                temporary: false,
-                created_at: at,
-                created_by: Some(&actor),
-            })?;
-            let sgt_roster = RosterSeat {
-                name: sgt_seat.clone(),
-                role: Rank::Sergeant.as_str().to_owned(),
-                workspace: Some(repo.clone()),
-                workspaces: vec![repo.clone()],
-                model: None,
-                effort: None,
-                record: Some(squad_id.clone()),
-                reports_to: Some(requested_lt_seat.clone()),
-            };
-            group
-                .roster()
-                .upsert_seat(&sgt_roster, Some(squad_id), None)?;
-            sgt_action = start_action(&group_id, sgt_seat, &provider);
-            starts.push(NewSeatStart {
-                seat: sgt_seat,
-                action: &sgt_action,
-            });
-        }
-        group.plan_starts(&starts, updated.revision, at)?;
-        group.roster().stamp(at, Some(&actor))?;
-
-        add_platoon_to_plan_tx(
-            &group,
-            PlatoonPlanEntry {
-                unit_id: &request.id,
-                parent_id: &parent.unit_id,
-                repo: &repo,
-                provider: &provider,
-                mode,
-                lt_seat: &requested_lt_seat,
-                model: request.model.as_deref(),
-                effort: request.effort.as_deref(),
-                initial_squad: initial_squad.as_ref(),
-                revision: updated.revision,
-            },
-        )?;
-
-        runtime::record_group_transaction(
-            ctx,
-            &group,
-            runtime::AuditAction::new("unit add", [("kind", AuditInput::Redacted)]),
-            runtime::AuditCaller {
-                seat: &actor,
-                terminal: session.is_none(),
-            },
-            &request.id,
-            now,
-            start,
-        )?;
-
-        Ok((UnitAddOutcome::Created, request.id))
-    })?;
-
-    build_unit_addition(&store, &group_id, &unit_id, outcome)
+    Ok(PlatoonInput {
+        mode,
+        provider,
+        repo,
+        scopes,
+    })
 }
 
-fn add_squad(ctx: &Ctx<'_>, request: AddUnitRequest) -> Result<UnitAddition, Error> {
+fn parse_squad(request: &AddUnitRequest) -> Result<SquadInput, Error> {
     validate_unit_id(&request.id, UNIT_ID_RESERVED)?;
     if request.mode.is_some() {
         return Err(Failure::Usage(
@@ -1778,363 +877,457 @@ fn add_squad(ctx: &Ctx<'_>, request: AddUnitRequest) -> Result<UnitAddition, Err
         validate_optional_text(helper.model.as_deref(), "model")?;
         validate_optional_text(helper.effort.as_deref(), "effort")?;
     }
+    Ok(SquadInput {
+        parent_id,
+        reason,
+        exit_condition,
+        scopes,
+    })
+}
 
-    let (store, group_id) = composition::resolve_home_group(ctx.env, HOME_GROUP)?;
-    let session = composition::known_session(ctx.env)?;
-    let now = (ctx.clock)();
-    let at = now.unix_timestamp();
-    let start = Instant::now();
+/// Checks that the caller may add units to the group and reads what both unit kinds decide from.
+fn open_unit_add<'a>(
+    tx: &'a HomeTx<'_>,
+    group_id: &GroupId,
+    session: Option<&SessionId>,
+    at: i64,
+) -> Result<UnitAddScope<'a>, Error> {
+    let record = tx
+        .groups()
+        .get(group_id)?
+        .ok_or_else(|| Failure::GroupNotFound(group_id.to_string()))?;
+    check_assignable(&record, AssignableKind::Unit)?;
+    let group = tx.group(group_id)?;
+    let roster = group.roster().seats()?;
+    let actor = authorize_structural(
+        session,
+        |sess| tx.session_route(sess),
+        group_id,
+        &roster,
+        STRUCTURAL_RULE,
+    )?;
+    seed_units_from_plan_tx(&group, at)?;
+    let units = group.units()?;
+    let all_privates = group.unit_privates(None)?;
+    Ok(UnitAddScope {
+        group,
+        revision: record.revision,
+        actor,
+        roster,
+        units,
+        all_privates,
+    })
+}
 
-    let (outcome, unit_id) = store.write(|tx| {
-        let record = tx
-            .groups()
-            .get(&group_id)?
-            .ok_or_else(|| Failure::GroupNotFound(group_id.to_string()))?;
-        check_assignable(&record, AssignableKind::Unit)?;
-        let group = tx.group(&group_id)?;
-        let roster = group.roster().seats()?;
-        let actor = authorize_structural(
-            session.as_ref(),
-            |sess| tx.session_route(sess),
-            &group_id,
-            &roster,
-            STRUCTURAL_RULE,
-        )?;
-        seed_units_from_plan_tx(&group, at)?;
-        let units = group.units()?;
-        let all_privates = group.unit_privates(None)?;
-        let retired_seats = retired_set_tx(&group)?;
-
-        let platoon = units
-            .iter()
-            .find(|unit| unit.unit_id == parent_id)
-            .ok_or_else(|| {
-                Failure::Refused(
-                    "unknown_parent",
-                    format!("parent platoon `{parent_id}` does not exist in group `{group_id}`"),
-                )
-            })?
-            .clone();
-        if platoon.retired_at.is_some() {
+/// The replay and conflict gate of `unit add`. Returns the unit an identical earlier add created,
+/// or `None` when the request is new and its ID is free.
+fn replayed_unit(
+    scope: &UnitAddScope<'_>,
+    request: &AddUnitRequest,
+    matches: impl FnOnce(&GroupUnitRecord) -> Result<bool, Error>,
+) -> Result<Option<String>, Error> {
+    let group_id = scope.group.group_id();
+    let kind = request.kind.unit_kind();
+    if let Some(req_id) = request.request_id.as_deref()
+        && let Some(existing) = scope.group.unit_by_request_id(req_id)?
+    {
+        if existing.retired_at.is_some() {
             return Err(Failure::Refused(
                 "unit_retired",
-                format!("parent platoon `{parent_id}` is retired in group `{group_id}`"),
-            )
-            .into());
-        }
-        if platoon.kind != UnitKind::Platoon {
-            return Err(Failure::Refused(
-                "invalid_parent",
                 format!(
-                    "squad `{}` requires a platoon parent, not `{parent_id}` ({})",
-                    request.id,
-                    platoon.kind.as_str()
+                    "request `{req_id}` belongs to retired unit `{}` and cannot reactivate it",
+                    existing.unit_id
                 ),
             )
             .into());
         }
-        let lt_seat = platoon.commander_seat.as_deref().ok_or_else(|| {
-            Failure::Refused(
-                "invalid_parent",
-                format!("platoon `{parent_id}` has no lieutenant seat"),
-            )
-        })?;
-        if retired_seats.contains(lt_seat) {
+        if matches(&existing)? && existing.unit_id == request.id && existing.kind == kind {
+            return Ok(Some(existing.unit_id));
+        }
+        return Err(Failure::Refused(
+            "unit_conflict",
+            format!(
+                "request `{req_id}` is already bound to unit `{}` with a different assignment",
+                existing.unit_id
+            ),
+        )
+        .into());
+    }
+
+    if let Some(existing) = scope.units.iter().find(|unit| unit.unit_id == request.id) {
+        if existing.retired_at.is_some() {
             return Err(Failure::Refused(
-                "invalid_parent",
-                format!("platoon `{parent_id}` lieutenant `{lt_seat}` is retired"),
+                "unit_retired",
+                format!(
+                    "unit `{}` is retired in group `{group_id}` and cannot be reactivated",
+                    existing.unit_id
+                ),
             )
             .into());
         }
-        let platoon_provider = platoon.provider.as_deref().ok_or_else(|| {
+        if matches(existing)?
+            && existing.kind == kind
+            && existing.request_id.as_deref() == request.request_id.as_deref()
+        {
+            return Ok(Some(existing.unit_id.clone()));
+        }
+        return Err(Failure::Refused(
+            "unit_conflict",
+            format!(
+                "unit `{}` already exists in group `{group_id}` with a different assignment",
+                existing.unit_id
+            ),
+        )
+        .into());
+    }
+
+    if scope
+        .all_privates
+        .iter()
+        .any(|helper| helper.private_id == request.id)
+    {
+        return Err(Failure::Refused(
+            "duplicate_id",
+            format!(
+                "identifier `{}` is already used by a private helper",
+                request.id
+            ),
+        )
+        .into());
+    }
+    if plan_has_advisor(&scope.group, &request.id)? {
+        return Err(Failure::Refused(
+            "duplicate_id",
+            format!("identifier `{}` is already used by an advisor", request.id),
+        )
+        .into());
+    }
+    Ok(None)
+}
+
+fn write_platoon<'a>(
+    tx: &'a HomeTx<'_>,
+    scope: &UnitAddScope<'_>,
+    request: &AddUnitRequest,
+    input: &PlatoonInput,
+    placement: &PlatoonPlacement<'_>,
+    initial_squad: Option<&(String, String)>,
+    at: i64,
+) -> Result<GroupTx<'a>, Error> {
+    let PlatoonPlacement {
+        parent,
+        via,
+        lt_seat,
+        ..
+    } = placement;
+    let PlatoonInput { repo, provider, .. } = input;
+    let group_id = scope.group.group_id();
+    let mut affected = vec![request.id.clone(), lt_seat.clone()];
+    if let Some((squad_id, sgt_seat)) = initial_squad {
+        affected.push(squad_id.clone());
+        affected.push(sgt_seat.clone());
+    }
+    affected.sort_unstable();
+    let reason_text = request.reason.as_deref().unwrap_or("unit add platoon");
+    let updated = tx.groups().update(
+        group_id,
+        &GroupUpdate {
+            expected_revision: scope.revision,
+            kind: GroupChangeKind::Update,
+            title: None,
+            actor: Some(&scope.actor),
+            reason: reason_text,
+            at,
+            affected_ids: &affected,
+            evidence_refs: &[],
+        },
+    )?;
+
+    let group = tx.group(group_id)?;
+    group.insert_unit(&NewGroupUnit {
+        unit_id: &request.id,
+        kind: UnitKind::Platoon,
+        parent_id: Some(&parent.unit_id),
+        commander_seat: Some(lt_seat),
+        repo: Some(repo),
+        provider: Some(provider),
+        mode: Some(input.mode),
+        scopes: &[],
+        worktree: None,
+        reason: request.reason.as_deref(),
+        exit_condition: None,
+        via_seat: Some(via),
+        request_id: request.request_id.as_deref(),
+        temporary: false,
+        created_at: at,
+        created_by: Some(&scope.actor),
+    })?;
+
+    let lt_roster = RosterSeat {
+        name: lt_seat.clone(),
+        role: Rank::Lieutenant.as_str().to_owned(),
+        workspace: Some(repo.clone()),
+        workspaces: vec![repo.clone()],
+        model: request.model.clone(),
+        effort: request.effort.clone(),
+        record: Some(request.id.clone()),
+        reports_to: Some(placement.superior.to_owned()),
+    };
+    group
+        .roster()
+        .upsert_seat(&lt_roster, Some(&request.id), None)?;
+    let lt_action = start_action(group_id, lt_seat, Rank::Lieutenant, Some(provider));
+    let mut starts = vec![NewSeatStart {
+        seat: lt_seat,
+        action: &lt_action,
+    }];
+    let sgt_action;
+    if let Some((squad_id, sgt_seat)) = initial_squad {
+        group.insert_unit(&NewGroupUnit {
+            unit_id: squad_id,
+            kind: UnitKind::Squad,
+            parent_id: Some(&request.id),
+            commander_seat: Some(sgt_seat),
+            repo: Some(repo),
+            provider: Some(provider),
+            mode: None,
+            scopes: &input.scopes,
+            worktree: request.worktree.as_deref(),
+            reason: request.reason.as_deref(),
+            exit_condition: None,
+            via_seat: Some(via),
+            request_id: None,
+            temporary: false,
+            created_at: at,
+            created_by: Some(&scope.actor),
+        })?;
+        let sgt_roster = RosterSeat {
+            name: sgt_seat.clone(),
+            role: Rank::Sergeant.as_str().to_owned(),
+            workspace: Some(repo.clone()),
+            workspaces: vec![repo.clone()],
+            model: None,
+            effort: None,
+            record: Some(squad_id.clone()),
+            reports_to: Some(lt_seat.clone()),
+        };
+        group
+            .roster()
+            .upsert_seat(&sgt_roster, Some(squad_id), None)?;
+        sgt_action = start_action(group_id, sgt_seat, Rank::Sergeant, Some(provider));
+        starts.push(NewSeatStart {
+            seat: sgt_seat,
+            action: &sgt_action,
+        });
+    }
+    group.plan_starts(&starts, updated.revision, at)?;
+    group.roster().stamp(at, Some(&scope.actor))?;
+
+    add_platoon_to_plan_tx(
+        &group,
+        request,
+        input,
+        placement,
+        initial_squad,
+        updated.revision,
+    )?;
+    Ok(group)
+}
+
+/// Resolves the active platoon a squad reinforces and checks every provider against its family.
+fn resolve_squad_platoon<'a>(
+    scope: &'a UnitAddScope<'_>,
+    request: &AddUnitRequest,
+    parent_id: &str,
+) -> Result<SquadPlatoon<'a>, Error> {
+    let group_id = scope.group.group_id();
+    let retired_seats = retired_set_tx(&scope.group)?;
+
+    let platoon = scope
+        .units
+        .iter()
+        .find(|unit| unit.unit_id == parent_id)
+        .ok_or_else(|| {
             Failure::Refused(
-                "invalid_parent",
-                format!("platoon `{parent_id}` has no recorded provider family"),
+                "unknown_parent",
+                format!("parent platoon `{parent_id}` does not exist in group `{group_id}`"),
             )
         })?;
-        if let Some(actual) = request.provider.as_deref()
+    if platoon.retired_at.is_some() {
+        return Err(Failure::Refused(
+            "unit_retired",
+            format!("parent platoon `{parent_id}` is retired in group `{group_id}`"),
+        )
+        .into());
+    }
+    if platoon.kind != UnitKind::Platoon {
+        return Err(Failure::Refused(
+            "invalid_parent",
+            format!(
+                "squad `{}` requires a platoon parent, not `{parent_id}` ({})",
+                request.id,
+                platoon.kind.as_str()
+            ),
+        )
+        .into());
+    }
+    let lt_seat = platoon.commander_seat.as_deref().ok_or_else(|| {
+        Failure::Refused(
+            "invalid_parent",
+            format!("platoon `{parent_id}` has no lieutenant seat"),
+        )
+    })?;
+    if retired_seats.contains(lt_seat) {
+        return Err(Failure::Refused(
+            "invalid_parent",
+            format!("platoon `{parent_id}` lieutenant `{lt_seat}` is retired"),
+        )
+        .into());
+    }
+    let platoon_provider = platoon.provider.as_deref().ok_or_else(|| {
+        Failure::Refused(
+            "invalid_parent",
+            format!("platoon `{parent_id}` has no recorded provider family"),
+        )
+    })?;
+    if let Some(actual) = request.provider.as_deref()
+        && actual != platoon_provider
+    {
+        return Err(Failure::Refused(
+            "mixed_platoon_provider",
+            format!(
+                "platoon `{parent_id}` uses provider family `{platoon_provider}`, so squad \
+                 `{}` cannot use `{actual}`",
+                request.id
+            ),
+        )
+        .into());
+    }
+    for helper in &request.privates {
+        if let Some(actual) = helper.provider.as_deref()
             && actual != platoon_provider
         {
             return Err(Failure::Refused(
                 "mixed_platoon_provider",
                 format!(
-                    "platoon `{parent_id}` uses provider family `{platoon_provider}`, so squad \
-                     `{}` cannot use `{actual}`",
-                    request.id
+                    "platoon `{parent_id}` uses provider family `{platoon_provider}`, so \
+                     private helper `{}` cannot use `{actual}`",
+                    helper.id
                 ),
             )
             .into());
         }
-        for helper in &request.privates {
-            if let Some(actual) = helper.provider.as_deref()
-                && actual != platoon_provider
-            {
-                return Err(Failure::Refused(
-                    "mixed_platoon_provider",
-                    format!(
-                        "platoon `{parent_id}` uses provider family `{platoon_provider}`, so \
-                         private helper `{}` cannot use `{actual}`",
-                        helper.id
-                    ),
-                )
-                .into());
-            }
-        }
+    }
 
-        let via = resolve_squad_via(
-            &units,
-            &platoon,
-            request.via.as_deref(),
-            &retired_seats,
-            group_id.as_str(),
-        )?;
-        let temporary = platoon.mode == Some(PlatoonMode::Defend);
+    let via = resolve_squad_via(
+        &scope.units,
+        platoon,
+        request.via.as_deref(),
+        &retired_seats,
+        group_id.as_str(),
+    )?;
+    Ok(SquadPlatoon {
+        unit: platoon,
+        lt_seat,
+        provider: platoon_provider,
+        via,
+    })
+}
 
-        if let Some(req_id) = request.request_id.as_deref()
-            && let Some(existing) = group.unit_by_request_id(req_id)?
-        {
-            if existing.retired_at.is_some() {
-                return Err(Failure::Refused(
-                    "unit_retired",
-                    format!(
-                        "request `{req_id}` belongs to retired unit `{}` and cannot reactivate it",
-                        existing.unit_id
-                    ),
-                )
-                .into());
-            }
-            let existing_privates = group.unit_privates(Some(&existing.unit_id))?;
-            if existing.unit_id == request.id
-                && existing.kind == UnitKind::Squad
-                && squad_matches(
-                    &existing,
-                    &existing_privates,
-                    &parent_id,
-                    platoon_provider,
-                    &scopes,
-                    request.worktree.as_deref(),
-                    &reason,
-                    &exit_condition,
-                    &via,
-                    request.seat.as_deref(),
-                    request.model.as_deref(),
-                    request.effort.as_deref(),
-                    &request.privates,
-                    &roster,
-                )
-            {
-                return Ok((UnitAddOutcome::Replayed, existing.unit_id));
-            }
-            return Err(Failure::Refused(
-                "unit_conflict",
-                format!(
-                    "request `{req_id}` is already bound to unit `{}` with a different assignment",
-                    existing.unit_id
-                ),
-            )
-            .into());
-        }
-
-        if let Some(existing) = units.iter().find(|unit| unit.unit_id == request.id) {
-            if existing.retired_at.is_some() {
-                return Err(Failure::Refused(
-                    "unit_retired",
-                    format!(
-                        "unit `{}` is retired in group `{group_id}` and cannot be reactivated",
-                        existing.unit_id
-                    ),
-                )
-                .into());
-            }
-            let existing_privates = group.unit_privates(Some(&existing.unit_id))?;
-            if existing.kind == UnitKind::Squad
-                && existing.request_id.as_deref() == request.request_id.as_deref()
-                && squad_matches(
-                    existing,
-                    &existing_privates,
-                    &parent_id,
-                    platoon_provider,
-                    &scopes,
-                    request.worktree.as_deref(),
-                    &reason,
-                    &exit_condition,
-                    &via,
-                    request.seat.as_deref(),
-                    request.model.as_deref(),
-                    request.effort.as_deref(),
-                    &request.privates,
-                    &roster,
-                )
-            {
-                return Ok((UnitAddOutcome::Replayed, existing.unit_id.clone()));
-            }
-            return Err(Failure::Refused(
-                "unit_conflict",
-                format!(
-                    "unit `{}` already exists in group `{group_id}` with a different assignment",
-                    existing.unit_id
-                ),
-            )
-            .into());
-        }
-
-        if all_privates
-            .iter()
-            .any(|helper| helper.private_id == request.id)
-        {
-            return Err(Failure::Refused(
-                "duplicate_id",
-                format!(
-                    "identifier `{}` is already used by a private helper",
-                    request.id
-                ),
-            )
-            .into());
-        }
-        if plan_has_advisor(&group, &request.id)? {
-            return Err(Failure::Refused(
-                "duplicate_id",
-                format!("identifier `{}` is already used by an advisor", request.id),
-            )
-            .into());
-        }
-
-        check_disjoint_writers(
-            &units,
-            &parent_id,
-            &request.id,
-            &scopes,
-            request.worktree.as_deref(),
-        )?;
-
-        let sgt_seat = match request.seat.as_deref() {
-            Some(explicit) => {
-                ensure_seat_available(&group, &roster, &units, explicit)?;
-                explicit.to_owned()
-            }
-            None => allocate_sergeant_seat(&group, &roster, &units, &parent_id)?,
-        };
-
-        for helper in &request.privates {
-            if units.iter().any(|unit| unit.unit_id == helper.id)
-                || all_privates
-                    .iter()
-                    .any(|existing| existing.private_id == helper.id)
-                || roster.iter().any(|seat| seat.name == helper.id)
-                || helper.id == sgt_seat
-                || plan_has_advisor(&group, &helper.id)?
-            {
-                return Err(Failure::Refused(
-                    "duplicate_id",
-                    format!(
-                        "private helper identifier `{}` collides with an existing group identifier",
-                        helper.id
-                    ),
-                )
-                .into());
-            }
-        }
-
-        let mut affected = vec![request.id.clone(), sgt_seat.clone()];
-        affected.sort_unstable();
-        let updated = tx.groups().update(
-            &group_id,
-            &GroupUpdate {
-                expected_revision: record.revision,
-                kind: GroupChangeKind::Update,
-                title: None,
-                actor: Some(&actor),
-                reason: &reason,
-                at,
-                affected_ids: &affected,
-                evidence_refs: &[],
-            },
-        )?;
-
-        let group = tx.group(&group_id)?;
-        group.insert_unit(&NewGroupUnit {
-            unit_id: &request.id,
-            kind: UnitKind::Squad,
-            parent_id: Some(&parent_id),
-            commander_seat: Some(&sgt_seat),
-            repo: platoon.repo.as_deref(),
-            provider: Some(platoon_provider),
-            mode: None,
-            scopes: &scopes,
-            worktree: request.worktree.as_deref(),
-            reason: Some(&reason),
-            exit_condition: Some(&exit_condition),
-            via_seat: Some(&via),
-            request_id: request.request_id.as_deref(),
-            temporary,
-            created_at: at,
-            created_by: Some(&actor),
-        })?;
-
-        for helper in &request.privates {
-            group.insert_unit_private(&NewGroupUnitPrivate {
-                private_id: &helper.id,
-                squad_id: &request.id,
-                platoon_id: &parent_id,
-                reports_to: &sgt_seat,
-                provider: platoon_provider,
-                model: helper.model.as_deref(),
-                effort: helper.effort.as_deref(),
-                created_at: at,
-            })?;
-        }
-
-        let sgt_roster = RosterSeat {
-            name: sgt_seat.clone(),
-            role: Rank::Sergeant.as_str().to_owned(),
-            workspace: platoon.repo.clone(),
-            workspaces: platoon.repo.clone().into_iter().collect(),
-            model: request.model.clone(),
-            effort: request.effort.clone(),
-            record: Some(request.id.clone()),
-            reports_to: Some(lt_seat.to_owned()),
-        };
-        group
-            .roster()
-            .upsert_seat(&sgt_roster, Some(&request.id), None)?;
-        let action = start_action(&group_id, &sgt_seat, platoon_provider);
-        group.plan_starts(
-            &[NewSeatStart {
-                seat: &sgt_seat,
-                action: &action,
-            }],
-            updated.revision,
+fn write_squad<'a>(
+    tx: &'a HomeTx<'_>,
+    scope: &UnitAddScope<'_>,
+    request: &AddUnitRequest,
+    input: &SquadInput,
+    platoon: &SquadPlatoon<'_>,
+    sgt_seat: &str,
+    at: i64,
+) -> Result<GroupTx<'a>, Error> {
+    let provider = platoon.provider;
+    let group_id = scope.group.group_id();
+    let mut affected = vec![request.id.clone(), sgt_seat.to_owned()];
+    affected.sort_unstable();
+    let updated = tx.groups().update(
+        group_id,
+        &GroupUpdate {
+            expected_revision: scope.revision,
+            kind: GroupChangeKind::Update,
+            title: None,
+            actor: Some(&scope.actor),
+            reason: &input.reason,
             at,
-        )?;
-        group.roster().stamp(at, Some(&actor))?;
+            affected_ids: &affected,
+            evidence_refs: &[],
+        },
+    )?;
 
-        add_squad_to_plan_tx(
-            &group,
-            &units,
-            &request,
-            &parent_id,
-            platoon_provider,
-            &sgt_seat,
-            updated.revision,
-        )?;
-
-        runtime::record_group_transaction(
-            ctx,
-            &group,
-            runtime::AuditAction::new("unit add", [("kind", AuditInput::Redacted)]),
-            runtime::AuditCaller {
-                seat: &actor,
-                terminal: session.is_none(),
-            },
-            &request.id,
-            now,
-            start,
-        )?;
-
-        Ok((UnitAddOutcome::Created, request.id))
+    let group = tx.group(group_id)?;
+    group.insert_unit(&NewGroupUnit {
+        unit_id: &request.id,
+        kind: UnitKind::Squad,
+        parent_id: Some(&input.parent_id),
+        commander_seat: Some(sgt_seat),
+        repo: platoon.unit.repo.as_deref(),
+        provider: Some(provider),
+        mode: None,
+        scopes: &input.scopes,
+        worktree: request.worktree.as_deref(),
+        reason: Some(&input.reason),
+        exit_condition: Some(&input.exit_condition),
+        via_seat: Some(&platoon.via),
+        request_id: request.request_id.as_deref(),
+        temporary: platoon.unit.mode == Some(PlatoonMode::Defend),
+        created_at: at,
+        created_by: Some(&scope.actor),
     })?;
 
-    build_unit_addition(&store, &group_id, &unit_id, outcome)
+    for helper in &request.privates {
+        group.insert_unit_private(&NewGroupUnitPrivate {
+            private_id: &helper.id,
+            squad_id: &request.id,
+            platoon_id: &input.parent_id,
+            reports_to: sgt_seat,
+            provider,
+            model: helper.model.as_deref(),
+            effort: helper.effort.as_deref(),
+            created_at: at,
+        })?;
+    }
+
+    let sgt_roster = RosterSeat {
+        name: sgt_seat.to_owned(),
+        role: Rank::Sergeant.as_str().to_owned(),
+        workspace: platoon.unit.repo.clone(),
+        workspaces: platoon.unit.repo.clone().into_iter().collect(),
+        model: request.model.clone(),
+        effort: request.effort.clone(),
+        record: Some(request.id.clone()),
+        reports_to: Some(platoon.lt_seat.to_owned()),
+    };
+    group
+        .roster()
+        .upsert_seat(&sgt_roster, Some(&request.id), None)?;
+    let action = start_action(group_id, sgt_seat, Rank::Sergeant, Some(provider));
+    group.plan_starts(
+        &[NewSeatStart {
+            seat: sgt_seat,
+            action: &action,
+        }],
+        updated.revision,
+        at,
+    )?;
+    group.roster().stamp(at, Some(&scope.actor))?;
+
+    add_squad_to_plan_tx(
+        &group,
+        &scope.units,
+        request,
+        &input.parent_id,
+        provider,
+        sgt_seat,
+        updated.revision,
+    )?;
+    Ok(group)
 }
 
 fn build_unit_addition(
@@ -2288,28 +1481,12 @@ fn build_seat_summary(
     state: Option<&GroupSeatState>,
     start: Option<&SeatStart>,
 ) -> UnitSeatSummary {
-    let bound = state.filter(|entry| entry.retired_at.is_none() && entry.session_id.is_some());
-    let joined = bound.is_some();
-    let online = bound.zip(start).is_some_and(|(seat_state, start_row)| {
-        start_row.state == SeatStartState::Online
-            && start_row.session_id == seat_state.session_id
-            && start_row.generation == Some(seat_state.generation)
+    // Only a colonel's instruction differs, so an unknown role reads as any other rank.
+    let rank = Rank::from_wire(&seat.role).unwrap_or(Rank::Sergeant);
+    let host = Some(provider).filter(|provider| !provider.is_empty());
+    let (start_label, action) = start_view(start, state, || {
+        start_action(group_id, &seat.name, rank, host)
     });
-    let start_label = if online {
-        "online"
-    } else if joined {
-        "joined"
-    } else {
-        start.map_or("planned", |row| row.state.as_str())
-    };
-    let action = if joined {
-        None
-    } else {
-        Some(start.map_or_else(
-            || start_action(group_id, &seat.name, provider),
-            |row| row.action.clone(),
-        ))
-    };
     UnitSeatSummary {
         seat: seat.name.clone(),
         rank: seat.role.clone(),
@@ -2615,39 +1792,42 @@ fn check_disjoint_writers(
     Ok(())
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "matches every normalized platoon parameter to verify idempotent replay"
-)]
 fn platoon_matches(
     existing: &GroupUnitRecord,
-    units: &[GroupUnitRecord],
-    parent_id: &str,
-    repo: &str,
-    provider: &str,
-    mode: PlatoonMode,
-    lt_seat: &str,
-    scopes: &[String],
+    scope: &UnitAddScope<'_>,
+    input: &PlatoonInput,
+    placement: &PlatoonPlacement<'_>,
     request: &AddUnitRequest,
-    via: &str,
-    roster: &[RosterSeat],
 ) -> bool {
-    let roster_seat = roster.iter().find(|seat| seat.name == lt_seat);
-    let initial_squad_matches = if mode == PlatoonMode::Attack {
+    let PlatoonInput {
+        mode,
+        provider,
+        repo,
+        scopes,
+    } = input;
+    let PlatoonPlacement {
+        parent,
+        via,
+        lt_seat,
+        ..
+    } = placement;
+    let roster_seat = scope.roster.iter().find(|seat| seat.name == *lt_seat);
+    let initial_squad_matches = if *mode == PlatoonMode::Attack {
         let squad_id = format!("{}-squad-1", existing.unit_id);
-        units
+        scope
+            .units
             .iter()
             .find(|unit| unit.unit_id == squad_id && unit.retired_at.is_none())
             .is_some_and(|squad| {
-                squad.scopes == scopes && squad.worktree.as_deref() == request.worktree.as_deref()
+                squad.scopes == *scopes && squad.worktree.as_deref() == request.worktree.as_deref()
             })
     } else {
         true
     };
-    existing.parent_id.as_deref() == Some(parent_id)
+    existing.parent_id.as_deref() == Some(parent.unit_id.as_str())
         && existing.repo.as_deref() == Some(repo)
         && existing.provider.as_deref() == Some(provider)
-        && existing.mode == Some(mode)
+        && existing.mode == Some(*mode)
         && existing.commander_seat.as_deref() == Some(lt_seat)
         && existing.reason.as_deref() == request.reason.as_deref()
         && existing.via_seat.as_deref() == Some(via)
@@ -2658,27 +1838,15 @@ fn platoon_matches(
         })
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "matches every normalized squad reinforcement parameter to verify idempotent replay"
-)]
 fn squad_matches(
     existing: &GroupUnitRecord,
     existing_privates: &[GroupUnitPrivateRecord],
-    parent_id: &str,
-    provider: &str,
-    scopes: &[String],
-    worktree: Option<&str>,
-    reason: &str,
-    exit_condition: &str,
-    via: &str,
-    seat_override: Option<&str>,
-    model: Option<&str>,
-    effort: Option<&str>,
-    privates: &[PrivateHelperSpec],
+    input: &SquadInput,
+    platoon: &SquadPlatoon<'_>,
+    request: &AddUnitRequest,
     roster: &[RosterSeat],
 ) -> bool {
-    if let Some(expected_seat) = seat_override
+    if let Some(expected_seat) = request.seat.as_deref()
         && existing.commander_seat.as_deref() != Some(expected_seat)
     {
         return false;
@@ -2687,36 +1855,35 @@ fn squad_matches(
         .commander_seat
         .as_deref()
         .and_then(|name| roster.iter().find(|seat| seat.name == name));
-    if !roster_seat
-        .is_some_and(|seat| seat.model.as_deref() == model && seat.effort.as_deref() == effort)
+    if !roster_seat.is_some_and(|seat| seat.model == request.model && seat.effort == request.effort)
     {
         return false;
     }
-    if existing_privates.len() != privates.len() {
+    if existing_privates.len() != request.privates.len() {
         return false;
     }
     let existing_by_id: BTreeMap<&str, &GroupUnitPrivateRecord> = existing_privates
         .iter()
         .map(|helper| (helper.private_id.as_str(), helper))
         .collect();
-    for spec in privates {
+    for spec in &request.privates {
         let Some(stored) = existing_by_id.get(spec.id.as_str()) else {
             return false;
         };
-        if stored.provider != spec.provider.as_deref().unwrap_or(provider)
+        if stored.provider != spec.provider.as_deref().unwrap_or(platoon.provider)
             || stored.model.as_deref() != spec.model.as_deref()
             || stored.effort.as_deref() != spec.effort.as_deref()
         {
             return false;
         }
     }
-    existing.parent_id.as_deref() == Some(parent_id)
-        && existing.provider.as_deref() == Some(provider)
-        && existing.scopes == scopes
-        && existing.worktree.as_deref() == worktree
-        && existing.reason.as_deref() == Some(reason)
-        && existing.exit_condition.as_deref() == Some(exit_condition)
-        && existing.via_seat.as_deref() == Some(via)
+    existing.parent_id.as_deref() == Some(input.parent_id.as_str())
+        && existing.provider.as_deref() == Some(platoon.provider)
+        && existing.scopes == input.scopes
+        && existing.worktree == request.worktree
+        && existing.reason.as_ref() == Some(&input.reason)
+        && existing.exit_condition.as_ref() == Some(&input.exit_condition)
+        && existing.via_seat.as_ref() == Some(&platoon.via)
 }
 
 fn ensure_seat_available(
@@ -2778,207 +1945,14 @@ fn allocate_sergeant_seat(
     .into())
 }
 
-fn plan_retirement(
-    units: &[GroupUnitRecord],
-    target: &GroupUnitRecord,
-    group_id: &str,
-) -> Result<(Vec<GroupUnitRecord>, Option<String>), Error> {
-    match target.kind {
-        UnitKind::Squad => {
-            let parent_id = target.parent_id.as_deref().ok_or_else(|| {
-                Failure::Refused(
-                    "invalid_parent",
-                    format!("squad `{}` has no parent platoon", target.unit_id),
-                )
-            })?;
-            let platoon = units
-                .iter()
-                .find(|unit| unit.unit_id == parent_id)
-                .ok_or_else(|| {
-                    Failure::Refused(
-                        "unknown_parent",
-                        format!("parent platoon `{parent_id}` not found in group `{group_id}`"),
-                    )
-                })?;
-            if platoon.mode == Some(PlatoonMode::Attack) && platoon.retired_at.is_none() {
-                let active_squads = units
-                    .iter()
-                    .filter(|unit| {
-                        unit.kind == UnitKind::Squad
-                            && unit.parent_id.as_deref() == Some(parent_id)
-                            && unit.retired_at.is_none()
-                    })
-                    .count();
-                if active_squads <= 1 {
-                    return Err(Failure::Refused(
-                        "last_attack_squad",
-                        format!(
-                            "cannot retire the last required squad `{}` of attack platoon \
-                             `{parent_id}`; retire the platoon or switch it to defend mode first",
-                            target.unit_id
-                        ),
-                    )
-                    .into());
-                }
-            }
-            Ok((vec![target.clone()], platoon.commander_seat.clone()))
-        }
-        UnitKind::Platoon => {
-            let parent_id = target.parent_id.as_deref().ok_or_else(|| {
-                Failure::Refused(
-                    "invalid_parent",
-                    format!("platoon `{}` has no parent unit", target.unit_id),
-                )
-            })?;
-            let parent = units
-                .iter()
-                .find(|unit| unit.unit_id == parent_id)
-                .ok_or_else(|| {
-                    Failure::Refused(
-                        "unknown_parent",
-                        format!("parent unit `{parent_id}` not found in group `{group_id}`"),
-                    )
-                })?;
-            if parent.kind == UnitKind::Company && parent.retired_at.is_none() {
-                let remaining = units
-                    .iter()
-                    .filter(|unit| {
-                        unit.kind == UnitKind::Platoon
-                            && unit.parent_id.as_deref() == Some(parent_id)
-                            && unit.retired_at.is_none()
-                            && unit.unit_id != target.unit_id
-                    })
-                    .count();
-                if remaining < catalog::COMPANY_MIN_PLATOONS {
-                    return Err(Failure::Refused(
-                        "company_platoon_limit",
-                        format!(
-                            "cannot retire the last platoon `{}` in active company `{parent_id}`",
-                            target.unit_id
-                        ),
-                    )
-                    .into());
-                }
-            }
-            let active_squads: Vec<GroupUnitRecord> = units
-                .iter()
-                .filter(|unit| {
-                    unit.kind == UnitKind::Squad
-                        && unit.parent_id.as_deref() == Some(target.unit_id.as_str())
-                        && unit.retired_at.is_none()
-                })
-                .cloned()
-                .collect();
-            let mut order = Vec::new();
-            match (target.mode, active_squads.len()) {
-                (_, 0) => {}
-                (Some(PlatoonMode::Attack), 1) => {
-                    order.push(active_squads[0].clone());
-                }
-                _ => {
-                    let names: Vec<&str> = active_squads
-                        .iter()
-                        .map(|unit| unit.unit_id.as_str())
-                        .collect();
-                    return Err(Failure::Refused(
-                        "active_child_units",
-                        format!(
-                            "retire active squad(s) ({}) before retiring platoon `{}`",
-                            names.join(", "),
-                            target.unit_id
-                        ),
-                    )
-                    .into());
-                }
-            }
-            order.push(target.clone());
-            Ok((order, parent.commander_seat.clone()))
-        }
-        other @ (UnitKind::ArmyGroup | UnitKind::Battalion | UnitKind::Company) => {
-            Err(Failure::Usage(
-                "unsupported_unit_kind",
-                format!("unit retire does not support kind `{}`", other.as_str()),
-            )
-            .into())
-        }
-    }
-}
-
-fn resolve_pickup_owner(
-    requested: Option<&str>,
-    default_owner: Option<&str>,
-    roster: &[RosterSeat],
-    retired_seats: &BTreeSet<String>,
-    retiring_seats: &HashSet<&str>,
-) -> Result<String, Error> {
-    let owner = requested
-        .or(default_owner)
-        .ok_or_else(|| {
-            Failure::Refused(
-                "invalid_pickup_owner",
-                "no active superior seat is available for pickup; pass `--pickup-by <seat>`"
-                    .to_owned(),
-            )
-        })?
-        .trim();
-    if owner.is_empty() {
-        return Err(Failure::Usage(
-            "invalid_pickup_owner",
-            "`--pickup-by` must name an active accepting seat".to_owned(),
-        )
-        .into());
-    }
-    if owner == GENERAL {
-        return Ok(GENERAL.to_owned());
-    }
-    if retiring_seats.contains(owner) {
-        return Err(Failure::Refused(
-            "invalid_pickup_owner",
-            format!("retiring seat `{owner}` cannot accept its own handoff pickup"),
-        )
-        .into());
-    }
-    if !roster.iter().any(|seat| seat.name == owner) || retired_seats.contains(owner) {
-        return Err(Failure::Refused(
-            "invalid_pickup_owner",
-            format!("pickup owner `{owner}` must be an active seat on this group's roster"),
-        )
-        .into());
-    }
-    Ok(owner.to_owned())
-}
-
-fn verify_artifact_evidence(group: &GroupTx<'_>, evidence: &[String]) -> Result<(), Error> {
-    for item in evidence {
-        if item.starts_with("art-") {
-            let id = ArtifactId::try_new(item.as_str()).map_err(|error| {
-                Failure::Usage("invalid_artifact_id", format!("{item:?}: {error}"))
-            })?;
-            let record = group.artifacts().get(&id)?.ok_or_else(|| {
-                Failure::Refused(
-                    "artifact_not_found",
-                    format!(
-                        "evidence artifact `{item}` does not exist in group `{}`",
-                        group.group_id()
-                    ),
-                )
-            })?;
-            if record.status != ArtifactStatus::Ready {
-                return Err(Failure::Refused(
-                    "artifact_not_ready",
-                    format!(
-                        "evidence artifact `{item}` is `{}` and not ready for pickup",
-                        record.status.as_str()
-                    ),
-                )
-                .into());
-            }
-        }
-    }
-    Ok(())
-}
-
-fn add_platoon_to_plan_tx(group: &GroupTx<'_>, entry: PlatoonPlanEntry<'_>) -> Result<(), Error> {
+fn add_platoon_to_plan_tx(
+    group: &GroupTx<'_>,
+    request: &AddUnitRequest,
+    input: &PlatoonInput,
+    placement: &PlatoonPlacement<'_>,
+    initial_squad: Option<&(String, String)>,
+    revision: u64,
+) -> Result<(), Error> {
     let Some(stored) = group.plan()? else {
         return Ok(());
     };
@@ -2989,24 +1963,24 @@ fn add_platoon_to_plan_tx(group: &GroupTx<'_>, entry: PlatoonPlanEntry<'_>) -> R
         )
     })?;
     plan.units.push(PlanUnit {
-        id: entry.unit_id.to_owned(),
+        id: request.id.clone(),
         kind: UnitKind::Platoon,
-        parent: Some(entry.parent_id.to_owned()),
-        repo: Some(entry.repo.to_owned()),
-        provider: Some(entry.provider.to_owned()),
-        mode: Some(entry.mode),
-        seat: Some(entry.lt_seat.to_owned()),
-        model: entry.model.map(str::to_owned),
-        effort: entry.effort.map(str::to_owned),
+        parent: Some(placement.parent.unit_id.clone()),
+        repo: Some(input.repo.clone()),
+        provider: Some(input.provider.clone()),
+        mode: Some(input.mode),
+        seat: Some(placement.lt_seat.clone()),
+        model: request.model.clone(),
+        effort: request.effort.clone(),
         privates: Vec::new(),
     });
-    if let Some((squad_id, sgt_seat)) = entry.initial_squad {
+    if let Some((squad_id, sgt_seat)) = initial_squad {
         plan.units.push(PlanUnit {
             id: squad_id.clone(),
             kind: UnitKind::Squad,
-            parent: Some(entry.unit_id.to_owned()),
+            parent: Some(request.id.clone()),
             repo: None,
-            provider: Some(entry.provider.to_owned()),
+            provider: Some(input.provider.clone()),
             mode: None,
             seat: Some(sgt_seat.clone()),
             model: None,
@@ -3014,7 +1988,7 @@ fn add_platoon_to_plan_tx(group: &GroupTx<'_>, entry: PlatoonPlanEntry<'_>) -> R
             privates: Vec::new(),
         });
     }
-    commit_plan_tx(group, &plan, entry.revision)
+    commit_plan_tx(group, &plan, revision)
 }
 
 fn add_squad_to_plan_tx(
@@ -3095,26 +2069,6 @@ fn add_squad_to_plan_tx(
         effort: request.effort.clone(),
         privates,
     });
-    commit_plan_tx(group, &plan, revision)
-}
-
-fn remove_units_from_plan_tx(
-    group: &GroupTx<'_>,
-    retired_ids: &[String],
-    revision: u64,
-) -> Result<(), Error> {
-    let Some(stored) = group.plan()? else {
-        return Ok(());
-    };
-    let mut plan = plan::decode_plan(stored.plan.as_bytes()).map_err(|error| {
-        Failure::Refused(
-            "group_corrupt",
-            format!("stored group plan is unreadable: {error}"),
-        )
-    })?;
-    let removed: HashSet<&str> = retired_ids.iter().map(String::as_str).collect();
-    plan.units
-        .retain(|unit| !removed.contains(unit.id.as_str()));
     commit_plan_tx(group, &plan, revision)
 }
 
@@ -3249,358 +2203,4 @@ fn normalize_scopes(raw_scopes: &[String]) -> Result<Vec<String>, Error> {
         }
     }
     Ok(normalized)
-}
-
-fn validate_pickup_text(
-    value: Option<&str>,
-    field: &str,
-    reject_none: bool,
-) -> Result<String, Error> {
-    let Some(raw) = value else {
-        return Err(Failure::Refused(
-            "pickup_required",
-            format!("confirmed retirement requires `--{field} <text>` documenting pickup"),
-        )
-        .into());
-    };
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || raw.chars().any(char::is_control) {
-        return Err(Failure::Usage(
-            "invalid_text",
-            format!("field `{field}` must be non-empty single-line text"),
-        )
-        .into());
-    }
-    if indicates_abandonment(trimmed) || (reject_none && is_empty_helper_pickup(trimmed)) {
-        return Err(Failure::Refused(
-            "retirement_abandonment",
-            format!(
-                "refusing retirement with abandoned or uncollected `{field}` ({trimmed:?}); \
-                 complete pickup before retiring"
-            ),
-        )
-        .into());
-    }
-    Ok(trimmed.to_owned())
-}
-
-fn validate_pickup_evidence(items: &[String]) -> Result<Vec<String>, Error> {
-    if items.is_empty() {
-        return Err(Failure::Refused(
-            "pickup_required",
-            "confirmed retirement requires at least one `--evidence <ref>`".to_owned(),
-        )
-        .into());
-    }
-    let mut collected = Vec::with_capacity(items.len());
-    for raw in items {
-        let value = validate_pickup_text(Some(raw.as_str()), "evidence", true)?;
-        if !collected.iter().any(|existing| existing == &value) {
-            collected.push(value);
-        }
-    }
-    Ok(collected)
-}
-
-fn indicates_abandonment(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
-    let tokens = tokens_for_negation(tokenize_pickup(&lower));
-
-    let is_negator = |token: &str| {
-        matches!(
-            token,
-            "0" | "never"
-                | "neither"
-                | "no"
-                | "nobody"
-                | "none"
-                | "nor"
-                | "not"
-                | "nothing"
-                | "zero"
-        )
-    };
-    // A negator covers only the previous four tokens of the same clause. Inside
-    // a coordinated list, the window restarts at each list comma, so one
-    // negator reaches every item of the list.
-    let is_negated = |index: usize| {
-        let mut words = 0;
-        for slot in tokens[..index].iter().rev() {
-            match slot {
-                None => return false,
-                Some(token) if token == LIST_COMMA => words = 0,
-                Some(token) if token == "but" || token == "however" => return false,
-                Some(token) if is_negator(token) => return true,
-                Some(_) => {
-                    words += 1;
-                    if words >= 4 {
-                        return false;
-                    }
-                }
-            }
-        }
-        false
-    };
-
-    for index in 0..tokens.len() {
-        let Some(token) = &tokens[index] else {
-            continue;
-        };
-        if is_abandonment_word(token) && !is_negated(index) {
-            return true;
-        }
-        for phrase in abandonment_phrases() {
-            let mut cursor = index;
-            let matches_phrase = phrase.iter().all(|word| {
-                while tokens[cursor..]
-                    .first()
-                    .is_some_and(|slot| slot.as_deref() == Some(LIST_COMMA))
-                {
-                    cursor += 1;
-                }
-                let hit = tokens
-                    .get(cursor)
-                    .is_some_and(|slot| slot.as_deref() == Some(*word));
-                cursor += 1;
-                hit
-            });
-            if matches_phrase && !is_negated(index) {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-fn is_abandonment_word(token: &str) -> bool {
-    matches!(
-        token,
-        "abandon"
-            | "abandoned"
-            | "abandoning"
-            | "abandons"
-            | "unclaimed"
-            | "dropped"
-            | "lost"
-            | "discarded"
-            | "unverified"
-            | "skipped"
-            | "pending"
-            | "unresolved"
-            | "unfinished"
-            | "dirty"
-            | "missing"
-    )
-}
-
-fn abandonment_phrases() -> &'static [&'static [&'static str]] {
-    &[
-        &["left", "behind"],
-        &["not", "collected"],
-        &["not", "verified"],
-        &["not", "picked", "up"],
-        &["still", "open"],
-        &["still", "active"],
-    ]
-}
-
-fn tokenize_pickup(lower: &str) -> Vec<PickupToken> {
-    let mut tokens = Vec::new();
-    let mut current = String::new();
-    for ch in lower.chars() {
-        if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
-            current.push(ch);
-        } else {
-            if !current.is_empty() {
-                tokens.push(PickupToken::Word(std::mem::take(&mut current)));
-            }
-            if ch == ',' {
-                tokens.push(PickupToken::Comma);
-            } else if matches!(ch, '.' | ';' | ':' | '!' | '?') {
-                tokens.push(PickupToken::Boundary);
-            }
-        }
-    }
-    if !current.is_empty() {
-        tokens.push(PickupToken::Word(current));
-    }
-    tokens
-}
-
-fn tokens_for_negation(raw: Vec<PickupToken>) -> Vec<Option<String>> {
-    let mut out = Vec::new();
-    let mut clause = Vec::new();
-    for token in raw {
-        if matches!(token, PickupToken::Boundary) {
-            push_pickup_clause(&mut out, &mut clause);
-            out.push(None);
-        } else {
-            clause.push(token);
-        }
-    }
-    push_pickup_clause(&mut out, &mut clause);
-    out
-}
-
-fn push_pickup_clause(out: &mut Vec<Option<String>>, clause: &mut Vec<PickupToken>) {
-    let keep_commas = commas_keep_negation(clause);
-    for token in clause.drain(..) {
-        match token {
-            PickupToken::Word(word) => out.push(Some(word)),
-            PickupToken::Comma if keep_commas => out.push(Some(LIST_COMMA.to_owned())),
-            PickupToken::Comma => out.push(None),
-            PickupToken::Boundary => {}
-        }
-    }
-}
-
-// A comma keeps the surrounding negation only inside one coordinated list:
-// the last item opens with `and`, `or` or `nor`, and each later item is a
-// noun phrase (`no pending cleanup, unresolved claims, or losses`). A
-// predicative item (`cleanup pending`), an abandonment phrase, or a small
-// clause stays a boundary, so `No conflicts, cleanup pending.` still refuses.
-// A two-item `, and` (`No conflicts, and dirty files.`) is two clauses and
-// also stays a boundary.
-fn commas_keep_negation(clause: &[PickupToken]) -> bool {
-    if !clause
-        .iter()
-        .any(|token| matches!(token, PickupToken::Comma))
-    {
-        return false;
-    }
-    let mut segments: Vec<Vec<&str>> = vec![Vec::new()];
-    for token in clause {
-        match token {
-            PickupToken::Word(word) => {
-                if let Some(segment) = segments.last_mut() {
-                    segment.push(word.as_str());
-                }
-            }
-            PickupToken::Comma => segments.push(Vec::new()),
-            PickupToken::Boundary => {}
-        }
-    }
-    match segments.split_last() {
-        Some((last, earlier)) if !earlier.is_empty() => {
-            // `No conflicts, and dirty files.` is two clauses, not a list: a
-            // list needs a second comma before `and`, while `or` and `nor`
-            // may join the two items of a negated alternative.
-            if earlier.len() == 1 && last.first() == Some(&"and") {
-                return false;
-            }
-            last.first().is_some_and(|word| is_list_coordinator(word))
-                && segments.iter().skip(1).all(|segment| is_list_item(segment))
-        }
-        _ => false,
-    }
-}
-
-fn is_list_coordinator(word: &str) -> bool {
-    matches!(word, "and" | "or" | "nor")
-}
-
-fn is_list_item(segment: &[&str]) -> bool {
-    let content = match segment.first().copied() {
-        Some(word) if is_list_coordinator(word) => &segment[1..],
-        _ => segment,
-    };
-    if content.is_empty() || content.iter().any(|word| is_clause_breaker(word)) {
-        return false;
-    }
-    if (0..content.len()).any(|index| abandonment_phrase_at(content, index)) {
-        return false;
-    }
-    let mut seen_head = false;
-    for word in content {
-        if is_abandonment_word(word) && seen_head {
-            return false;
-        }
-        if !is_abandonment_word(word) {
-            seen_head = true;
-        }
-    }
-    true
-}
-
-fn abandonment_phrase_at(tokens: &[&str], index: usize) -> bool {
-    abandonment_phrases().iter().any(|phrase| {
-        phrase.iter().enumerate().all(|(offset, word)| {
-            tokens
-                .get(index + offset)
-                .is_some_and(|token| *token == *word)
-        })
-    })
-}
-
-fn is_clause_breaker(word: &str) -> bool {
-    matches!(
-        word,
-        "although"
-            | "am"
-            | "are"
-            | "be"
-            | "because"
-            | "been"
-            | "before"
-            | "being"
-            | "but"
-            | "continue"
-            | "continued"
-            | "continues"
-            | "did"
-            | "do"
-            | "does"
-            | "during"
-            | "get"
-            | "gets"
-            | "got"
-            | "had"
-            | "has"
-            | "have"
-            | "however"
-            | "if"
-            | "is"
-            | "leave"
-            | "leaves"
-            | "leaving"
-            | "need"
-            | "needed"
-            | "needs"
-            | "remain"
-            | "remained"
-            | "remains"
-            | "stay"
-            | "stayed"
-            | "stays"
-            | "still"
-            | "that"
-            | "these"
-            | "this"
-            | "those"
-            | "though"
-            | "until"
-            | "wait"
-            | "waited"
-            | "waits"
-            | "was"
-            | "were"
-            | "when"
-            | "where"
-            | "which"
-            | "while"
-            | "with"
-            | "without"
-    )
-}
-
-fn is_empty_helper_pickup(text: &str) -> bool {
-    let lower = text.trim().to_ascii_lowercase();
-    matches!(
-        lower.as_str(),
-        "none" | "n/a" | "na" | "no" | "no helpers" | "nothing" | "-"
-    )
-}
-
-fn start_action(group: &GroupId, seat: &str, provider: &str) -> String {
-    format!("join in a {provider} session: formation mail join {seat} --group {group}")
 }

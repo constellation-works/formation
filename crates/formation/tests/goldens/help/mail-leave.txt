@@ -1,0 +1,11 @@
+Give up this session's own seat when it is not on the roster
+
+Usage: formation mail leave [OPTIONS]
+
+Options:
+      --as <SEAT>          Seat to act as [default: your session's; general in a terminal]
+      --json               Print JSON, whatever $FORMATION_FORMAT says
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or sole not closed]
+  -h, --help               Print help
+
+The seat keeps its history. The session can then join a seat in another group.

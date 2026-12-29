@@ -12,7 +12,7 @@ mod support;
 use serde_json::json;
 
 use support::general::{
-    COLONEL, Home, json_of, refused, terminal_readable_refused, terminal_refused,
+    COLONEL, Home, LIEUTENANT, json_of, refused, terminal_readable_refused, terminal_refused,
 };
 
 #[test]
@@ -40,6 +40,7 @@ fn grants_from_the_terminal_use_general_without_self_entered_and_sessions_cannot
     assert_eq!(added["entered_by"], "general");
     assert_eq!(added["source"], "general");
     assert_eq!(added["self_entered"], false);
+    assert_eq!(added["relayed_by"], json!(null));
     assert_eq!(added["notified"], json!(["colonel"]));
 
     let listed =
@@ -84,6 +85,25 @@ fn grants_from_the_terminal_use_general_without_self_entered_and_sessions_cannot
     ));
     assert_eq!(revoked["revoked"], true);
     assert_eq!(revoked["revoked_by"], "general");
+
+    let history = json_of(&home.terminal_cmd(
+        None,
+        &["grant", "list", "--history", "--group", "trial", "--json"],
+    ));
+    let removed = &history["grants"][0];
+    assert_eq!(removed["id"], grant_id);
+    assert_eq!(removed["entered_by"], "general");
+    assert_eq!(removed["revoked_via"], "terminal");
+    assert_eq!(removed["revoked_by"], "general");
+    assert_eq!(history["grants"][1]["revoked_via"], json!(null));
+
+    terminal_refused(
+        &home.terminal_cmd(
+            Some("stranger"),
+            &["grant", "list", "--history", "--group", "trial", "--json"],
+        ),
+        "unauthorized_session",
+    );
 
     let events = home.audit();
     for command in ["grant add", "grant withhold", "grant revoke"] {
@@ -155,6 +175,111 @@ fn grants_from_the_terminal_use_general_without_self_entered_and_sessions_cannot
 }
 
 #[test]
+fn the_general_lists_the_grants_a_seat_recorded_and_the_holder_reads_who_relayed_them() {
+    let home = Home::new();
+    home.apply_roster("trial");
+    let add = |to: &'static str, class: &'static str| {
+        vec![
+            "grant",
+            "add",
+            "--group",
+            "trial",
+            "--to",
+            to,
+            "--class",
+            class,
+            "--workspace",
+            "all",
+        ]
+    };
+    json_of(&home.terminal_cmd(
+        None,
+        &[add("lieutenant", "design"), vec!["--json"]].concat(),
+    ));
+    for class in ["design", "direction"] {
+        let to = "lieutenant";
+        let mut cmd = home.command(Some(COLONEL));
+        cmd.args(add(to, class))
+            .args(["--source", "colonel chat", "--json"]);
+        let out =
+            support::SpawnedChild::spawn(&mut cmd).wait_within(std::time::Duration::from_secs(10));
+        assert!(out.status.success(), "{out:?}");
+        let added: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(added["relayed_by"], "colonel");
+        assert_eq!(added["self_entered"], false);
+    }
+
+    let list = ["grant", "list", "--group", "trial"];
+    let listed = json_of(&home.terminal_cmd(None, &[&list[..], &["--json", "--relayed"]].concat()));
+    let entries = listed["grants"].as_array().unwrap();
+    assert_eq!(entries.len(), 2, "{listed}");
+    assert!(entries.iter().all(|entry| entry["relayed_by"] == "colonel"));
+    let all = json_of(&home.terminal_cmd(None, &[&list[..], &["--json"]].concat()));
+    assert_eq!(all["grants"].as_array().unwrap().len(), 3, "{all}");
+
+    let bodies: Vec<String> = home.ok(LIEUTENANT, &["inbox"])["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|message| {
+            format!(
+                "{}: {}",
+                message["sender"].as_str().unwrap(),
+                message["body"].as_str().unwrap()
+            )
+        })
+        .collect();
+    assert!(
+        bodies.iter().any(|body| body.starts_with("colonel: ")
+            && body.contains("for the general, relayed by colonel")),
+        "{bodies:?}"
+    );
+    assert!(
+        bodies
+            .iter()
+            .any(|body| body.starts_with("general: ") && !body.contains("relayed by")),
+        "{bodies:?}"
+    );
+}
+
+#[test]
+fn history_preserves_unknown_writers_and_the_standing_grant_migration() {
+    let home = Home::new();
+    home.apply_roster("trial");
+    // No current CLI can issue a positive standing grant. Seed older records.
+    home.sql(
+        "INSERT INTO group_grant
+        (group_id,id,effect,target_kind,target,class,workspace,lifetime,
+         source,entered_at,origin,revoked_at,revoked_by)
+        VALUES ('trial',1,'grant','rank','lieutenant','land','all','standing',
+                'old',100,'house_file',200,'migration'),
+               ('trial',2,'grant','rank','lieutenant','ship','all','day',
+                'old',100,'room',200,NULL),
+               ('trial',3,'grant','rank','lieutenant','land','all','standing',
+                'old',100,'house_file',NULL,'orphan');
+         UPDATE group_grant SET entered_by = ' ', revoked_by = '' WHERE id = 2;",
+    );
+    let history = json_of(&home.terminal_cmd(
+        None,
+        &["grant", "list", "--history", "--group", "trial", "--json"],
+    ));
+    let rows = history["grants"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0]["entered_via"], "unknown");
+    assert_eq!(rows[0]["revoked_via"], "migration");
+    assert_eq!(rows[1]["entered_via"], "unknown");
+    assert_eq!(rows[1]["relayed_by"], json!(null));
+    assert_eq!(rows[1]["revoked"], true);
+    assert_eq!(rows[2]["revoked"], false);
+    assert_eq!(rows[2]["revoked_by"], json!(null));
+    assert_eq!(rows[2]["revoked_via"], json!(null));
+    assert_eq!(rows[1]["revoked_via"], "unknown");
+    let active =
+        json_of(&home.terminal_cmd(None, &["grant", "list", "--group", "trial", "--json"]));
+    assert_eq!(active["grants"], json!([]));
+}
+
+#[test]
 fn grant_success_output_obeys_terminal_environment_and_json_flag() {
     for (terminal, setting, flag, human) in [
         (true, "auto", false, true),
@@ -179,7 +304,7 @@ fn grant_success_output_obeys_terminal_environment_and_json_flag() {
                     "--limit",
                     "review only",
                 ],
-                "grant 1: design to lieutenant in site; limit: review only",
+                "grant 1: design to lieutenant in site; limit: review only; for the general, relayed by colonel",
                 "effect",
             ),
             (
@@ -192,7 +317,7 @@ fn grant_success_output_obeys_terminal_environment_and_json_flag() {
                     "--workspace",
                     "site",
                 ],
-                "withhold 2: land to lieutenant in site",
+                "withhold 2: land to lieutenant in site; for the general, relayed by colonel",
                 "effect",
             ),
             (
@@ -205,7 +330,7 @@ fn grant_success_output_obeys_terminal_environment_and_json_flag() {
                     "--workspace",
                     "site",
                 ],
-                "lieutenant may settle design in site (grant 1); limit: review only",
+                "lieutenant may settle design in site (grant 1, relayed by colonel); limit: review only",
                 "allowed",
             ),
             (&["revoke", "1"], "Revoked grant 1.", "revoked"),

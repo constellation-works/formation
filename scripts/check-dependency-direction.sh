@@ -148,83 +148,293 @@ ban() {
   fi
 }
 
-# ban_import <path> <prefix> <members_regex> <message>: fail if a grouped
-# `use <prefix>::{ ... }` (single- or multi-line) imports any direct member
-# matching <members_regex> in non-test, non-comment Rust sources.
-ban_import() {
-  local target="$1" prefix="$2" members="$3" msg="$4"
-  local files=() hits
+# use_leaves <path>: print each path imported by a `use` tree (single- or
+# multi-line, nested to any depth) in non-test, non-comment Rust sources, as
+# tab-separated <file>:<line>, 0 for plain imports, 1 for grouped, 2 for inline references, path, the `as` name if any,
+# the source line, and lexical scope.
+use_leaves() {
+  local files=() f
   while IFS= read -r f; do
     [[ -n "$f" ]] && files+=("$f")
-  done < <(find "$target" -name '*.rs' -not -path '*/tests/*' 2>/dev/null | sort)
+  done < <(find "$1" -name '*.rs' -not -path '*/tests/*' 2>/dev/null | sort)
   [[ ${#files[@]} -eq 0 ]] && return 0
-  hits=$(awk -v prefix="$prefix" -v members="$members" '
-    FNR == 1 { in_use = 0; depth = 0; skip_next = 0; skip_rest = 0 }
-    {
-      line = $0
-      sub(/\/\/.*/, "", line)
-      if (!in_use) {
-        if (line ~ "^[[:space:]]*(pub(\\([^)]*\\))?[[:space:]]+)?use[[:space:]]+(::)?" prefix "::\\{") {
-          in_use = 1
-          depth = 0
-          skip_next = 0
-          skip_rest = 0
-          sub("^[[:space:]]*(pub(\\([^)]*\\))?[[:space:]]+)?use[[:space:]]+(::)?" prefix "::", "", line)
-        } else {
-          next
-        }
+  awk -v apos="'" -v references="${2:-0}" '
+    # Return the number of `#` delimiters if `quote_pos` opens a raw string
+    # literal (`r"..."`, `br#"..."#`, `cr#"..."#`), else -1.
+    function raw_prefix(src, quote_pos,    j, k, prev) {
+      j = quote_pos - 1
+      k = 0
+      while (j >= 1 && substr(src, j, 1) == "#") {
+        k++
+        j--
       }
-      token = ""
-      n = length(line)
+      if (j < 1 || substr(src, j, 1) != "r") return -1
+      prev = (j > 1) ? substr(src, j - 1, 1) : ""
+      if (prev == "" || prev !~ /[A-Za-z0-9_]/) return k
+      if ((prev == "b" || prev == "c") && (j == 2 || substr(src, j - 2, 1) !~ /[A-Za-z0-9_]/)) return k
+      return -1
+    }
+    # Return the index of the closing quote if a char or byte literal opens at
+    # `i`, else 0 (a lifetime or a loop label).
+    function char_end(src, i,    j) {
+      if (substr(src, i + 1, 1) != "\\") return substr(src, i + 2, 1) == apos ? i + 2 : 0
+      j = index(substr(src, i + 3), apos)
+      return j ? i + 2 + j : 0
+    }
+    # Strip comments and mask string and char literals so their braces, quotes
+    # and use-like text do not affect lexical scopes or imports.
+    function strip_comments(src,    out, i, n, c, nextc, hashes, last) {
+      out = ""
+      n = length(src)
       for (i = 1; i <= n; i++) {
-        c = substr(line, i, 1)
-        if (c == "{") {
-          if (depth == 1 && token != "" && !skip_next && !skip_rest && token ~ "^(" members ")$") {
-            printf "%s:%d:%s\n", FILENAME, FNR, $0
+        c = substr(src, i, 1)
+        nextc = (i < n) ? substr(src, i + 1, 1) : ""
+        if (comment_depth > 0) {
+          if (c == "/" && nextc == "*") {
+            comment_depth++
+            i++
+          } else if (c == "*" && nextc == "/") {
+            comment_depth--
+            i++
+            if (comment_depth == 0) out = out " "
           }
-          token = ""
-          depth++
-        } else if (c == "}") {
-          if (depth == 1 && token != "" && !skip_next && !skip_rest && token ~ "^(" members ")$") {
-            printf "%s:%d:%s\n", FILENAME, FNR, $0
+        } else if (in_raw) {
+          if (c == "\"" && substr(src, i + 1, raw_hashes) == raw_end) {
+            out = out " " raw_end
+            i += raw_hashes
+            in_raw = 0
+          } else {
+            out = out " "
           }
-          token = ""
-          depth--
-          if (depth <= 0) {
-            in_use = 0
-            break
+        } else if (in_str) {
+          out = out " "
+          if (c == "\\" && i < n) {
+            i++
+            out = out " "
+          } else if (c == "\"") {
+            in_str = 0
           }
-        } else if (depth == 1 && !skip_rest && c ~ /[A-Za-z0-9_]/) {
-          token = token c
+        } else if (c == "/" && nextc == "/") {
+          break
+        } else if (c == "/" && nextc == "*") {
+          comment_depth = 1
+          i++
+        } else if (c == "\"") {
+          hashes = raw_prefix(src, i)
+          if (hashes >= 0) {
+            in_raw = 1
+            raw_hashes = hashes
+            raw_end = ""
+            while (hashes-- > 0) raw_end = raw_end "#"
+          } else {
+            in_str = 1
+          }
+          out = out " "
+        } else if (c == apos && (last = char_end(src, i))) {
+          out = out " "
+          i = last
         } else {
-          if (depth == 1 && token != "") {
-            if (!skip_next && !skip_rest && token ~ "^(" members ")$") {
-              printf "%s:%d:%s\n", FILENAME, FNR, $0
-            }
-            if (token == "as") {
-              skip_next = 1
-            } else {
-              skip_next = 0
-            }
-            token = ""
-          }
-          if (depth == 1 && c == ":") {
-            skip_rest = 1
-          } else if (depth == 1 && c == ",") {
-            skip_rest = 0
-            skip_next = 0
-          }
+          out = out c
         }
       }
-      if (in_use && depth == 1 && token != "" && !skip_next && !skip_rest && token ~ "^(" members ")$") {
-        printf "%s:%d:%s\n", FILENAME, FNR, $0
+      return out
+    }
+    # Braces outside use trees identify distinct lexical scopes.
+    function scopes(text,    j, ch, token) {
+      for (j = 1; j <= length(text); j++) {
+        ch = substr(text, j, 1)
+        # Inline paths use the same scope lookup but never introduce a binding.
+        if (references && ch ~ /[A-Za-z_]/ &&
+            (j == 1 || substr(text, j - 1, 1) !~ /[A-Za-z0-9_:]/) &&
+            match(substr(text, j), /^[A-Za-z_][A-Za-z_0-9]*([[:space:]]*::[[:space:]]*[A-Za-z_][A-Za-z_0-9]*)+/)) {
+          token = substr(text, j, RLENGTH)
+          j += RLENGTH - 1
+          gsub(/[[:space:]]/, "", token)
+          printf "%s:%d\t2\t%s\t\t%s\t%s\n", FILENAME, FNR, token, $0, FILENAME scope
+        }
+        if (ch == "{") scope = scope "/" ++scope_id
+        else if (ch == "}") {
+          for (k = length(scope); k > 0; k--) {
+            if (substr(scope, k, 1) == "/") {
+              scope = substr(scope, 1, k - 1)
+              break
+            }
+          }
+        }
       }
     }
-  ' "${files[@]}" || true)
+    # Add the word just read to the path, unless it renames it (`as x`).
+    function take() {
+      if (word == "as") {
+        renamed = 1
+      } else if (word != "" && renamed) {
+        alias = word
+      } else if (word != "") {
+        path = path word
+        pending = 1
+      }
+      word = ""
+    }
+    # A `,`, `}` or `;` ends a path: print each one once.
+    function leaf() {
+      take()
+      if (pending) printf "%s:%d\t%d\t%s\t%s\t%s\t%s\n", FILENAME, FNR, grouped, path, alias, $0, FILENAME scope
+      pending = renamed = 0
+      alias = ""
+    }
+    FNR == 1 { in_use = comment_depth = in_str = in_raw = raw_hashes = scope_id = 0; raw_end = scope = "" }
+    {
+      line = strip_comments($0) " "
+      # One pass per statement: a line may hold several.
+      while (line != "") {
+        if (!in_use) {
+          if (!match(line, /(^|[];{}])[[:space:]]*(pub(\([^)]*\))?[[:space:]]+)?use[[:space:]]+/)) { scopes(line); break }
+          use_end = RSTART + RLENGTH
+          scopes(substr(line, 1, use_end - 1))
+          line = substr(line, use_end)
+          in_use = 1
+          grouped = depth = pending = renamed = 0
+          path = word = alias = stem[0] = ""
+        }
+        for (i = 1; i <= length(line); i++) {
+          c = substr(line, i, 1)
+          if (c ~ /[A-Za-z0-9_]/) {
+            word = word c
+          } else if (c == "{") {
+            take()
+            stem[++depth] = path
+            grouped = 1
+            pending = 0
+          } else if (c == ",") {
+            leaf()
+            path = stem[depth]
+          } else if (c == "}") {
+            leaf()
+            path = ""
+            depth--
+          } else if (c == ";") {
+            leaf()
+            in_use = 0
+            break
+          } else {
+            take()
+            if (c == ":") {
+              path = path c
+            } else if (c == "*") {
+              path = path c
+              pending = 1
+            }
+          }
+        }
+        # Keep the `;`: the next `use` is anchored on it.
+        line = in_use ? "" : substr(line, i)
+      }
+    }
+  ' "${files[@]}"
+}
+
+# ban_import <path> <prefix> <members_regex> <message>: fail if a grouped
+# `use` tree imports a path that starts `<prefix>::<member>`, with <member>
+# matching <members_regex>. Ungrouped paths are `ban`'s.
+ban_import() {
+  local target="$1" prefix="$2" members="$3" msg="$4"
+  local hits
+  hits=$(use_leaves "$target" \
+    | awk -F'\t' -v banned="^(::)?($prefix)::($members)(::|\$)" \
+        '$2 == 1 && $3 ~ banned { print $1 ":" $5 }')
   if [[ -n "$hits" ]]; then
     echo "$hits" >&2
     err "$msg"
   fi
+}
+
+# Check the subject order in docs/architecture/formation-core.md (R39).
+# Resolve app aliases within their lexical scope. Each binding shadows
+# an outer binding, including when its source is not the application module.
+app_order_violations() {
+  LC_ALL=C use_leaves "$1" 1 | LC_ALL=C awk -F'\t' '
+    BEGIN {
+      level["artifact"] = level["redact"] = level["wake"] = 1
+      level["duty"] = 2
+      level["roster"] = 3
+      level["grant"] = level["mail"] = 4
+      level["request"] = level["watch"] = level["seat_view"] = 5
+      level["status"] = level["hook"] = 6
+      level["init"] = 7
+      level["update"] = 8
+    }
+    function binding(scope, name,    key) {
+      while (scope != "") {
+        key = scope SUBSEP name
+        if (key in bound) return key
+        if (scope !~ /\/[0-9]+$/) break
+        sub(/\/[0-9]+$/, "", scope)
+      }
+      return ""
+    }
+    function module_depth(file,    parts, count) {
+      sub(/^.*\/app\//, "", file)
+      sub(/\.rs.*/, ".rs", file)
+      count = split(file, parts, "/")
+      return count - (parts[count] == "mod.rs")
+    }
+    function is_app(path, scope,    key) {
+      sub(/::self$/, "", path)
+      if (path ~ /^(::)?crate::app$/ || path ~ /^super(::super)*::app$/) return 1
+      if (path ~ /^super(::super)*$/)
+        return 1 + gsub(/::/, "", path) == module_depth(scope)
+      sub(/^self::/, "", path)
+      if (path !~ /^[A-Za-z_][A-Za-z_0-9]*$/) return 0
+      key = binding(scope, path)
+      return key != "" ? app[key] : path == "app"
+    }
+    {
+      loc[NR] = $1; path[NR] = $3; alias[NR] = $4; line[NR] = $5; scope[NR] = $6
+      if ($2 == 2) next
+      if (alias[NR] == "" && path[NR] !~ /\*$/) {
+        name = path[NR]
+        sub(/::self$/, "", name)
+        sub(/^.*::/, "", name)
+        alias[NR] = name
+      }
+      if (alias[NR] != "" && alias[NR] != "_") bound[$6 SUBSEP alias[NR]] = 1
+    }
+    END {
+      do {
+        grew = 0
+        for (i = 1; i <= NR; i++) {
+          key = scope[i] SUBSEP alias[i]
+          if (alias[i] != "" && !app[key] && is_app(path[i], scope[i])) {
+            app[key] = 1; grew = 1
+          }
+        }
+      } while (grew)
+      for (i = 1; i <= NR; i++) {
+        file = loc[i]
+        sub(/^.*\/app\//, "", file)
+        depth = module_depth(file)
+        from = file
+        sub(/[.\/].*$/, "", from)
+        if (!(from in level)) continue
+
+        # A relative import must reach app, not a same-named local module.
+        prefix = path[i]
+        if (prefix ~ /^super::/) {
+          for (n = 0; sub(/^super::/, "", prefix); n++) {}
+          if (!sub(/^app::/, "", prefix) && n != depth) continue
+        } else if (!sub(/^(::)?crate::app::/, "", prefix)) {
+          sub(/^self::/, "", prefix)
+          root = prefix
+          sub(/::.*/, "", root)
+          if (!is_app(root, scope[i]) || !sub(/^[^:]+::/, "", prefix)) continue
+        }
+        sub(/::.*/, "", prefix)
+        if (prefix in level && prefix != from &&
+            (level[from] <= level[prefix] || (from == "update" && prefix == "hook")))
+          print loc[i] ": " from " must not import " prefix ": " line[i]
+      }
+    }
+  '
 }
 
 STORE=crates/formation-store/src
@@ -283,6 +493,23 @@ ban_import "$CORE"   'std' 'net'                                           "no c
 # The runtime sits below the apps; apps depend on it, never the reverse (R1).
 ban "$CORE/runtime"  'crate::app'                                         "runtime must not import an app"
 ban_import "$CORE/runtime" 'crate' 'apps?'                                  "runtime must not import an app"
+# Duty holds pure file parsing and pinned-assignment checks below roster;
+# roster reads pinned duties, never the reverse (R1).
+ban "$CORE/app/duty" '(crate::app|super)::roster\b|\bapp::roster\b'         "duty must not import roster"
+ban_import "$CORE/app/duty" 'crate::app' 'roster'                           "duty must not import roster"
+ban_import "$CORE/app/duty" 'super(::super)*' 'roster'                                "duty must not import roster"
+subject_hits=$(app_order_violations "$CORE/app")
+if [[ -n "$subject_hits" ]]; then
+  echo "$subject_hits" >&2
+  err "core app imports must follow subject order"
+fi
+ban "$CORE/app/roster" '\b(app|super)::mail\b'                         "roster must not import mail"
+ban_import "$CORE/app/roster" 'super(::super)*' 'mail'                     "roster must not import mail"
+# Grant needs no mail state for the shared legacy write refusal, which lives
+# in the runtime (R1).
+ban "$CORE/app/grant" '\b(app|super)::mail\b'                             "grant must not import mail"
+ban_import "$CORE/app/grant" 'crate::app' 'mail'                           "grant must not import mail"
+ban_import "$CORE/app/grant" 'super(::super)*' 'mail'                      "grant must not import mail"
 # One chokepoint (R24): only runtime/exec.rs starts the runtime and the audit
 # guard. An app's exec forwards to it and supplies its parts through `App`.
 ban "$CORE/app"     'AuditGuard|Runtime::start'                           "an app runs through runtime::exec; it must not start the runtime or the audit guard"

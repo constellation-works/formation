@@ -6,6 +6,15 @@
 /// `mail join` never creates a group; a test that needs only a joined seat opens one here instead
 /// of staging a full plan.
 pub(crate) fn open(home: &std::path::Path, id: &str) {
+    create(home, id, false);
+}
+
+/// Open the same fixture with an explicit Scribe link.
+pub(crate) fn linked(home: &std::path::Path, id: &str) {
+    create(home, id, true);
+}
+
+fn create(home: &std::path::Path, id: &str, linked: bool) {
     use formation_store::contract::{
         GROUP_FORMAT_VERSION, GroupIdentityRequest, OpenGroup, OpeningAttempt,
     };
@@ -18,7 +27,11 @@ pub(crate) fn open(home: &std::path::Path, id: &str) {
         .open_group(&OpenGroup {
             format_version: GROUP_FORMAT_VERSION,
             opening_attempt: &attempt,
-            identity: GroupIdentityRequest::Local(Some(&group)),
+            identity: if linked {
+                GroupIdentityRequest::Scribe(&group)
+            } else {
+                GroupIdentityRequest::Local(Some(&group))
+            },
             title: None,
             actor: None,
             reason: "fixture",

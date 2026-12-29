@@ -5,15 +5,15 @@
 //! or retired.
 
 use formation_store::contract::{
-    ADMIRAL, GENERAL, GroupLifecycle, GroupSeatState, NewWatch, WatchEntry, WatchHandover,
-    WatchLeaseStatus, WatchRole, WatchState,
+    ADMIRAL, GENERAL, GroupLifecycle, GroupSeatState, NewWatch, Undelivered, WatchEntry,
+    WatchHandover, WatchLeaseStatus, WatchRole, WatchState,
 };
 use formation_store::{GroupId, GroupSnapshot, GroupTx, HomeStore, Snapshot, Store};
 
 use super::{Ctx, Error, SeatRef, caller_ref, refused};
-use crate::app::mail::read_only;
+use crate::app::mail::Reach;
 use crate::app::mail::send::{only_the_colonel, unknown_recipient};
-use crate::runtime::{Target, reserve_envelope_id};
+use crate::runtime::{Target, legacy_read_only, reserve_envelope_id, retired_seat_refusal};
 
 /// Run one expression against whichever store is behind the view.
 macro_rules! each {
@@ -65,7 +65,7 @@ impl Room<'_> {
         apply: impl FnOnce(&RoomTx<'_, '_>) -> Result<T, Error>,
     ) -> Result<T, Error> {
         match self {
-            Self::Legacy { .. } => Err(read_only()),
+            Self::Legacy { .. } => Err(legacy_read_only()),
             Self::Group { home, id } => home.write_group(id, |tx| apply(&RoomTx(tx))),
         }
     }
@@ -79,7 +79,7 @@ impl Room<'_> {
         apply: impl FnOnce(&RoomTx<'_, '_>) -> Result<T, Error>,
     ) -> Result<Option<T>, Error> {
         match self {
-            Self::Legacy { .. } => Err(read_only()),
+            Self::Legacy { .. } => Err(legacy_read_only()),
             Self::Group { home, id } => home.write(|tx| {
                 let closed = tx
                     .groups()
@@ -96,7 +96,7 @@ impl Room<'_> {
     /// Refuse a legacy room, which is only read, and a closed group.
     pub(super) fn ensure_open(&self) -> Result<(), Error> {
         match self {
-            Self::Legacy { .. } => Err(read_only()),
+            Self::Legacy { .. } => Err(legacy_read_only()),
             Self::Group { id, .. } if self.read(|view| view.closed())? => {
                 Err(refused("group_state", format!("group {id} is closed")))
             }
@@ -109,6 +109,16 @@ impl Room<'_> {
 pub(super) struct Occupant {
     pub(super) seat: String,
     generation: Option<u64>,
+}
+
+impl Occupant {
+    /// The seat of a session whose binding the caller has already verified.
+    pub(super) fn bound(seat: &str, generation: u64) -> Self {
+        Self {
+            seat: seat.to_owned(),
+            generation: Some(generation),
+        }
+    }
 }
 
 /// A read snapshot of the room or group.
@@ -137,10 +147,12 @@ impl View<'_, '_> {
             (Self::Legacy(snapshot), SeatRef::Session(session)) => {
                 legacy_session(snapshot.seats().by_session(session)?)
             }
-            (Self::Group(group), SeatRef::Name(name)) => occupied(group.seats().get(name)?),
+            (Self::Group(group), SeatRef::Name(name)) => {
+                occupied(group.group_id(), name, group.seats().get(name)?)
+            }
             (Self::Group(group), SeatRef::Session(session)) => {
                 let name = group.seats().by_session(session)?.ok_or_else(unbound)?;
-                occupied(group.seats().get(&name)?)
+                occupied(group.group_id(), &name, group.seats().get(&name)?)
             }
         }
     }
@@ -161,6 +173,15 @@ impl View<'_, '_> {
         each!(self, view => view.watch().holds_lease(id, now))
     }
 
+    /// Whether `seat` receives or added an enabled watch that nobody reads. A legacy room has no
+    /// reader.
+    pub(super) fn lacks_reader(&self, seat: &str, now: i64) -> Result<bool, Error> {
+        match self {
+            Self::Legacy(_) => Ok(false),
+            Self::Group(group) => group.watch().lacks_reader(seat, now),
+        }
+    }
+
     pub(super) fn watches(&self) -> Result<Vec<WatchEntry>, Error> {
         each!(self, view => view.watch().list())
     }
@@ -173,10 +194,10 @@ impl RoomTx<'_, '_> {
     pub(super) fn occupant(&self, seat: SeatRef<'_>) -> Result<Occupant, Error> {
         match seat {
             SeatRef::Admiral => Err(seat_required()),
-            SeatRef::Name(name) => occupied(self.0.seats().get(name)?),
+            SeatRef::Name(name) => occupied(self.0.group_id(), name, self.0.seats().get(name)?),
             SeatRef::Session(session) => {
                 let name = self.0.seats().by_session(session)?.ok_or_else(unbound)?;
-                occupied(self.0.seats().get(&name)?)
+                occupied(self.0.group_id(), &name, self.0.seats().get(&name)?)
             }
         }
     }
@@ -237,6 +258,57 @@ impl RoomTx<'_, '_> {
 
     pub(super) fn mark_watch(&self, receipt: i64, name: &str, by: &str) -> Result<(), Error> {
         self.0.messages().mark_watch(receipt, name, by)
+    }
+
+    /// Whether `seat` is joined and not retired.
+    pub(super) fn active(&self, seat: &str) -> Result<bool, Error> {
+        Ok(self.0.seats().active_seen(seat)?.is_some())
+    }
+
+    pub(super) fn watches(&self) -> Result<Vec<WatchEntry>, Error> {
+        self.0.watch().list()
+    }
+
+    pub(super) fn reach(
+        &self,
+        seat: &str,
+        now: i64,
+    ) -> Result<Option<(GroupSeatState, Reach)>, Error> {
+        crate::app::mail::reach::read(self.0, seat, now)
+    }
+
+    pub(super) fn undelivered_since(
+        &self,
+        before: i64,
+        except: &str,
+    ) -> Result<Vec<Undelivered>, Error> {
+        self.0.messages().undelivered_since(before, except)
+    }
+
+    pub(super) fn has_watch_mail_after(
+        &self,
+        receipt: i64,
+        watch: &str,
+        id: &str,
+    ) -> Result<bool, Error> {
+        self.0.messages().has_watch_mail_after(receipt, watch, id)
+    }
+
+    /// Insert one envelope under a known identifier and return its receipt.
+    pub(super) fn insert(
+        &self,
+        sender: &str,
+        recipient: &str,
+        id: &str,
+        body: &str,
+        now: i64,
+    ) -> Result<i64, Error> {
+        self.0.messages().insert(sender, recipient, id, body, now)
+    }
+
+    /// Whether `watch stop` ended the reading of this group's set.
+    pub(super) fn reading_stopped(&self, now: i64) -> Result<bool, Error> {
+        Ok(self.0.watch().readers(now)?.stopped_at.is_some())
     }
 
     pub(super) fn put(&self, watch: &NewWatch<'_>) -> Result<bool, Error> {
@@ -324,6 +396,18 @@ impl RoomTx<'_, '_> {
         self.0.watch_reader().register(seat, pid, now, expires_at)
     }
 
+    pub(super) fn register_vacant(
+        &self,
+        seat: &str,
+        pid: u32,
+        now: i64,
+        expires_at: i64,
+    ) -> Result<Option<i64>, Error> {
+        self.0
+            .watch_reader()
+            .register_vacant(seat, pid, now, expires_at)
+    }
+
     pub(super) fn pulse(
         &self,
         id: i64,
@@ -384,19 +468,21 @@ fn legacy_session(seat: Option<String>) -> Result<Occupant, Error> {
     .ok_or_else(seat_required)
 }
 
-fn occupied(state: Option<GroupSeatState>) -> Result<Occupant, Error> {
-    state
-        .filter(|state| state.retired_at.is_none())
-        .map(|state| Occupant {
+fn occupied(group: &GroupId, name: &str, state: Option<GroupSeatState>) -> Result<Occupant, Error> {
+    match state {
+        Some(state) if state.retired_at.is_none() => Ok(Occupant {
             seat: state.name,
             generation: Some(state.generation),
-        })
-        .ok_or_else(|| {
-            refused(
-                "unknown_seat",
-                "seat is not an active seat in this group; run `formation mail join` first",
-            )
-        })
+        }),
+        Some(_) => Err(refused("unknown_seat", retired_seat_refusal(name, group))),
+        None => Err(refused(
+            "unknown_seat",
+            format!(
+                "seat `{name}` is not an active seat in group `{group}`; \
+                 run `formation mail join {name} --group {group}` from the seat's session first"
+            ),
+        )),
+    }
 }
 
 fn holds(state: Option<GroupSeatState>, occupant: &Occupant) -> bool {

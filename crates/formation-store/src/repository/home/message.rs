@@ -1,17 +1,17 @@
 //! Group-scoped mail envelopes, per-group monotonic receipts and thread links.
 
 use cw_base::Error;
-use cw_sqlite::rusqlite::{Connection, OptionalExtension, Row, params};
+use cw_sqlite::rusqlite::{Connection, OptionalExtension, params};
 
 use super::seat;
 use crate::contract::{
-    DeliveryState, GroupId, LogMessage, Mailbox, Message, SentMessage, ThreadLink, rfc3339,
+    GENERAL, GroupId, LogMessage, Mailbox, Message, SentMessage, ThreadLink, Undelivered,
 };
 use crate::error;
 use crate::error::Failure;
-use crate::repository::message::{LogQuery, PriorDelivery};
-
-const INBOX_PAGE_SIZE: i64 = 32;
+use crate::repository::message::{
+    INBOX_PAGE_SIZE, LogQuery, PriorDelivery, envelope, log_message, sent_message,
+};
 
 /// Envelopes visible in one group's committed snapshot.
 pub struct GroupMessages<'a> {
@@ -88,20 +88,10 @@ impl GroupMessages<'_> {
             )
             .map_err(error::sql)?;
         let messages = stmt
-            .query_map(params![self.group_id.as_str(), seat_name, limit], |row| {
-                let state = match (row.get(4)?, row.get(5)?) {
-                    (true, _) => DeliveryState::Acked,
-                    (false, true) => DeliveryState::Delivered,
-                    (false, false) => DeliveryState::Stored,
-                };
-                Ok(SentMessage {
-                    receipt: row.get(0)?,
-                    id: row.get(1)?,
-                    recipient: row.get(2)?,
-                    sent: row.get::<_, Option<i64>>(3)?.and_then(rfc3339),
-                    state,
-                })
-            })
+            .query_map(
+                params![self.group_id.as_str(), seat_name, limit],
+                sent_message,
+            )
             .map_err(error::sql)?
             .collect::<Result<_, _>>()
             .map_err(error::sql)?;
@@ -220,6 +210,19 @@ impl GroupMessagesMut<'_> {
         self.conn
             .query_row(
                 "SELECT count(*) FROM group_message
+                  WHERE group_id = ?1 AND recipient = ?2
+                    AND ack = 0 AND delivered IS NULL",
+                params![self.group_id.as_str(), seat_name],
+                |row| row.get(0),
+            )
+            .map_err(error::sql)
+    }
+
+    /// When the oldest mail eligible for hook delivery in this group was sent.
+    pub fn oldest_undelivered_sent(&self, seat_name: &str) -> Result<Option<i64>, Error> {
+        self.conn
+            .query_row(
+                "SELECT min(sent) FROM group_message
                   WHERE group_id = ?1 AND recipient = ?2
                     AND ack = 0 AND delivered IS NULL",
                 params![self.group_id.as_str(), seat_name],
@@ -363,6 +366,53 @@ impl GroupMessagesMut<'_> {
         Ok(receipt)
     }
 
+    /// Undelivered mail stored up to `before`, oldest message first, one entry for each pair of
+    /// owner and recipient. The owner is the sender, or the seat that added the watch.
+    ///
+    /// Mail produced by the watch name `except` is left out, and so is mail to `general`.
+    pub fn undelivered_since(&self, before: i64, except: &str) -> Result<Vec<Undelivered>, Error> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT coalesce(watch_added_by, sender) AS owner, recipient,
+                        min(receipt), min(sent), count(*)
+                   FROM group_message
+                  WHERE group_id = ?1 AND ack = 0 AND delivered IS NULL
+                    AND sent <= ?2 AND recipient != ?4
+                    AND (watch_name IS NULL OR watch_name != ?3)
+                  GROUP BY owner, recipient
+                  ORDER BY min(receipt) ASC",
+            )
+            .map_err(error::sql)?;
+        stmt.query_map(
+            params![self.group_id.as_str(), before, except, GENERAL],
+            |row| {
+                Ok(Undelivered {
+                    owner: row.get(0)?,
+                    recipient: row.get(1)?,
+                    receipt: row.get(2)?,
+                    sent: row.get(3)?,
+                    count: row.get(4)?,
+                })
+            },
+        )
+        .map_err(error::sql)?
+        .collect::<Result<_, _>>()
+        .map_err(error::sql)
+    }
+
+    /// Whether the watch name `watch` produced an envelope `id` after `receipt`.
+    pub fn has_watch_mail_after(&self, receipt: i64, watch: &str, id: &str) -> Result<bool, Error> {
+        self.conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM group_message
+                    WHERE group_id = ?1 AND receipt > ?2 AND watch_name = ?3 AND id = ?4)",
+                params![self.group_id.as_str(), receipt, watch, id],
+                |row| row.get(0),
+            )
+            .map_err(error::sql)
+    }
+
     /// Attach trusted watch provenance to a newly inserted envelope in this group.
     pub fn mark_watch(&self, receipt: i64, name: &str, added_by: &str) -> Result<(), Error> {
         let affected = self
@@ -483,46 +533,4 @@ fn operator_mailbox(conn: &Connection, group_id: &GroupId, name: &str) -> Result
         },
     )
     .map_err(error::sql)
-}
-
-fn envelope(row: &Row<'_>) -> cw_sqlite::rusqlite::Result<Message> {
-    Ok(Message {
-        receipt: row.get(0)?,
-        id: row.get(1)?,
-        sender: row.get(2)?,
-        body: row.get(3)?,
-        watch_name: row.get(6)?,
-        watch_added_by: row.get(7)?,
-        terminal: row.get(8)?,
-        reply_to: row.get(9)?,
-        request_id: row.get(10)?,
-        sent: row.get::<_, Option<i64>>(4)?.and_then(rfc3339),
-        delivered: row.get::<_, Option<i64>>(5)?.and_then(rfc3339),
-    })
-}
-
-fn log_message(row: &Row<'_>) -> cw_sqlite::rusqlite::Result<LogMessage> {
-    let ack: bool = row.get(6)?;
-    let delivered: Option<i64> = row.get(7)?;
-    Ok(LogMessage {
-        receipt: row.get(0)?,
-        id: row.get(1)?,
-        sender: row.get(2)?,
-        recipient: row.get(3)?,
-        body: row.get(4)?,
-        sent: row.get::<_, Option<i64>>(5)?.and_then(rfc3339),
-        state: if ack {
-            DeliveryState::Acked
-        } else if delivered.is_some() {
-            DeliveryState::Delivered
-        } else {
-            DeliveryState::Stored
-        },
-        watch_name: row.get(8)?,
-        watch_added_by: row.get(9)?,
-        terminal: row.get(10)?,
-        reply_to: row.get(11)?,
-        request_id: row.get(12)?,
-        delivered: delivered.and_then(rfc3339),
-    })
 }

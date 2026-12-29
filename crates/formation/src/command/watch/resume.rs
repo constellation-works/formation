@@ -17,10 +17,11 @@ pub(super) struct Resume {
     to: Option<String>,
 }
 
-pub(super) fn run(env: &Env, args: Resume) -> ExitCode {
+pub(super) fn run(env: &Env, args: Resume, queue: &dyn Fn(&str) -> bool) -> ExitCode {
     let cmd = set::Command::Resume {
         name: args.name,
         to: args.to,
+        queue,
     };
     set::exec(env, cmd, |result| {
         output::watch_set_result(result, output::WatchSetListFormat::Human)

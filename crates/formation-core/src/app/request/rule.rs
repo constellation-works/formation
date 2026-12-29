@@ -4,7 +4,7 @@ use cw_base::{Error, Kind};
 use formation_store::RosterSeat;
 use formation_store::contract::roster::Rank;
 use formation_store::contract::{
-    ADMIRAL, GENERAL, Request, RequestOption, RequestState, identifier,
+    ADMIRAL, GENERAL, Request, RequestOption, RequestSettlement, RequestState, identifier,
 };
 use std::collections::BTreeSet;
 use time::OffsetDateTime;
@@ -48,8 +48,13 @@ pub(super) enum Failure {
     UnauthorizedSession(String),
     #[error("private subagents hold no Formation seat, mailbox, grant or independent assignment")]
     PrivateNoSeat,
-    #[error("seat `{0}` has not joined this group; run `formation mail join` first")]
-    UnjoinedSeat(String),
+    #[error(
+        "seat `{0}` has not joined group `{1}`; \
+         run `formation mail join {0} --group {1}` from the seat's session first"
+    )]
+    UnjoinedSeat(String, String),
+    #[error("{0}")]
+    RetiredSeat(String),
     #[error(
         "{0:?} is not a seat of this group and is on none of its requests; \
          `formation roster list` shows the seats"
@@ -146,7 +151,9 @@ impl From<Failure> for Error {
             Failure::SeatRequired => "seat_required",
             Failure::UnauthorizedSession(_) => "unauthorized_session",
             Failure::PrivateNoSeat => "private_no_seat",
-            Failure::UnjoinedSeat(_) | Failure::UnknownName(_) => "unknown_seat",
+            Failure::UnjoinedSeat(..) | Failure::RetiredSeat(_) | Failure::UnknownName(_) => {
+                "unknown_seat"
+            }
             Failure::UnknownRequest(_) => "unknown_request",
             Failure::Settled(_) => "request_settled",
             Failure::NotHolder(..) => "request_not_holder",
@@ -170,6 +177,7 @@ impl From<Failure> for Error {
 pub(super) struct ListFilter {
     waiting: Option<String>,
     settled_by: Option<String>,
+    relayed: bool,
     since: Option<OffsetDateTime>,
 }
 
@@ -184,6 +192,7 @@ impl ListFilter {
         Ok(Self {
             waiting: filter.waiting,
             settled_by: filter.settled_by,
+            relayed: filter.relayed,
             since,
         })
     }
@@ -209,17 +218,27 @@ impl ListFilter {
 
     pub(super) fn matches_for(&self, version: GroupVersion, request: &Request) -> bool {
         let operator = version.operator();
-        let overturned_by = |seat: &String| {
-            request.overturned.iter().any(|entry| {
-                &entry.seat == seat && self.since.is_none_or(|since| entry.at >= since)
-            })
+        let by_ruling = self.settled_by.is_some() || self.relayed;
+        let settled_match = |entry: &RequestSettlement| {
+            self.settled_by
+                .as_ref()
+                .is_none_or(|seat| seat == &entry.seat)
+                && (!self.relayed || relay(&request.asker, entry).is_some())
+                && self.since.is_none_or(|since| entry.at >= since)
         };
+        let reopened_match = |entry: &RequestSettlement| {
+            self.relayed
+                && self.settled_by.is_none()
+                && reopen_relay(&request.asker, entry).is_some()
+                && self
+                    .since
+                    .is_none_or(|since| entry.reopened_at.is_some_and(|at| at >= since))
+        };
+        let ruled = |entry: &RequestSettlement| settled_match(entry) || reopened_match(entry);
+        let overturned = request.overturned.iter().any(ruled);
         match &request.state {
             RequestState::Open { holder } => {
-                if self
-                    .settled_by
-                    .as_ref()
-                    .is_some_and(|seat| !overturned_by(seat))
+                if (by_ruling && !overturned)
                     || self.waiting.as_ref().is_some_and(|name| {
                         if name == operator {
                             holder.as_deref().is_some_and(|seat| seat != operator)
@@ -235,10 +254,8 @@ impl ListFilter {
                 if self.waiting.is_some() {
                     return false;
                 }
-                if let Some(seat) = &self.settled_by {
-                    return (seat == &settlement.seat
-                        && self.since.is_none_or(|since| settlement.at >= since))
-                        || overturned_by(seat);
+                if by_ruling {
+                    return ruled(settlement) || overturned;
                 }
             }
         }
@@ -246,6 +263,73 @@ impl ListFilter {
         self.since.is_none_or(|since| {
             request.updated_at >= since || request.advice.iter().any(|advice| advice.at >= since)
         })
+    }
+}
+
+/// How an answer of the operator that a seat recorded reached the request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Relay<'a> {
+    /// The seat that recorded the answer.
+    pub by: &'a str,
+    /// Whether that seat had asked the question itself.
+    pub self_entered: bool,
+}
+
+/// The relay behind `settlement`, or none when a seat decided under its own authority or the
+/// operator settled from a terminal.
+pub fn relay<'a>(asker: &str, settlement: &'a RequestSettlement) -> Option<Relay<'a>> {
+    let by = settlement.entered_by.as_deref()?;
+    (matches!(settlement.seat.as_str(), ADMIRAL | GENERAL) && !settlement.terminal).then(|| Relay {
+        by,
+        self_entered: by == asker,
+    })
+}
+
+/// The relay behind reopening `settlement`, or none when the operator reopened from a terminal
+/// or the record predates reopen tracking.
+pub fn reopen_relay<'a>(asker: &str, settlement: &'a RequestSettlement) -> Option<Relay<'a>> {
+    let by = settlement.reopened_by.as_deref()?;
+    (!settlement.reopened_terminal).then(|| Relay {
+        by,
+        self_entered: by == asker,
+    })
+}
+
+/// Who reopened an overturned settlement, in words, or none when the record predates reopen
+/// tracking.
+pub fn reopener(asker: &str, settlement: &RequestSettlement, operator: &str) -> Option<String> {
+    if let Some(relay) = reopen_relay(asker, settlement) {
+        let own = if relay.self_entered {
+            " (self-entered)"
+        } else {
+            ""
+        };
+        Some(format!("{operator}, relayed by {}{own}", relay.by))
+    } else if settlement.reopened_terminal {
+        Some(format!("{operator} (from a terminal)"))
+    } else {
+        None
+    }
+}
+
+/// Who decided, in words: a seat, the operator from a terminal, or the operator as a seat relayed
+/// him.
+pub fn decider(asker: &str, settlement: &RequestSettlement) -> String {
+    let seat = &settlement.seat;
+    match relay(asker, settlement) {
+        Some(relay) => {
+            let own = if relay.self_entered {
+                " (self-entered)"
+            } else {
+                ""
+            };
+            format!("{seat}, relayed by {}{own}", relay.by)
+        }
+        // An early record of the operator's answer that does not say who entered it.
+        None if matches!(seat.as_str(), ADMIRAL | GENERAL) && !settlement.terminal => {
+            format!("{seat} (who entered it is not recorded)")
+        }
+        None => seat.clone(),
     }
 }
 
@@ -496,47 +580,33 @@ pub(super) fn check_not_former_parent(
     Ok(())
 }
 
-/// Choose the workspace a new request targets.
-///
-/// An explicit `all` or a workspace some applied seat belongs to is kept; anything else is
-/// refused. With no value the request keeps the asker's own workspace, or `all` without one.
-pub(super) fn workspace(
+/// Only an open with neither flag inherits the asker's workspace.
+pub(super) fn scope(
     asker: &RosterSeat,
     roster: &[RosterSeat],
-    requested: Option<String>,
-) -> Result<String, Error> {
-    let Some(requested) = requested else {
-        return Ok(asker
-            .assigned_workspaces()
-            .into_iter()
-            .next()
-            .unwrap_or_else(|| ALL_WORKSPACES.to_owned()));
-    };
+    workspace: Option<String>,
+    binds: &[String],
+) -> Result<(String, Vec<String>), Error> {
+    let target = workspace
+        .or_else(|| binds.first().cloned())
+        .or_else(|| asker.assigned_workspaces().into_iter().next())
+        .unwrap_or_else(|| ALL_WORKSPACES.to_owned());
     let known = known_workspaces(roster);
-    check_workspace(&known, requested)
+    let workspaces = bound_workspaces(&target, binds)
+        .into_iter()
+        .map(|name| check_workspace(&known, name.to_owned()))
+        .collect::<Result<_, _>>()?;
+    Ok((target, workspaces))
 }
 
-/// Choose the workspaces a new request binds.
-///
-/// With no `--binds`, the request binds its own target workspace. Each explicit value must be
-/// `all` or a workspace some applied seat belongs to; duplicates are dropped in supply order.
-pub(super) fn binds(
-    roster: &[RosterSeat],
-    target_workspace: &str,
-    requested: Vec<String>,
-) -> Result<Vec<String>, Error> {
-    if requested.is_empty() {
-        return Ok(vec![target_workspace.to_owned()]);
-    }
-    let known = known_workspaces(roster);
-    let mut result = Vec::with_capacity(requested.len());
-    for value in requested {
-        let valid = check_workspace(&known, value)?;
-        if !result.contains(&valid) {
-            result.push(valid);
-        }
-    }
-    Ok(result)
+/// The target comes first, including on older rows whose explicit binds omitted it.
+/// Derive the same set for authorization and mail without changing stored history.
+pub(super) fn bound_workspaces<'a>(target: &'a str, binds: &'a [String]) -> Vec<&'a str> {
+    let mut seen = BTreeSet::new();
+    std::iter::once(target)
+        .chain(binds.iter().map(String::as_str))
+        .filter(|name| seen.insert(*name))
+        .collect()
 }
 
 fn known_workspaces(roster: &[RosterSeat]) -> BTreeSet<&str> {
@@ -598,7 +668,9 @@ fn describe_ruling(request: &Request) -> String {
         .unwrap_or_else(|_| settlement.at.unix_timestamp().to_string());
     let mut line = format!(
         "request `{}` settled by `{}` with option `{}`{text} at {at}",
-        request.id, settlement.seat, settlement.option,
+        request.id,
+        decider(&request.asker, settlement),
+        settlement.option,
     );
     if let Some(note) = &settlement.note {
         line.push_str(&format!(", noting {note:?}"));
@@ -700,7 +772,7 @@ pub(super) fn settlement_recipients_for(
 
     push(&request.asker);
 
-    let bound: &[String] = &request.binds;
+    let bound = bound_workspaces(&request.workspace, &request.binds);
 
     match version {
         GroupVersion::Legacy => {

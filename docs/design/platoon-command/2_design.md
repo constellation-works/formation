@@ -2,7 +2,7 @@
 title: Formation — Platoon command design
 owner: codex
 created_date: 2026-12-19
-updated_date: 2026-12-22
+updated_date: 2026-12-28
 status: Accepted
 feature: platoon-command
 doc_role: design
@@ -272,7 +272,7 @@ Use full rank names in commands and short forms in seat IDs. For example,
 | `group` | `add list show update check apply start handoff close` | Open a session, inspect its tree, change metadata or suspend and resume an open group, start and replace seats through host adapters and record closure |
 | `status` | top-level command | Keep the operational overview, including mail, reader, watches, requests and degraded sources |
 | `roster` | `add list show update retire` | Manage individual seats, including the brief formerly on a card. Filter by group, rank, unit and active state |
-| `unit` | `add list show update move retire` | Inspect unit definitions or manage deployed units, modes and parents |
+| `unit` | `add kinds list show update move retire` | Inspect unit definitions or manage deployed units, modes and parents |
 | `rank` | `list show` | Read duties and eligible commands for a rank |
 | `duty` | `check list show` | Validate and read duty.toml or inspect assigned duties |
 | `duty` | `report verify block waive handoff` | Record evidence against a seat's assigned duty within a group |
@@ -281,7 +281,7 @@ Group membership is derived from roster entries. A group update cannot bypass
 the seat lifecycle. Suspension blocks new assignments and preserves existing
 claims. Closing is final. Inactive and offline are different states.
 
-Reserve unit kind names for definitions. `unit list` lists kinds and
+Reserve unit kind names for definitions. `unit kinds` lists kinds offline and
 `unit list --deployed` lists instances in the selected group. `unit show platoon`
 explains a kind. `unit show orbit` resolves an instance. Rank names are
 repeatable, so `roster show` takes a unique seat ID. List filters accept
@@ -364,6 +364,13 @@ formation unit move canon --parent tools --generation 1 --authorize-expansion \
   --revision 6 --reason "Shared releases" --group g-23
 formation unit list --deployed --group g-23
 ```
+
+A session can also sit in a seat that never gets on the roster, for example after a
+join under a mistyped name. Nobody can retire such a seat, so the session gives it up
+itself with `formation mail leave`. That keeps the seat and its history, advances the
+occupant generation and frees the session for another group. It refuses while open
+requests, watches or a reader lease are tied to the seat, and for every seat on the
+roster, which only the colonel hands over or retires.
 
 Bulk changes preview the affected seats and require `--confirm` to apply.
 Retirement and close require confirmation. Keep validation and bulk application
@@ -561,6 +568,13 @@ without silently dropping records.
 
 ## 6. Migration and verification
 
+For one published release, bare `unit list` keeps the human and JSON output of
+`unit kinds` and warns once on stderr. Both reject an explicit `--group`.
+Use `unit list --deployed` for group instances, including retired units.
+After that release and a separate decision by the general, bare `unit list`
+can adopt the same group selection and output as `unit list --deployed`.
+Keep the explicit form working through both steps.
+
 Keep the new hierarchy distinct from the historical meaning of a rank.
 
 | Existing surface | Target for new groups |
@@ -712,6 +726,8 @@ These rules came from the first shifts and hold for every seat. The
   a roster.
 - Mail the general sends from a terminal has the weight of the general's words in chat
   and is labelled as sent from one.
+- An answer of the general that a seat records is mailed from that seat and says it is
+  relayed. It never arrives as mail from `general`.
 - Formation cannot prove that a caller is the person, because every session runs as the
   same user. The reserved name prevents a slip, and the audit trail shows every call.
 - A closed group takes no mail. `mail send` and `mail ack` are refused there. This

@@ -1,35 +1,54 @@
-//! Exercise the watch set at the public store boundary.
+//! Exercise the legacy room watch reader at the public store boundary.
 
+#![expect(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "a test sets up fixture files; production code reaches files through cw_fs"
+)]
+
+use cw_sqlite::rusqlite::Connection;
 use formation_store::Store;
-use formation_store::contract::{NewWatch, WatchHandover, WatchRole, WatchState};
+use formation_store::contract::WatchState;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 
-fn new<'a>(recipient: &'a str, name: &'a str, command: &'a str, added_by: &'a str) -> NewWatch<'a> {
-    NewWatch {
-        recipient,
-        name,
-        command,
-        cwd: "/work",
-        every: 120,
-        added_by,
-        added_at: 100,
+const LEGACY_ROOM_SQL: &str = include_str!("legacy_room.sql");
+
+fn seed_room(root: &Path, extra_sql: &str) -> Result<Store, Box<dyn std::error::Error>> {
+    std::fs::create_dir_all(root)?;
+    std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700))?;
+    let path = root.join("inbox.sqlite3");
+    let conn = Connection::open(&path)?;
+    conn.execute_batch(LEGACY_ROOM_SQL)?;
+    if !extra_sql.is_empty() {
+        conn.execute_batch(extra_sql)?;
     }
+    drop(conn);
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+    Ok(Store::open(root)?)
 }
 
 #[test]
-fn watches_are_keyed_by_recipient_and_name() -> Result<(), Box<dyn std::error::Error>> {
+fn watch_list_orders_by_name_and_recipient_with_remembered_counts()
+-> Result<(), Box<dyn std::error::Error>> {
     let root = cw_testkit::TempRoot::new("FORMATION")?;
-    let store = Store::create(root.path())?;
-    store.write(|tx| {
-        assert!(!tx.watch().put(&new("beta", "ci", "one", "alpha"))?);
-        assert!(!tx.watch().put(&new("alpha", "ci", "two", "alpha"))?);
-        assert!(
-            !tx.watch()
-                .put(&new("alpha", "attention", "three", "beta"))?
-        );
-        Ok(())
-    })?;
+    let store = seed_room(
+        &root.path().join("room"),
+        "INSERT INTO watch_set
+            (recipient, name, command, cwd, every, state, added_by, added_at,
+             last_read, last_result, revision)
+         VALUES
+            ('beta', 'ci', 'one', '/work', 120, 'on', 'alpha', 100, NULL, NULL, 1),
+            ('alpha', 'ci', 'two', '/work', 30, 'paused', 'beta', 200, 210, 'ok, 0 items', 4),
+            ('alpha', 'attention', 'three', '/work', 120, 'on', 'beta', 100, NULL, NULL, 2);
+         INSERT INTO watch_handover (seat, probe, fingerprint, handed_at)
+         VALUES
+            ('alpha', 'ci', 'fp-1', 100),
+            ('alpha', 'ci', 'fp-2', 100),
+            ('beta', 'ci', 'fp-1', 100);",
+    )?;
 
-    let watches = store.read()?.watch().list()?;
+    let watches = store.read_compat()?.watch().list()?;
     let keys: Vec<_> = watches
         .iter()
         .map(|watch| (watch.name.as_str(), watch.recipient.as_str()))
@@ -46,284 +65,86 @@ fn watches_are_keyed_by_recipient_and_name() -> Result<(), Box<dyn std::error::E
         (watches[0].last_read, watches[0].last_result.as_deref()),
         (None, None)
     );
-    Ok(())
-}
-
-#[test]
-fn replacing_keeps_fingerprints_and_removal_forgets_them() -> Result<(), Box<dyn std::error::Error>>
-{
-    let root = cw_testkit::TempRoot::new("FORMATION")?;
-    let store = Store::create(root.path())?;
-    store.write(|tx| {
-        tx.watch().put(&new("alpha", "ci", "one", "alpha"))?;
-        tx.watch().put(&new("beta", "ci", "other", "beta"))?;
-        tx.watch().mark_handed("alpha", "ci", "fp-1", 100)?;
-        tx.watch().mark_handed("alpha", "ci", "fp-2", 100)?;
-        tx.watch().mark_handed("beta", "ci", "fp-1", 100)?;
-        tx.watch().record_failure("alpha", "ci", "broke", 100)?;
-        tx.watch().record_failure("beta", "ci", "other", 100)?;
-        tx.watch().record_failure("alpha", "other", "other", 100)?;
-        assert_eq!(
-            tx.watch().set_state("alpha", "ci", WatchState::Paused)?,
-            Some(true)
-        );
-        assert_eq!(
-            tx.watch().set_state("alpha", "ci", WatchState::Paused)?,
-            Some(false)
-        );
-        assert_eq!(tx.watch().set_state("alpha", "gone", WatchState::On)?, None);
-        Ok(())
-    })?;
-
-    store.write(|tx| {
-        let mut replacement = new("alpha", "ci", "two", "beta");
-        replacement.every = 30;
-        replacement.added_at = 200;
-        assert!(tx.watch().put(&replacement)?);
-        Ok(())
-    })?;
-    let watches = store.read()?.watch().list()?;
-    let alpha = &watches[0];
     assert_eq!(
         (
-            alpha.command.as_str(),
-            alpha.every,
-            alpha.state,
-            alpha.added_by.as_str()
+            watches[1].command.as_str(),
+            watches[1].every,
+            watches[1].state,
+            watches[1].remembered,
+            watches[1].last_read,
+            watches[1].last_result.as_deref(),
+            watches[1].revision,
         ),
-        ("two", 30, WatchState::On, "beta")
+        (
+            "two",
+            30,
+            WatchState::Paused,
+            2,
+            Some(210),
+            Some("ok, 0 items"),
+            4
+        )
     );
-    assert_eq!((alpha.added_at, alpha.remembered), (200, 2));
-    assert_eq!(watches[1].remembered, 1);
-
-    store.write(|tx| {
-        assert!(
-            tx.watch()
-                .record_failure("alpha", "ci", "new failure", 200)?
-        );
-        assert!(!tx.watch().record_failure("beta", "ci", "new", 200)?);
-        assert!(!tx.watch().record_failure("alpha", "other", "new", 200)?);
-        assert_eq!(tx.watch().remove("alpha", "ci")?, Some(2));
-        assert_eq!(tx.watch().remove("alpha", "ci")?, None);
-        assert!(tx.watch().remembered("alpha", "ci")?.is_empty());
-        let beta = tx.watch().remembered("beta", "ci")?;
-        assert_eq!(beta.len(), 1);
-        assert_eq!(beta[0].fingerprint, "fp-1");
-        assert!(tx.watch().record_failure("alpha", "ci", "again", 300)?);
-        Ok(())
-    })?;
-    assert_eq!(store.read()?.watch().list()?.len(), 1);
+    assert_eq!(watches[2].remembered, 1);
     Ok(())
 }
 
 #[test]
-fn lease_expiry_and_stop_fence_previous_invocations() -> Result<(), Box<dyn std::error::Error>> {
+fn watch_readers_and_holds_lease_reflect_active_standby_and_expired_participants()
+-> Result<(), Box<dyn std::error::Error>> {
     let root = cw_testkit::TempRoot::new("FORMATION")?;
-    let store = Store::create(root.path())?;
-    let (first, standby) = store.write(|tx| {
-        let lease = tx.watch_reader();
-        let (first, role) = lease.register("alpha", 10, 0, 45)?;
-        assert!(matches!(role, WatchRole::Reader));
-        let (standby, role) = lease.register("beta", 11, 15, 60)?;
-        assert!(matches!(role, WatchRole::Standby));
-        Ok((first, standby))
-    })?;
-    store.write(|tx| {
-        let lease = tx.watch_reader();
-        assert!(lease.holds_lease(first, 44)?);
-        assert!(matches!(
-            lease.pulse(standby, 44, None)?,
-            Some(WatchRole::Standby)
-        ));
-        assert!(matches!(
-            lease.pulse(standby, 45, Some(90))?,
-            Some(WatchRole::Reader)
-        ));
-        assert!(!lease.holds_lease(first, 45)?);
-        assert!(lease.pulse(first, 45, Some(90))?.is_none());
+    let store = seed_room(
+        &root.path().join("room"),
+        "INSERT INTO watch_participant (id, seat, pid, heartbeat, expires_at)
+         VALUES
+            (1, 'alpha', 10, 40, 90),
+            (2, 'beta', 11, 45, 95),
+            (3, 'gamma', 12, 10, 44);
+         UPDATE watch_reader SET reader_id = 1, stopped_at = NULL, released_at = NULL;",
+    )?;
 
-        lease.stop(46)?;
-        let (restart, role) = lease.register("beta", 11, 47, 92)?;
-        assert_ne!(standby, restart);
-        assert!(matches!(role, WatchRole::Reader));
-        assert!(lease.pulse(standby, 47, Some(92))?.is_none());
-        lease.leave(standby, 47)?;
-        assert!(lease.holds_lease(restart, 47)?);
-        Ok(())
-    })?;
+    let snap = store.read_compat()?;
+    let watch = snap.watch();
+    assert!(watch.holds_lease(1, 47)?);
+    assert!(!watch.holds_lease(1, 90)?);
+    assert!(!watch.holds_lease(2, 47)?);
 
-    let status = store.read()?.watch().readers(47)?;
+    let status = watch.readers(47)?;
     assert!(status.stopped_at.is_none());
-    assert!(status.standbys.is_empty());
+    assert!(status.released_at.is_none());
     assert_eq!(
-        status.reader.map(|reader| (reader.pid, reader.heartbeat)),
-        Some((11, 47)),
+        status
+            .reader
+            .map(|reader| (reader.id, reader.seat, reader.pid, reader.heartbeat)),
+        Some((1, "alpha".to_owned(), 10, 40)),
     );
+    assert_eq!(status.standbys.len(), 1);
+    assert_eq!(status.standbys[0].id, 2);
+    assert_eq!(status.standbys[0].seat, "beta");
     Ok(())
 }
 
 #[test]
-fn in_flight_reads_cannot_update_edited_watches() -> Result<(), Box<dyn std::error::Error>> {
-    let root = cw_testkit::TempRoot::new("FORMATION")?;
-    let store = Store::create(root.path())?;
-    let definition = new("alpha", "ci", "true", "alpha");
-    store.write(|tx| tx.watch().put(&definition))?;
-    let mut watches = store.read()?.watch().list()?;
-    let original = watches.remove(0);
-    store.write(|tx| {
-        let watch = tx.watch();
-        watch.set_state("alpha", "ci", WatchState::Paused)?;
-        watch.set_state("alpha", "ci", WatchState::On)?;
-        assert!(!watch.record_read(&original, 100, "stale")?);
-        watch.remove("alpha", "ci")?;
-        watch.put(&definition)?;
-        assert!(!watch.record_read(&original, 100, "stale")?);
-        let current = watch.list()?.remove(0);
-        assert!(watch.record_read(&current, 101, "ok, 0 items")?);
-        Ok(())
-    })?;
-
-    let current = store.read()?.watch().list()?.remove(0);
-    assert_eq!(current.last_read, Some(101));
-    assert_eq!(current.last_result.as_deref(), Some("ok, 0 items"));
-    Ok(())
-}
-
-#[test]
-fn stopped_notice_resets_when_a_new_reader_claims_the_lease()
+fn pre_reader_room_reports_no_lease_and_default_reader_status()
 -> Result<(), Box<dyn std::error::Error>> {
     let root = cw_testkit::TempRoot::new("FORMATION")?;
-    let store = Store::create(root.path())?;
-    store.write(|tx| {
-        let watch = tx.watch();
-        watch.put(&NewWatch {
-            added_at: 10,
-            ..new("alpha", "ci", "true", "beta")
-        })?;
-        watch.put(&NewWatch {
-            added_at: 5,
-            ..new("gamma", "other", "true", "gamma")
-        })?;
-        watch.put(&new("delta", "ci", "true", "epsilon"))?;
-        watch.set_state("delta", "ci", WatchState::Paused)
-    })?;
-    let ready = |seat: &str, now: i64| -> Result<bool, Box<dyn std::error::Error>> {
-        Ok(store.read()?.watch().has_stopped_notice(seat, now)?)
-    };
+    let room = root.path().join("room");
+    let store = seed_room(
+        &room,
+        "DROP TABLE group_history;
+         DROP TABLE group_record;
+         DROP TABLE watch_reader;
+         DROP TABLE watch_participant;
+         ALTER TABLE watch_set DROP COLUMN revision;
+         PRAGMA user_version = 8;",
+    )?;
 
-    // The read-only precheck consumes nothing and ignores paused and unrelated seats.
-    for _ in 0..2 {
-        assert!(ready("alpha", 11)? && ready("beta", 11)? && ready("gamma", 11)?);
-        assert!(!ready("delta", 11)? && !ready("epsilon", 11)? && !ready("other", 11)?);
-    }
-
-    // Both sides of a watch are noticed independently, with the room-wide count.
-    store.write(|tx| {
-        let lease = tx.watch_reader();
-        assert_eq!(lease.claim_stopped_notice("alpha", 11)?, Some((2, 5)));
-        assert!(lease.claim_stopped_notice("alpha", 11)?.is_none());
-        assert!(lease.claim_stopped_notice("delta", 11)?.is_none());
-        assert!(lease.claim_stopped_notice("other", 11)?.is_none());
-        Ok(())
-    })?;
-    assert!(!ready("alpha", 11)? && ready("beta", 11)?);
-    store.write(|tx| {
-        let lease = tx.watch_reader();
-        assert_eq!(lease.claim_stopped_notice("beta", 11)?, Some((2, 5)));
-        assert!(lease.claim_stopped_notice("beta", 11)?.is_none());
-        Ok(())
-    })?;
-    assert!(!ready("beta", 11)?);
-
-    // A new reader clears the receipts; its lease refuses notices until it expires.
-    store.write(|tx| {
-        let (_, role) = tx.watch_reader().register("beta", 1, 12, 20)?;
-        assert!(matches!(role, WatchRole::Reader));
-        Ok(())
-    })?;
-    assert!(!ready("alpha", 19)? && !ready("beta", 19)?);
-    assert!(ready("alpha", 20)? && ready("beta", 20)?);
-    store.write(|tx| {
-        let lease = tx.watch_reader();
-        assert!(lease.claim_stopped_notice("alpha", 19)?.is_none());
-        assert_eq!(lease.claim_stopped_notice("alpha", 20)?, Some((2, 20)));
-        assert!(lease.claim_stopped_notice("alpha", 20)?.is_none());
-        assert_eq!(lease.claim_stopped_notice("beta", 20)?, Some((2, 20)));
-        assert!(lease.claim_stopped_notice("other", 20)?.is_none());
-        Ok(())
-    })?;
-
-    // A stopped room has nobody to notify.
-    store.write(|tx| tx.watch_reader().stop(21))?;
-    assert!(!ready("gamma", 21)?);
-    store.write(|tx| {
-        assert!(
-            tx.watch_reader()
-                .claim_stopped_notice("gamma", 21)?
-                .is_none()
-        );
-        Ok(())
-    })?;
-    Ok(())
-}
-
-#[test]
-fn absence_counts_persist_per_watch_key_and_clear_on_forget()
--> Result<(), Box<dyn std::error::Error>> {
-    let root = cw_testkit::TempRoot::new("FORMATION")?;
-    let store = Store::create(root.path())?;
-    store.write(|tx| {
-        let watch = tx.watch();
-        watch.mark_handed("alpha", "ci", "fp-1", 100)?;
-        watch.mark_handed("alpha", "ci", "fp-2", 100)?;
-        watch.mark_handed("beta", "ci", "fp-1", 100)?;
-        watch.mark_handed("alpha", "other", "fp-1", 100)?;
-        watch.set_absent_reads("alpha", "ci", "fp-1", 1)?;
-        Ok(())
-    })?;
-
-    store.write(|tx| {
-        let watch = tx.watch();
-        assert_eq!(
-            watch.remembered("alpha", "ci")?,
-            vec![
-                WatchHandover {
-                    fingerprint: "fp-1".to_owned(),
-                    absent_reads: 1,
-                },
-                WatchHandover {
-                    fingerprint: "fp-2".to_owned(),
-                    absent_reads: 0,
-                },
-            ]
-        );
-        assert_eq!(
-            watch.remembered("beta", "ci")?,
-            vec![WatchHandover {
-                fingerprint: "fp-1".to_owned(),
-                absent_reads: 0,
-            }]
-        );
-        assert_eq!(
-            watch.remembered("alpha", "other")?,
-            vec![WatchHandover {
-                fingerprint: "fp-1".to_owned(),
-                absent_reads: 0,
-            }]
-        );
-
-        watch.set_absent_reads("alpha", "ci", "fp-1", 0)?;
-        assert_eq!(watch.remembered("alpha", "ci")?[0].absent_reads, 0);
-
-        assert!(watch.forget_handed("alpha", "ci", "fp-1")?);
-        assert!(!watch.forget_handed("alpha", "ci", "fp-1")?);
-        assert_eq!(watch.remembered("alpha", "ci")?.len(), 1);
-        assert_eq!(watch.remembered("beta", "ci")?.len(), 1);
-        assert_eq!(watch.remembered("alpha", "other")?.len(), 1);
-
-        assert!(watch.mark_handed("alpha", "ci", "fp-1", 200)?);
-        assert_eq!(watch.remembered("alpha", "ci")?[0].absent_reads, 0);
-        Ok(())
-    })?;
+    let snap = store.read_compat()?;
+    assert!(!snap.watch().holds_lease(1, 100)?);
+    let status = snap.watch().readers(100)?;
+    assert!(status.reader.is_none());
+    assert!(status.standbys.is_empty());
+    assert!(status.stopped_at.is_none());
+    assert!(status.released_at.is_none());
     Ok(())
 }

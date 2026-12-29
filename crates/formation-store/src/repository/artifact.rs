@@ -14,15 +14,15 @@ use crate::contract::{
     ARTIFACT_BACKUP_MANIFEST_VERSION, ArtifactAccess, ArtifactAttribution, ArtifactAuthorRequest,
     ArtifactFileName, ArtifactId, ArtifactOperationId, ArtifactRecord, ArtifactRef, ArtifactSource,
     ArtifactStatus, ArtifactVerification, ArtifactVisibility, BackupArtifactEntry, BackupFileEntry,
-    DEFAULT_MAX_ARTIFACT_BYTES, GroupId, GroupLifecycle, HOME_DB_FILENAME, HOME_FORMAT_VERSION,
-    HomeBackupManifest, HomeRestoreReport, SaveArtifact, SaveArtifactOutcome, SessionId,
-    bounded_identifier, is_valid_sha256_hex,
+    DEFAULT_MAX_ARTIFACT_BYTES, GroupId, GroupLifecycle, GroupSeatState, HOME_DB_FILENAME,
+    HOME_FORMAT_VERSION, HomeBackupManifest, HomeRestoreReport, SaveArtifact, SaveArtifactOutcome,
+    SessionId, bounded_identifier, is_valid_sha256_hex,
 };
 use crate::driver::sqlite;
 use crate::error;
 use crate::error::Failure;
+use crate::repository::home_db::HomeDb;
 use crate::repository::{HomeSnapshot, HomeTx, home, scaffold};
-use crate::store::HomeStore;
 
 /// Maximum SQLite database file size read during backup hashing or restore (256 MiB).
 const MAX_BACKUP_DB_BYTES: u64 = 256 * 1024 * 1024;
@@ -116,26 +116,6 @@ impl HomeArtifactRead<'_> {
         };
         enforce_visibility_for_access(group_id, record.visibility, access)?;
         Ok(Some(record))
-    }
-
-    /// List artifact records in `group_id` visible to `access`.
-    pub fn list_group(
-        &self,
-        group_id: &GroupId,
-        access: ArtifactAccess<'_>,
-    ) -> Result<Vec<ArtifactRecord>, Error> {
-        verify_read_scope(self.snapshot, group_id, access)?;
-        if !self.available {
-            return Ok(Vec::new());
-        }
-        let all = load_group_artifacts(&self.snapshot.reader, group_id, false)?;
-        let visible = all
-            .into_iter()
-            .filter(|record| {
-                enforce_visibility_for_access(group_id, record.visibility, access).is_ok()
-            })
-            .collect();
-        Ok(visible)
     }
 
     /// List all ready artifacts across every group in the home, ordered by
@@ -249,14 +229,14 @@ fn artifact_relative_path(
 
 /// Persist one durable verification artifact or restricted external reference for `home`.
 pub(crate) fn save(
-    home_store: &HomeStore,
+    home_db: &HomeDb,
     request: &SaveArtifact<'_>,
 ) -> Result<SaveArtifactOutcome, Error> {
-    save_with_revision(home_store, request, None)
+    save_with_revision(home_db, request, None)
 }
 
 pub(crate) fn save_with_revision(
-    home_store: &HomeStore,
+    home_db: &HomeDb,
     request: &SaveArtifact<'_>,
     revision: Option<u64>,
 ) -> Result<SaveArtifactOutcome, Error> {
@@ -265,14 +245,14 @@ pub(crate) fn save_with_revision(
         read_back: &default_read_back,
         after_publish_before_commit: &|_| Ok(()),
     };
-    save_checked(home_store, request, revision, Completion::Publish, &hooks)
+    save_checked(home_db, request, revision, Completion::Publish, &hooks)
 }
 
 /// Write and verify one artifact's bytes but leave its intent unpublished, so the caller can make
 /// it ready in the same transaction as the record that cites it. A repeat of an unpublished
 /// intent with the same content and author reuses it, whatever its operation id.
 pub(crate) fn stage(
-    home_store: &HomeStore,
+    home_db: &HomeDb,
     request: &SaveArtifact<'_>,
     revision: u64,
 ) -> Result<ArtifactRecord, Error> {
@@ -281,13 +261,7 @@ pub(crate) fn stage(
         read_back: &default_read_back,
         after_publish_before_commit: &|_| Ok(()),
     };
-    let outcome = save_checked(
-        home_store,
-        request,
-        Some(revision),
-        Completion::Stage,
-        &hooks,
-    )?;
+    let outcome = save_checked(home_db, request, Some(revision), Completion::Stage, &hooks)?;
     Ok(outcome.into_record())
 }
 
@@ -305,15 +279,15 @@ pub(super) fn publish_staged(
 
 #[cfg(test)]
 pub(super) fn save_with_hooks(
-    home_store: &HomeStore,
+    home_db: &HomeDb,
     request: &SaveArtifact<'_>,
     hooks: &PublishHooks<'_>,
 ) -> Result<SaveArtifactOutcome, Error> {
-    save_checked(home_store, request, None, Completion::Publish, hooks)
+    save_checked(home_db, request, None, Completion::Publish, hooks)
 }
 
 fn save_checked(
-    home_store: &HomeStore,
+    home_db: &HomeDb,
     request: &SaveArtifact<'_>,
     revision: Option<u64>,
     completion: Completion,
@@ -325,7 +299,7 @@ fn save_checked(
     }
 
     // Check caller authorization before touching any external source file or mutating state.
-    let precheck = home_store.read()?;
+    let precheck = home_db.read()?;
     verify_write_attribution_snapshot(&precheck, request.group_id, request.attribution)?;
     drop(precheck);
 
@@ -333,30 +307,28 @@ fn save_checked(
     let prepared = prepare_source(request.source, request.visibility)?;
 
     // Short Tx 1: re-verify authorization under the write lock and record/reconcile pending intent.
-    let plan = home_store.write(|tx| {
+    let plan = home_db.write(|tx| {
         require_evidence_revision(tx, request.group_id, revision)?;
         record_or_reconcile_intent(tx, request, &prepared, completion)
     })?;
 
     match plan {
         IntentPlan::AlreadyReady(record) => {
-            verify_record_integrity(home_store.root(), &record, prepared.max_bytes)?;
+            verify_record_integrity(home_db.root(), &record, prepared.max_bytes)?;
             Ok(SaveArtifactOutcome::Reconciled(record))
         }
         IntentPlan::Publish { record, is_retry } => {
-            let published = publish_and_verify_bytes(
-                home_store, &record, &prepared, is_retry, hooks,
-            )
-            .and_then(|()| match completion {
-                Completion::Publish => {
-                    (hooks.after_publish_before_commit)(&record)?;
-                    commit_ready(home_store, &record, request, revision)
-                }
-                Completion::Stage => Ok(Published {
-                    record: record.clone(),
-                    committed_here: true,
-                }),
-            });
+            let published = publish_and_verify_bytes(home_db, &record, &prepared, is_retry, hooks)
+                .and_then(|()| match completion {
+                    Completion::Publish => {
+                        (hooks.after_publish_before_commit)(&record)?;
+                        commit_ready(home_db, &record, request, revision)
+                    }
+                    Completion::Stage => Ok(Published {
+                        record: record.clone(),
+                        committed_here: true,
+                    }),
+                });
             match published {
                 Ok(Published {
                     record: ready_record,
@@ -370,7 +342,7 @@ fn save_checked(
                 }
                 Err(err) => {
                     let message = err.to_string();
-                    let _ = home_store.write(|tx| {
+                    let _ = home_db.write(|tx| {
                         mark_intent_failed(tx.conn, &record.group_id, &record.artifact_id, &message)
                     });
                     Err(err)
@@ -382,12 +354,12 @@ fn save_checked(
 
 /// Verify one artifact's access scope, readiness, private permissions, byte size and SHA-256.
 pub(crate) fn verify(
-    home_store: &HomeStore,
+    home_db: &HomeDb,
     group_id: &GroupId,
     artifact_id: &ArtifactId,
     access: ArtifactAccess<'_>,
 ) -> Result<ArtifactVerification, Error> {
-    let snapshot = home_store.read()?;
+    let snapshot = home_db.read()?;
     verify_read_scope(&snapshot, group_id, access)?;
     let record = snapshot
         .group(group_id)?
@@ -400,16 +372,16 @@ pub(crate) fn verify(
     enforce_visibility_for_access(group_id, record.visibility, access)?;
     drop(snapshot);
 
-    verify_record_integrity(home_store.root(), &record, DEFAULT_MAX_ARTIFACT_BYTES)
+    verify_record_integrity(home_db.root(), &record, DEFAULT_MAX_ARTIFACT_BYTES)
 }
 
 /// Verify every ready artifact in `group_id` visible to `access`.
 pub(crate) fn verify_group(
-    home_store: &HomeStore,
+    home_db: &HomeDb,
     group_id: &GroupId,
     access: ArtifactAccess<'_>,
 ) -> Result<Vec<ArtifactVerification>, Error> {
-    let snapshot = home_store.read()?;
+    let snapshot = home_db.read()?;
     verify_read_scope(&snapshot, group_id, access)?;
     let records = snapshot.group(group_id)?.artifacts().list_ready()?;
     drop(snapshot);
@@ -420,7 +392,7 @@ pub(crate) fn verify_group(
             continue;
         }
         verified.push(verify_record_integrity(
-            home_store.root(),
+            home_db.root(),
             &record,
             DEFAULT_MAX_ARTIFACT_BYTES,
         )?);
@@ -431,12 +403,12 @@ pub(crate) fn verify_group(
 /// Read and verify the private bytes of one file-backed artifact after checking `access` and
 /// visibility. Refuses restricted external references and tampered or missing bytes.
 pub(crate) fn read_bytes(
-    home_store: &HomeStore,
+    home_db: &HomeDb,
     group_id: &GroupId,
     artifact_id: &ArtifactId,
     access: ArtifactAccess<'_>,
 ) -> Result<(ArtifactRecord, Vec<u8>), Error> {
-    let snapshot = home_store.read()?;
+    let snapshot = home_db.read()?;
     verify_read_scope(&snapshot, group_id, access)?;
     let record = snapshot
         .group(group_id)?
@@ -452,22 +424,21 @@ pub(crate) fn read_bytes(
     if !record.visibility.stores_local_bytes() {
         return Err(Failure::ArtifactRestrictedContent(record.artifact_id.to_string()).into());
     }
-    let bytes =
-        verify_and_read_local_bytes(home_store.root(), &record, DEFAULT_MAX_ARTIFACT_BYTES)?;
+    let bytes = verify_and_read_local_bytes(home_db.root(), &record, DEFAULT_MAX_ARTIFACT_BYTES)?;
     Ok((record, bytes))
 }
 
 /// Back up `formation.sqlite3` and every ready durable artifact file together against one
 /// consistent manifest in `destination`.
 pub(crate) fn backup_home(
-    home_store: &HomeStore,
+    home_db: &HomeDb,
     destination: &Path,
     lock_wait: Duration,
     at: i64,
 ) -> Result<HomeBackupManifest, Error> {
     validate_directory_path(destination, "backup destination")?;
-    if !cw_fs::inspect_file(&home_store.db_path()).map_err(Failure::from)? {
-        return Err(Failure::HomeNotFound(home_store.root().to_owned()).into());
+    if !cw_fs::inspect_file(&home_db.db_path()).map_err(Failure::from)? {
+        return Err(Failure::HomeNotFound(home_db.root().to_owned()).into());
     }
     prepare_empty_private_dir(destination, "backup destination")?;
 
@@ -484,7 +455,7 @@ pub(crate) fn backup_home(
         .ok_or(Failure::InvalidHomePath("backup path must be valid UTF-8"))?;
 
     // Take a consistent SQLite snapshot (including committed WAL frames) via VACUUM INTO.
-    let writer = sqlite::open_home(home_store.root(), lock_wait)
+    let writer = sqlite::open_home(home_db.root(), lock_wait)
         .open_writer()
         .map_err(Failure::from)?;
     let _ = home::verify_home_table_format(&writer)?;
@@ -503,8 +474,8 @@ pub(crate) fn backup_home(
     }
 
     // Read the exact ready artifacts committed in the backed-up database snapshot.
-    let backup_store = HomeStore::open(destination)?;
-    let backup_snap = backup_store.read()?;
+    let backup = HomeDb::open(destination)?;
+    let backup_snap = backup.read()?;
     let info = backup_snap.info()?;
     let ready_artifacts = backup_snap.artifacts().list_ready()?;
     drop(backup_snap);
@@ -526,7 +497,7 @@ pub(crate) fn backup_home(
     for record in &ready_artifacts {
         if record.visibility.stores_local_bytes() {
             let bytes =
-                verify_and_read_local_bytes(home_store.root(), record, DEFAULT_MAX_ARTIFACT_BYTES)?;
+                verify_and_read_local_bytes(home_db.root(), record, DEFAULT_MAX_ARTIFACT_BYTES)?;
             let dest_path = ensure_and_publish_artifact_file(
                 destination,
                 &record.group_id,
@@ -653,8 +624,8 @@ pub(crate) fn restore_home(
     }
 
     // Read the backed-up DB snapshot and cross-check its ready artifacts against the manifest.
-    let backup_store = HomeStore::open(backup_dir)?;
-    let backup_snap = backup_store.read()?;
+    let backup = HomeDb::open(backup_dir)?;
+    let backup_snap = backup.read()?;
     let backup_info = backup_snap.info()?;
     if backup_info.format_version != manifest.home_format_version
         || backup_info.schema_version != manifest.schema_version
@@ -697,8 +668,8 @@ pub(crate) fn restore_home(
         }
     }
 
-    // Run SQLite integrity check and verify every restored artifact via the public store path.
-    let restored = HomeStore::open(destination)?;
+    // Run SQLite integrity check and verify every restored artifact through the ordinary path.
+    let restored = HomeDb::open(destination)?;
     restored.preflight()?;
     sqlite::open_home(destination, lock_wait)
         .check()
@@ -1046,48 +1017,41 @@ fn verify_write_attribution_tx(
             occupant_generation,
             session_id,
         } => {
-            let seat = group
-                .seats()
-                .get(seat_id)?
-                .ok_or_else(|| Failure::SeatNotFound(seat_id.to_owned()))?;
-            if seat.retired_at.is_some() {
-                return Err(Failure::SeatRetired(seat_id.to_owned()).into());
-            }
-            if seat.generation != occupant_generation {
-                return Err(Failure::StaleSeatGeneration {
-                    seat: seat_id.to_owned(),
-                    expected: occupant_generation,
-                    actual: seat.generation,
-                }
+            let seat = group.seats().get(seat_id)?;
+            authorize_artifact_seat(seat, seat_id, occupant_generation, session_id, |supplied| {
+                tx.verify_session_route(group_id, seat_id, occupant_generation, supplied)
+            })
+        }
+    }
+}
+
+/// Decide whether an already-read seat may author or read an artifact.
+///
+/// The route closure runs only when the bound session and the supplied session are equal.
+fn authorize_artifact_seat(
+    seat: Option<GroupSeatState>,
+    seat_id: &str,
+    occupant_generation: u64,
+    session_id: Option<&SessionId>,
+    session_routed: impl FnOnce(&SessionId) -> Result<bool, Error>,
+) -> Result<(), Error> {
+    let seat = home::verify_loaded_generation(seat, seat_id, occupant_generation)?;
+    match (seat.session_id.as_ref(), session_id) {
+        (Some(bound), Some(supplied)) => {
+            if bound != supplied || !session_routed(supplied)? {
+                return Err(Failure::ArtifactUnauthorized(
+                    "session does not match verified seat and occupant generation",
+                )
                 .into());
             }
-            match (seat.session_id.as_ref(), session_id) {
-                (Some(bound), Some(supplied)) => {
-                    if bound != supplied
-                        || !tx.verify_session_route(
-                            group_id,
-                            seat_id,
-                            occupant_generation,
-                            supplied,
-                        )?
-                    {
-                        return Err(Failure::ArtifactUnauthorized(
-                            "session does not match verified seat and occupant generation",
-                        )
-                        .into());
-                    }
-                    Ok(())
-                }
-                (Some(_), None) => Err(Failure::ArtifactUnauthorized(
-                    "seat is session-bound; verified session id is required",
-                )
-                .into()),
-                (None, Some(_)) => {
-                    Err(Failure::ArtifactUnauthorized("seat has no bound session").into())
-                }
-                (None, None) => Ok(()),
-            }
+            Ok(())
         }
+        (Some(_), None) => Err(Failure::ArtifactUnauthorized(
+            "seat is session-bound; verified session id is required",
+        )
+        .into()),
+        (None, Some(_)) => Err(Failure::ArtifactUnauthorized("seat has no bound session").into()),
+        (None, None) => Ok(()),
     }
 }
 
@@ -1111,45 +1075,10 @@ fn verify_active_seat_snapshot(
         )
         .into());
     }
-    let seat = group
-        .seats()
-        .get(seat_id)?
-        .ok_or_else(|| Failure::SeatNotFound(seat_id.to_owned()))?;
-    if seat.retired_at.is_some() {
-        return Err(Failure::SeatRetired(seat_id.to_owned()).into());
-    }
-    if seat.generation != occupant_generation {
-        return Err(Failure::StaleSeatGeneration {
-            seat: seat_id.to_owned(),
-            expected: occupant_generation,
-            actual: seat.generation,
-        }
-        .into());
-    }
-    match (seat.session_id.as_ref(), session_id) {
-        (Some(bound), Some(supplied)) => {
-            if bound != supplied
-                || !snapshot.verify_session_route(
-                    group_id,
-                    seat_id,
-                    occupant_generation,
-                    supplied,
-                )?
-            {
-                return Err(Failure::ArtifactUnauthorized(
-                    "session does not match verified seat and occupant generation",
-                )
-                .into());
-            }
-            Ok(())
-        }
-        (Some(_), None) => Err(Failure::ArtifactUnauthorized(
-            "seat is session-bound; verified session id is required",
-        )
-        .into()),
-        (None, Some(_)) => Err(Failure::ArtifactUnauthorized("seat has no bound session").into()),
-        (None, None) => Ok(()),
-    }
+    let seat = group.seats().get(seat_id)?;
+    authorize_artifact_seat(seat, seat_id, occupant_generation, session_id, |supplied| {
+        snapshot.verify_session_route(group_id, seat_id, occupant_generation, supplied)
+    })
 }
 
 fn verify_read_scope(
@@ -1386,7 +1315,7 @@ fn record_or_reconcile_intent(
 }
 
 fn publish_and_verify_bytes(
-    home_store: &HomeStore,
+    home_db: &HomeDb,
     record: &ArtifactRecord,
     prepared: &PreparedSource,
     is_retry: bool,
@@ -1404,7 +1333,7 @@ fn publish_and_verify_bytes(
         })?;
 
         let artifact_dir =
-            ensure_private_artifact_dir(home_store.root(), &record.group_id, &record.artifact_id)?;
+            ensure_private_artifact_dir(home_db.root(), &record.group_id, &record.artifact_id)?;
         let dest_path = artifact_dir.join(record.file_name.as_str());
 
         let exists = cw_fs::inspect_file(&dest_path).map_err(|err| Failure::ArtifactFile {
@@ -1459,12 +1388,12 @@ fn publish_and_verify_bytes(
 
 /// Short Tx 2: mark the intent ready only after its bytes are published and verified.
 fn commit_ready(
-    home_store: &HomeStore,
+    home_db: &HomeDb,
     record: &ArtifactRecord,
     request: &SaveArtifact<'_>,
     revision: Option<u64>,
 ) -> Result<Published, Error> {
-    home_store.write(|tx| {
+    home_db.write(|tx| {
         require_evidence_revision(tx, &record.group_id, revision)?;
         if revision.is_some() {
             verify_write_attribution_tx(tx, &record.group_id, request.attribution)?;

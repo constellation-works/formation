@@ -11,6 +11,7 @@ pub mod mail;
 pub(crate) mod redact;
 pub mod request;
 pub mod roster;
+mod seat_view;
 pub mod status;
 pub mod update;
 mod wake;

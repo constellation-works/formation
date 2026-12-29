@@ -20,7 +20,7 @@ Your first message was `formation seat <seat> <group>`.
    formation roster show <seat> --group <group>
    ```
 
-   If a host adapter already bound you, the join changes nothing. `seat_occupied` means another session holds the seat: stop and tell your superior. Never take another name.
+   If a host adapter already bound you, the join keeps that binding. `seat_occupied` means another session holds the seat: stop and tell your superior. Never take another name.
 2. Retitle this chat with the `title` that `roster show` prints, using your host's tool: [Claude](provider-claude.md), [Codex](provider-codex.md) or [Antigravity](provider-antigravity.md). It has one `[<group>]` prefix already. If the host cannot rename a chat, say so once.
 3. Read what binds you:
 
@@ -30,7 +30,7 @@ Your first message was `formation seat <seat> <group>`.
    ```
 
    Then read the house file, if the checkout's instruction file names one.
-4. If Scribe is configured, join its group once: `scribe group join <group> --as <seat> --author <your model> --role <rank>`. On a refusal, tell your superior once and carry on.
+4. Check the Scribe result from step 1. For a linked group, an eligible named `mail join` can check existing membership and request it so Scribe can save typed messages. An ordinary repeat by the same session returns `unchanged` without contacting Scribe when the host start is absent or planned. If Scribe is unavailable or membership is unconfirmed, tell your superior once and carry on; the committed Formation seat binding remains in place.
 5. If `record` in `roster show` is a task ID, claim it in one `orbit.task.update`: `status: "in-progress"`, `plan`, `crew`, `orchestrator`. If you run on another model than the roster says, set the crew that matches and tell your superior. If it shows only your unit's name, nobody has filed a record: ask your superior for one. A sergeant has none until it is given a task.
 6. Read your rank's reference: [captain](captain.md), [major](major.md), [lieutenant](lieutenant.md) or [sergeant](sergeant.md). Read the active lessons and issues for your repository ([records](records.md)).
 7. If your duty has a starting part, do it and report it as the `starting` phase, in the form shown under [finishing](#finishing). The last shift's handoff is in `group handoff <closed group>`; your superior knows which group. If there was none, say so in the report.
@@ -73,7 +73,7 @@ Keep your plan, standing instructions and open threads on your Orbit record, not
 
 ## After a refresh
 
-Run steps 1 and 3 of the first turn again, then read your record and any handoff. Do not join Scribe or claim the record a second time. Restart a watch reader you were running. See [continuity](continuity.md).
+Run steps 1 and 3 of the first turn again, then read your record and any handoff. Keep your existing record claim. Restart a watch reader you were running. See [continuity](continuity.md).
 
 ## Finishing
 

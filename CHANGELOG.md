@@ -1,5 +1,77 @@
 # Changelog
 
+## Unreleased
+
+## 0.8.0 - 2026-12-29
+
+Formation now shows when a seat can read mail and who recorded a decision
+for the operator. This release tightens who can change grants and which
+workspaces a decision must cover.
+
+### Before you upgrade
+
+- **Upgrade between shifts.** Finish the current shift with 0.7.0. Update
+  the CLI and plugin together, then open fresh chats before the next shift.
+  In Codex, review the Formation hooks in Settings → Hooks or `/hooks`.
+  Only the operator can approve them.
+- **Keep your Formation home.** Groups created by 0.7.0 remain readable.
+  A writable open upgrades the home database from schema 16 to 17, adding
+  `prior_seen` to seat history so the group retains its last activity time
+  across a handover. Existing rows start at zero. Legacy rooms stay read-only.
+- **Back up before upgrading.** Stop all Formation processes and copy the
+  entire Formation home before starting 0.8.0. Version 0.7.0 cannot open
+  a schema 17 home, even for reads. To roll back, stop Formation, save the
+  upgraded home separately and restore the pre-upgrade copy with 0.7.0.
+  The restored copy lacks changes made after the backup.
+- **Check linked groups.** Joining a seat in a group opened with
+  `--scribe-id` also requests Scribe membership. Scribe can then save typed
+  messages. If that request fails, the Formation seat stays joined. Check
+  the join result and Scribe membership before relying on recording.
+
+### Security
+
+Grant changes are limited to the operator and the opening colonel. A seat
+using delegated authority must cover every workspace a request binds.
+The history distinguishes a decision entered at the terminal from one a
+seat relayed. Local Codex hook checks flag trust changes for the operator
+without approving hooks.
+
+### Breaking
+
+- Grant and withhold changes from other seats can now fail -> use the operator's terminal or the joined opening colonel. The colonel must cite `--source` when adding either.
+- A change that gives the opening colonel new authority or changes the entry authorizing it can fail with `own_authority` -> make the change from the operator's terminal.
+- Relaying a grant decision from another seat can fail -> have the opening colonel relay it or settle it from the operator's terminal.
+- Request settlement now covers the target even if an older request omitted it from `binds` -> check authority in the target and every bound workspace. Refer group-wide decisions to the operator.
+- With `--binds` alone, the first bound workspace becomes the request target -> specify `--workspace` explicitly when the intended target differs.
+
+### Update your scripts
+
+- Use `formation unit kinds --json` for definitions and
+  `formation unit list --deployed --group GROUP --json` for live units.
+  Bare `unit list` still prints definitions and now warns on stderr, even
+  with `--json`.
+- Use `formation mail join SEAT --group GROUP`. Omitting the seat still
+  works for eligible linked groups but now produces a warning.
+- Read `recipient_state` in the JSON from `mail send` and `mail who` for
+  delivery timing. A listening seat can read now, a working seat reads at
+  turn end, and an away seat needs a wake. A stored receipt alone does
+  not confirm that the recipient read the message.
+
+### Highlights
+
+- Send multiline mail with `mail send --body-stdin`. Acknowledge several
+  receipts together with `mail ack 42 43 44`. If any receipt is invalid,
+  none of them is acknowledged.
+- Use `mail leave` to give up a seat this session joined by mistake when
+  the seat is absent from the roster.
+- Audit who entered and removed grants with `grant list --history`.
+  Reloading the house catalog preserves unchanged withhold IDs, authors
+  and timestamps. Use `request list --relayed` to find answers and reopens
+  recorded on the operator's behalf.
+- `status` and `mail who` report local Codex hook trust problems without
+  changing trust settings. The watch reader reports unread mail and
+  avoids sending the same unchanged watch item repeatedly.
+
 ## 0.7.0 - 2026-12-22
 
 Formation has one command line. A shift runs as a **group** in one database per home, and

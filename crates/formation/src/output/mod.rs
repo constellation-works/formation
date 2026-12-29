@@ -25,31 +25,33 @@ mod watch;
 
 pub(crate) use common::Mode;
 pub(crate) use common::attached_to_terminal;
+pub(crate) use common::clap_usage_error;
 pub(crate) use common::contract_usage_error;
 pub(crate) use common::error;
-pub(crate) use common::failure;
+pub(in crate::output) use common::failure;
 pub(crate) use common::init_logging;
+pub(crate) use common::input_failure;
 pub(crate) use common::mode::resolve as resolve_mode;
+pub(crate) use common::refusal;
 pub(crate) use common::terminal::help_width;
 pub(crate) use completion::write as completions;
 pub(crate) use duty::result as duty_result;
 pub(crate) use grant::{
     authority_list as grant_authority_list, group_list as grant_group_list,
-    refusal as grant_refusal, seat_list as grant_seat_list, write as grant_write,
+    seat_list as grant_seat_list, write as grant_write,
 };
 pub(crate) use hook::{
     antigravity_prompt as hook_antigravity_prompt, antigravity_stop as hook_antigravity_stop,
-    empty_object as hook_empty, hook_error, hook_json, hook_rewake, hook_usage,
+    empty_object as hook_empty, hook_error, hook_json, hook_rewake, hook_trust, hook_usage,
     prompt as hook_prompt, stop as hook_stop,
 };
 pub(crate) use init::write as init;
-pub(crate) use mail::{failure as mail_failure, result as mail_result};
-pub(crate) use request::{Format as RequestFormat, write as request};
-pub(crate) use roster::input_failure as roster_input_failure;
-pub(crate) use roster::result as roster_result;
+pub(crate) use mail::{failure as mail_failure, result as mail_result, unnamed_join};
+pub(crate) use request::write as request;
+pub(crate) use roster::{legacy_unit_list, result as roster_result};
 pub(crate) use rule::{
-    Filter as RuleFilter, group_list as rule_group_list, house_check, house_input_failure,
-    seat_list as rule_seat_list, show as rule_show,
+    Filter as RuleFilter, group_list as rule_group_list, house_check, seat_list as rule_seat_list,
+    show as rule_show,
 };
 pub(crate) use status::write as status;
 pub(crate) use update::write as update;

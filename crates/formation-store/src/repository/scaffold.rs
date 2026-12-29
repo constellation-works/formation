@@ -4,10 +4,29 @@
 //! The kit's `cw_fs` serves Formation's private data directory: it refuses any file or
 //! directory open to group or other permission bits. Provider directories such as
 //! `~/.claude`, `~/.codex` and `~/.agents/skills` are the user's shared configuration and
-//! commonly `0755`/`0644`, so this module reads, writes, re-modes and removes there under
-//! its own rules instead: a symbolic link is reported and never followed, and an entry
-//! writable by group or other is refused, except a plugin registry read by [`peek`]. Durable
-//! replacement still goes through `cw_fs::write_atomic`; new directories through
+//! commonly `0755`/`0644`, so this module operates there (and on the executable during
+//! `formation update`, source files for `artifact`, and `close_fence_config`) under per-function
+//! rules rather than one uniform check:
+//!
+//! - Write bits (`0o022`): [`inspect`] refuses regular files and directories writable by group or
+//!   other users ([`Entry::Other`] is returned before the mode check). [`read_owned`] validates
+//!   parent and file against symlinks, foreign ownership and `0o022` write bits (via `cw_fs`),
+//!   allowing operator-owned readable modes such as `0755`/`0644`. `file_len` checks via
+//!   `cw_fs::inspect_file` and `lstat` alone (refusing symlinks, non-regular entries, foreign
+//!   owners and group/other permission bits). [`close_fence_config`] resolves `/etc` via
+//!   [`canonical`] and checks protected ancestors and both files for owner and no `0o022` write
+//!   bits before calling [`is_executable`] and [`read`] (refused on non-Unix).
+//!   [`peek`], [`read`] and [`read_for_replace`] make no `0o022` write-bit check.
+//! - Symbolic links: [`canonical`], [`is_executable`], [`chmod`], and [`write()`]'s mode-setting
+//!   step (`set_mode`, via `std::fs::set_permissions`) follow links; [`remove_empty_dir`] lists
+//!   through `std::fs::read_dir`. [`inspect`], [`peek`] and [`read`] check `symlink_metadata`
+//!   (`lstat`) and then call `File::open` by path without rechecking file identity, so a swap in
+//!   that window is followed (requiring write access to the parent directory). [`read_for_replace`]
+//!   (Unix only) and [`read_owned`] on the shared-mode path recheck file identity across open and
+//!   read. [`create_new`], [`create_file`], [`durable_replace`] and [`remove`] do not follow a
+//!   link at the destination.
+//!
+//! Durable replacement still goes through `cw_fs::write_atomic`; new directories through
 //! `cw_fs::create_private_dir`.
 #![expect(
     clippy::disallowed_methods,
@@ -44,7 +63,7 @@ pub enum Entry {
     },
     /// A directory.
     Dir,
-    /// A symbolic link, never followed.
+    /// A symbolic link observed at `lstat`, not followed by [`inspect`] or [`peek`].
     Link,
     /// A FIFO, socket or device.
     Other,
@@ -70,11 +89,13 @@ pub struct ReplacementTarget<'a> {
     _file: File,
 }
 
-/// Inspect `path` without following a link. A regular file is read, up to 4 MiB.
+/// Inspect `path` without following a link observed at `lstat`. A regular file is opened by path
+/// after `lstat` (without rechecking file identity) and read up to 4 MiB.
 ///
 /// # Errors
-/// Refused when the file or directory is writable by group or other users, or larger than the
-/// cap; I/O when it cannot be inspected or read.
+/// Refused when a regular file or directory is writable by group or other users (`Entry::Other`
+/// is returned before the mode check), or when a regular file is larger than the cap; I/O when
+/// it cannot be inspected or read.
 pub fn inspect(path: &Path) -> Result<Entry, Error> {
     inspect_entry(path, true)
 }
@@ -120,10 +141,13 @@ fn inspect_entry(path: &Path, refuse_shared: bool) -> Result<Entry, Error> {
     Ok(Entry::File { bytes, mode })
 }
 
-/// Read the regular file at `path` without following a link, up to `cap` bytes.
+/// Read the regular file at `path` up to `cap` bytes, without checking group/other write bits.
+/// Refuses a link or other non-regular entry seen at `lstat`, then opens by path without
+/// rechecking file identity.
 ///
 /// # Errors
-/// Refused for a link, a non-file or a file over `cap`; I/O when it cannot be read.
+/// Refused for a link or non-regular entry seen at `lstat`, or a file over `cap`; I/O when it
+/// cannot be read.
 pub fn read(path: &Path, cap: u64) -> Result<Vec<u8>, Error> {
     let (file, _) = open_regular(path)?;
     read_capped(path, &file, cap)
@@ -254,7 +278,9 @@ fn read_shared_mode_owned(path: &Path, cap: u64) -> Result<Vec<u8>, Error> {
     Ok(bytes)
 }
 
-/// Read the executable and retain the file version that supplied the bytes.
+/// Read the executable without checking group/other write bits and retain the file version that
+/// supplied the bytes. Refuses a link or other non-regular entry seen at `lstat`, and rechecks
+/// file identity after opening and after reading.
 ///
 /// # Errors
 /// Refused if the destination changes during the read or file identity is unavailable on the
@@ -356,21 +382,36 @@ pub fn is_executable(path: &Path) -> bool {
 }
 
 /// Create `path` and its missing parents below `root` (`0700` each), refusing a link or a
-/// non-directory on the way. `root` itself may be a link. Returns whether anything was
-/// created.
+/// non-directory on the way. `root` itself may be a link to a directory. Returns whether
+/// anything was created.
 ///
 /// # Errors
-/// Refused when a component below `root` is a link, not a directory, or writable by others;
-/// I/O when one cannot be created.
+/// Refused when `root` (or its link target) or a component below it is writable by group or
+/// other users, when `root` is not a directory, or when a component below it is a link or not a
+/// directory; I/O when a link target cannot be resolved or a directory cannot be created.
 pub fn ensure_dir(root: &Path, path: &Path) -> Result<bool, Error> {
     let relative = path
         .strip_prefix(root)
         .map_err(|_| refused(path, "is outside its provider directory"))?;
     let mut current = root.to_path_buf();
     let mut created = false;
-    if inspect(root)? == Entry::Missing {
-        cw_fs::create_private_dir(root).map_err(fs_error)?;
-        created = true;
+    match inspect(root)? {
+        Entry::Missing => {
+            cw_fs::create_private_dir(root).map_err(fs_error)?;
+            created = true;
+        }
+        Entry::Link => {
+            let target =
+                std::fs::metadata(root).map_err(|source| io_error("inspect", root, source))?;
+            if !target.is_dir() {
+                return Err(refused(root, "is not a directory"));
+            }
+            if mode_of(&target) & 0o022 != 0 {
+                return Err(refused(root, "is writable by group or other users"));
+            }
+        }
+        Entry::Dir => {}
+        Entry::File { .. } | Entry::Other => return Err(refused(root, "is not a directory")),
     }
     for part in relative.components() {
         current.push(part);
@@ -389,7 +430,8 @@ pub fn ensure_dir(root: &Path, path: &Path) -> Result<bool, Error> {
     Ok(created)
 }
 
-/// Replace `path` with `bytes` atomically, then set its permission bits to `mode`.
+/// Replace `path` with `bytes` atomically via `cw_fs::write_atomic`, then set its permission bits
+/// to `mode` (masked to `0o755` on Unix, via `std::fs::set_permissions`, which follows links).
 ///
 /// # Errors
 /// I/O when the write or the mode change fails.
@@ -398,7 +440,8 @@ pub fn write(path: &Path, bytes: &[u8], mode: u32) -> Result<(), Error> {
     set_mode(path, mode)
 }
 
-/// Set the permission bits of `path` to `mode`.
+/// Set the permission bits of `path` to `mode` (masked to `0o755` on Unix), following links via
+/// `std::fs::set_permissions`.
 ///
 /// # Errors
 /// I/O when the mode cannot be set.

@@ -23,6 +23,9 @@ const FOLLOW_UP_AFTER_SECONDS: i64 = 3600;
 /// Read-only group status and a bounded revision page.
 #[derive(Serialize)]
 pub struct GroupView {
+    /// A current Codex seat warrants a local hook check.
+    #[serde(skip)]
+    pub codex: bool,
     /// Stable group identity and revision read together.
     pub group: String,
     /// Current revision.
@@ -178,7 +181,7 @@ pub(super) fn run(
     };
     let now = (ctx.clock)().unix_timestamp();
     let mut gaps = Vec::new();
-    let platoons = platoons(&group, now, &mut gaps)?;
+    let (platoons, codex) = platoons(&group, now, &mut gaps)?;
     let coordinated = group.coordination_available();
     let mut read = Coordination {
         available: coordinated,
@@ -211,6 +214,17 @@ pub(super) fn run(
         .source("requests", || group.requests().list())
         .map(|all| open_requests(all, visible.as_deref(), now))
         .map_or((None, None), |(open, overdue)| (Some(open), Some(overdue)));
+    match crate::app::roster::duty_gaps(
+        &group,
+        crate::app::roster::DutyParticipants::StartingCurrentSeats,
+    ) {
+        Ok(duty_gaps) => gaps.extend(
+            duty_gaps
+                .into_iter()
+                .filter(|gap| gap.contains("/starting ")),
+        ),
+        Err(_) => gaps.push("starting duty gaps unavailable".into()),
+    }
     let duty_digest = check_duties(&group, home, visible.as_deref(), access, &mut gaps)?;
     let changes = group
         .history_page(options.after_revision, HISTORY_PAGE)?
@@ -238,6 +252,7 @@ pub(super) fn run(
         .last()
         .map_or(options.after_revision.unwrap_or(0), |item| item.revision);
     Ok(GroupView {
+        codex,
         group: home.group.to_string(),
         revision: group.record().revision,
         lifecycle: group.record().lifecycle.state(),
@@ -322,11 +337,14 @@ fn platoons(
     group: &GroupSnapshot<'_>,
     now: i64,
     gaps: &mut Vec<String>,
-) -> Result<Vec<Platoon>, Error> {
+) -> Result<(Vec<Platoon>, bool), Error> {
     let units = group.units()?;
     let roster = group.roster().seats()?;
-    let starts = group
-        .seat_starts()?
+    let starts = group.seat_starts()?;
+    let starting = starts.iter().any(|start| {
+        start.state == SeatStartState::Starting && start.host_provider.as_deref() == Some("codex")
+    });
+    let starts = starts
         .into_iter()
         .map(|start| (start.seat, (start.state, start.replacing)))
         .collect::<BTreeMap<_, _>>();
@@ -398,7 +416,10 @@ fn platoons(
             seats,
         });
     }
-    Ok(result)
+    Ok((
+        result,
+        starting || states.values().any(mail::codex::observed),
+    ))
 }
 
 fn reports_through(roster: &[RosterSeat], seat: &RosterSeat, command: Option<&String>) -> bool {

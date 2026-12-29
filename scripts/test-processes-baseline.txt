@@ -13,11 +13,11 @@ general_request.rs 2
 golden.rs 4
 grant.rs 2
 grant_load.rs 5
-hook.rs 31
+hook.rs 14
 init.rs 3
 mail.rs 21
-request.rs 16
-script.rs 14
+request.rs 4
+script.rs 13
 # support/general.rs: the Home fixture's bare spawns.
 support/general.rs 4
 # support/process_guard.rs: the non-Linux `ps` probe that reads a PID's start time.

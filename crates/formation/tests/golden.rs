@@ -10,6 +10,8 @@
 
 #[path = "support/evidence.rs"]
 mod evidence;
+#[path = "support/legacy_room.rs"]
+mod legacy_room;
 mod support;
 
 use cw_testkit::{Goldens, TempRoot, redact_timestamps};
@@ -68,6 +70,7 @@ fn help_output() {
         ("help/mail.txt", vec!["mail", "--help"]),
         ("help/mail-join.txt", vec!["mail", "join", "--help"]),
         ("help/mail-who.txt", vec!["mail", "who", "--help"]),
+        ("help/mail-leave.txt", vec!["mail", "leave", "--help"]),
         ("help/mail-send.txt", vec!["mail", "send", "--help"]),
         ("help/mail-inbox.txt", vec!["mail", "inbox", "--help"]),
         ("help/mail-sent.txt", vec!["mail", "sent", "--help"]),
@@ -95,6 +98,7 @@ fn help_output() {
         ("help/unit-update.txt", vec!["unit", "update", "--help"]),
         ("help/unit-add.txt", vec!["unit", "add", "--help"]),
         ("help/unit-move.txt", vec!["unit", "move", "--help"]),
+        ("help/unit-kinds.txt", vec!["unit", "kinds", "--help"]),
         ("help/unit-list.txt", vec!["unit", "list", "--help"]),
         ("help/unit-show.txt", vec!["unit", "show", "--help"]),
         ("help/unit-retire.txt", vec!["unit", "retire", "--help"]),
@@ -656,9 +660,35 @@ fn root_help_aliases_and_usage_errors() {
     }
 }
 
-/// A grouped page reads the same however it is asked for, and wraps to the terminal.
+/// A usage error repeats an unknown argument as typed; a control character, line separator
+/// or direction mark in it reaches stderr escaped through the sink, never raw, and still exits 2.
+/// Version output stays on stdout.
 #[test]
-fn grouped_help_reads_the_same_in_each_form() {
+fn usage_error_escapes_control_characters() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+    command
+        .envs(HUMAN)
+        .args(["--bogus\u{1b}[31m\u{2028}\u{202e}"]);
+    let result = SpawnedChild::spawn(&mut command).wait_within(support::CHILD_DEADLINE);
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    assert!(result.stdout.is_empty(), "{:?}", result.stdout);
+    let stderr = String::from_utf8(result.stderr).unwrap();
+    assert!(stderr.contains(r"\u{1b}[31m\u{2028}\u{202e}"), "{stderr}");
+    assert!(
+        !stderr.contains(['\u{1b}', '\u{2028}', '\u{202e}']),
+        "{stderr:?}"
+    );
+
+    let version = run_help(&["--version"]);
+    assert!(version.status.success(), "{version:?}");
+    let version = String::from_utf8(version.stdout).unwrap();
+    assert!(version.contains("formation"), "{version}");
+}
+
+/// A flat page reads the same however it is asked for, and wraps to the terminal.
+#[test]
+fn flat_help_reads_the_same_in_each_form() {
     for noun in ["duty", "group", "mail", "request", "watch"] {
         let page = run_help(&[noun, "--help"]);
         assert!(page.status.success(), "{noun}: {page:?}");
@@ -695,17 +725,17 @@ fn root_help_matches_subcommands(captures: &[(&str, String)]) {
         "help",
         "group",
         "status",
-        "roster",
         "unit",
-        "rank",
+        "roster",
         "duty",
+        "rank",
+        "rule",
         "mail",
         "watch",
-        "hook",
         "grant",
         "house",
-        "rule",
         "request",
+        "hook",
     ];
     let body = capture(captures, "help/root.txt")
         .split("Options:")
@@ -819,6 +849,18 @@ fn completions_name_every_command_for_each_shell() {
         for removed in ["--room", "-l room", "--cli-version", "-l cli-version"] {
             assert!(!script.contains(removed), "{shell}: offers {removed}");
         }
+        let offers_kinds = match shell {
+            "bash" => script.contains("formation__subcmd__unit__subcmd__kinds)"),
+            "zsh" => script
+                .split_once("_formation__subcmd__unit_commands()")
+                .and_then(|(_, rest)| rest.split_once("\n}"))
+                .is_some_and(|(unit, _)| unit.contains("'kinds:")),
+            _ => script.lines().any(|line| {
+                line.contains("__fish_formation_using_subcommand unit;")
+                    && line.contains("-a \"kinds\"")
+            }),
+        };
+        assert!(offers_kinds, "{shell}: missing unit kinds");
         let zsh_roster = if shell == "zsh" {
             script
                 .split("_formation__subcmd__roster_commands()")
@@ -863,19 +905,7 @@ fn seed_legacy_room(
     mail: &[(&str, &str, &str, &str)],
 ) -> formation_store::Store {
     let path = root.home().join(".formation/rooms").join(room);
-    let store = formation_store::Store::create(&path).unwrap();
-    store
-        .write(|tx| {
-            for seat in seats {
-                tx.seats().bind(seat, None)?;
-            }
-            for (from, to, id, body) in mail {
-                tx.messages().insert(from, to, id, body, 1_700_000_000)?;
-            }
-            Ok(())
-        })
-        .unwrap();
-    store
+    legacy_room::seed_mail(&path, seats, mail)
 }
 
 /// Run `formation <args>` against a shared room from a fixed working directory.
@@ -1322,30 +1352,27 @@ fn grant_list_output() {
     });
     staffed::apply(&root.home().join(".formation"), room, &roster);
 
-    in_room(
-        &root,
-        &cwd,
-        &[
-            "grant",
-            "add",
-            "--group",
-            room,
-            "--as",
-            "0-colonel",
-            "--to",
-            "colonel",
-            "--class",
-            "direction",
-            "--workspace",
-            "all",
-            "--limit",
-            "reversible workspace settings",
-            "--for",
-            "day",
-            "--source",
-            "advisor chat 12:00",
-        ],
-    );
+    // A historical self-entered grant is still displayed, but the CLI can no longer create it.
+    staffed::write(&root.home().join(".formation"), room, |tx| {
+        use formation_store::contract::{
+            GrantEffect, GrantLifetime, GrantOrigin, GrantTargetKind, NewGrant,
+        };
+        tx.grants().insert(&NewGrant {
+            effect: GrantEffect::Grant,
+            target_kind: GrantTargetKind::Rank,
+            target: "colonel",
+            class: "direction",
+            workspace: "all",
+            limit: Some("reversible workspace settings"),
+            lifetime: GrantLifetime::Day,
+            origin: GrantOrigin::Room,
+            source: "advisor chat 12:00",
+            entered_by: Some("0-colonel"),
+            entered_at: 1_780_000_000,
+            entered_at_ns: 0,
+        })?;
+        Ok(())
+    });
     in_room(
         &root,
         &cwd,
@@ -1426,8 +1453,8 @@ fn grant_list_output() {
         for (columns, gone) in [
             (120, &[][..]),
             (105, &["FLAGS"][..]),
-            (90, &["ENTERED BY", "FLAGS"][..]),
-            (80, &["FROM", "ENTERED BY", "FLAGS"][..]),
+            (90, &["FROM", "FLAGS"][..]),
+            (80, &["FROM", "FLAGS"][..]),
         ] {
             let output = on_columns(&root, &cwd, columns, &list);
             assert_eq!(left_out(&output.stderr), gone, "at {columns}");
@@ -1465,19 +1492,19 @@ fn grant_list_output() {
         assert!(left_out(&output.stderr).is_empty(), "{}", output.stderr);
         assert_eq!(
             headers(&output.stdout, "CLASS"),
-            ["CLASS", "WORKSPACE", "FROM", "LIMIT"]
+            ["CLASS", "WORKSPACE", "FROM", "RELAYED BY", "LIMIT"]
         );
-        let output = on_columns(&root, &cwd, 36, &seat);
+        let output = on_columns(&root, &cwd, 46, &seat);
         assert_eq!(left_out(&output.stderr), ["FROM"]);
         assert_eq!(
             headers(&output.stdout, "CLASS"),
-            ["CLASS", "WORKSPACE", "LIMIT"]
+            ["CLASS", "WORKSPACE", "RELAYED BY", "LIMIT"]
         );
         assert_every_column(
             &root,
             &cwd,
             &seat,
-            &["CLASS", "WORKSPACE", "FROM", "FLAGS", "LIMIT"],
+            &["CLASS", "WORKSPACE", "FROM", "RELAYED BY", "FLAGS", "LIMIT"],
         );
     }
     goldens
@@ -1925,10 +1952,7 @@ fn request_output() {
     #[cfg(unix)]
     {
         for (columns, gone) in [
-            (
-                80,
-                &["OPTIONS", "RECOMMEND", "SETTLED BY", "CHOICE", "GRANT"][..],
-            ),
+            (80, &["OPTIONS", "RECOMMEND", "CHOICE", "GRANT"][..]),
             (120, &["OPTIONS", "RECOMMEND"][..]),
             (200, &[][..]),
         ] {
@@ -2132,6 +2156,111 @@ fn request_list_drops_optional_columns_in_order(root: &TempRoot, room: &str) {
     );
     assert!(!unsized_terminal.stdout.contains('…'));
     assert!(left_out(&unsized_terminal.stderr).is_empty());
+}
+
+/// A self-entered relayed answer reads `general, relayed by <seat> (self-entered)`, which is wider
+/// than the other values in the list. At 100 and 120 columns that `SETTLED BY` value is cut, so the
+/// decider and `CHOICE` both stay on the row; at 200 it is whole. `request show` and JSON print it
+/// in full.
+#[cfg(unix)]
+#[test]
+fn request_list_keeps_who_decided_and_the_choice_for_a_relayed_answer() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let room = open_trial(&root);
+    let cwd = std::fs::canonicalize(root.home()).unwrap();
+    for seat in ["colonel", "app-lieutenant"] {
+        in_room(&root, &cwd, &["mail", "join", seat, "--group", room]);
+    }
+    let roster = serde_json::json!({"seats": [
+        {"name": "colonel", "role": "colonel"},
+        {"name": "app-lieutenant", "role": "lieutenant", "workspace": "app",
+         "reports_to": "colonel"}
+    ]});
+    staffed::apply(&root.home().join(".formation"), room, &roster);
+    let opened = in_room(
+        &root,
+        &cwd,
+        &[
+            "request",
+            "open",
+            "--group",
+            room,
+            "--as",
+            "app-lieutenant",
+            "--json",
+            "--class",
+            "land",
+            "--record",
+            "relayed-change",
+            "--ask",
+            "Land the relayed change?",
+            "--option",
+            "a: Land",
+            "--option",
+            "b: Wait",
+            "--recommend",
+            "a",
+        ],
+    );
+    let opened: serde_json::Value = serde_json::from_str(&opened).unwrap();
+    let id = opened["id"].as_str().unwrap().to_owned();
+    // The lieutenant records the general's answer itself: a self-entered relay.
+    in_room(
+        &root,
+        &cwd,
+        &[
+            "request",
+            "settle",
+            &id,
+            "--group",
+            room,
+            "--as",
+            "app-lieutenant",
+            "--option",
+            "a",
+            "--general",
+            "--source",
+            "lieutenant chat",
+        ],
+    );
+    let list = ["request", "list", "--group", room];
+    for (columns, gone) in [
+        (100, &["OPTIONS", "RECOMMEND", "GRANT"][..]),
+        (120, &["OPTIONS", "RECOMMEND"][..]),
+    ] {
+        let output = on_columns(&root, &cwd, columns, &list);
+        assert_eq!(left_out(&output.stderr), gone, "at {columns}");
+        let names = headers(&output.stdout, "ID");
+        assert!(
+            names.contains(&"SETTLED BY") && names.contains(&"CHOICE"),
+            "at {columns}: {names:?}"
+        );
+        let row = output.stdout.lines().nth(1).unwrap();
+        let cells: Vec<&str> = row
+            .split("  ")
+            .map(str::trim)
+            .filter(|cell| !cell.is_empty())
+            .collect();
+        let cell = |name: &str| cells[names.iter().position(|column| *column == name).unwrap()];
+        assert!(cell("SETTLED BY").starts_with("general, relay"), "{row}");
+        assert_eq!(cell("CHOICE"), "a", "{row}");
+    }
+    // `--relayed` lists the same rows through the same table.
+    let relayed = on_columns(
+        &root,
+        &cwd,
+        100,
+        &["request", "list", "--group", room, "--relayed"],
+    );
+    assert_eq!(left_out(&relayed.stderr), ["OPTIONS", "RECOMMEND", "GRANT"]);
+    assert!(headers(&relayed.stdout, "ID").contains(&"CHOICE"));
+    let wide = on_columns(&root, &cwd, 200, &list);
+    assert!(
+        wide.stdout
+            .contains("general, relayed by app-lieutenant (self-entered)"),
+        "{}",
+        wide.stdout
+    );
 }
 
 fn room_files(root: &std::path::Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
@@ -2908,7 +3037,7 @@ fn legacy_status_output_is_read_only() {
             ("chief", "other", "two", "hello"),
         ],
     );
-    let before = store.read().unwrap().seats().mailboxes().unwrap();
+    let before = store.read_compat().unwrap().seats().mailboxes().unwrap();
     let args = ["status", "--group", room, "--as", "worker"];
     let text = in_room(&root, &cwd, &args);
     let json = in_room(
@@ -2921,7 +3050,7 @@ fn legacy_status_output_is_read_only() {
     assert_eq!(value["recent"].as_array().unwrap().len(), 1);
     assert_eq!(value["recent"][0]["id"], "one");
     assert!(!value["roster"]["roster_applied"].as_bool().unwrap());
-    let after = store.read().unwrap().seats().mailboxes().unwrap();
+    let after = store.read_compat().unwrap().seats().mailboxes().unwrap();
     assert_eq!(
         before
             .iter()
@@ -3114,10 +3243,7 @@ fn legacy_status_shows_control_characters_as_escapes_and_json_keeps_them() {
     // A room given by path is shown with its controls escaped too, on the header's one line.
     let path = root.path().join("path\u{1b}[31m\u{202e}room\npart\tleaf");
     let path = path.to_str().unwrap();
-    let store = formation_store::Store::create(std::path::Path::new(path)).unwrap();
-    store
-        .write(|tx| tx.seats().bind("chief", None).map(|_| ()))
-        .unwrap();
+    let _ = legacy_room::seed_mail(std::path::Path::new(path), &["chief"], &[]);
     let out = in_room_env(
         &root,
         &cwd,
@@ -3276,15 +3402,28 @@ fn rank_and_unit_definitions_match_platoon_rules() {
     for args in [
         &["rank", "list"][..],
         &["rank", "show", "sergeant"][..],
-        &["unit", "list"][..],
         &["unit", "show", "platoon"][..],
         &["rank", "list", "--json"][..],
-        &["unit", "list", "--json"][..],
     ] {
         let out = run(args, b"");
         assert!(out.status.success(), "{args:?}: {:?}", out.stderr);
         assert!(out.stderr.is_empty(), "{args:?}: {:?}", out.stderr);
         assert!(!out.stdout.is_empty(), "{args:?}");
+    }
+
+    for flags in [&[][..], &["--json"][..]] {
+        let kinds = run(&[&["unit", "kinds"][..], flags].concat(), b"");
+        let legacy = run(&[&["unit", "list"][..], flags].concat(), b"");
+        assert!(kinds.status.success(), "{kinds:?}");
+        assert!(legacy.status.success(), "{legacy:?}");
+        assert!(kinds.stderr.is_empty(), "{kinds:?}");
+        assert!(!kinds.stdout.is_empty());
+        assert_eq!(legacy.stdout, kinds.stdout);
+        let warning = std::str::from_utf8(&legacy.stderr).unwrap();
+        assert_eq!(warning.lines().count(), 1, "{warning}");
+        assert!(warning.starts_with("warning:"), "{warning}");
+        assert!(warning.contains("unit kinds"), "{warning}");
+        assert!(warning.contains("unit list --deployed"), "{warning}");
     }
 
     // Reject aide, short forms, non-kind unit names, and `--group` on global definitions.
@@ -3299,6 +3438,11 @@ fn rank_and_unit_definitions_match_platoon_rules() {
         ),
         (
             &["--group", "g-23", "rank", "show", "sergeant", "--json"][..],
+            "group_not_supported",
+            2,
+        ),
+        (
+            &["--group", "g-23", "unit", "kinds", "--json"][..],
             "group_not_supported",
             2,
         ),
@@ -3321,7 +3465,7 @@ fn rank_and_unit_definitions_match_platoon_rules() {
     }
 
     // Cross-check unit definitions from CLI output against the shared platoon validator.
-    let units_out = run(&["unit", "list", "--json"], b"");
+    let units_out = run(&["unit", "kinds", "--json"], b"");
     assert!(units_out.status.success(), "{:?}", units_out.stderr);
     let units_doc: serde_json::Value = serde_json::from_slice(&units_out.stdout).unwrap();
     let units = units_doc["units"].as_array().unwrap();
@@ -3439,7 +3583,7 @@ fn rank_and_unit_definitions_match_platoon_rules() {
     let private_plan = formation_core::app::roster::decode_plan(&private_bytes).unwrap();
     assert!(formation_core::app::roster::validate_plan(&private_plan).is_err());
 
-    // Every reserved unit kind advertised by `unit list` is rejected as a planned unit ID.
+    // Every reserved unit kind advertised by `unit kinds` is rejected as a planned unit ID.
     for reserved in unit_names {
         let bytes = serde_json::to_vec(&serde_json::json!({
             "version": 1,
@@ -3465,121 +3609,50 @@ fn rank_and_unit_definitions_match_platoon_rules() {
 }
 
 fn seed_divided_legacy_room(root: &TempRoot, room: &str, stamp: i64, close: bool) {
-    use formation_store::Store;
-
     let room_dir = root.home().join(".formation").join("rooms").join(room);
-    let store = Store::create(&room_dir).unwrap();
-    let roster_bytes = serde_json::to_vec(&serde_json::json!({
-        "version": 3,
-        "workspaces": {
-            "orbit": {"selector": "ws:orbit", "repo": "orbit", "base": "agent-main"},
-            "web": {"selector": "ws:web", "repo": "web", "base": "main"},
-        },
-        "seats": [
-            {
-                "name": "0-chief-core",
-                "role": "chief",
-                "host": "codex-desktop",
-                "workspace": null,
-                "model": "sol",
-                "effort": "high",
-                "record": "core-rec",
-                "reports_to": null,
-            },
-            {
-                "name": "0-chief-web",
-                "role": "chief",
-                "host": "claude-desktop",
-                "workspace": null,
-                "model": "opus",
-                "effort": "high",
-                "record": "web-rec",
-                "reports_to": null,
-            },
-            {
-                "name": "0-aide",
-                "role": "aide",
-                "host": "claude-desktop",
-                "workspace": null,
-                "model": "sonnet",
-                "effort": "medium",
-                "record": null,
-                "reports_to": "0-chief-core",
-            },
-            {
-                "name": "0-advisor",
-                "role": "advisor",
-                "host": "codex-desktop",
-                "workspace": null,
-                "model": "sol",
-                "effort": "high",
-                "record": null,
-                "reports_to": "0-chief-core",
-            },
-            {
-                "name": "orbit-0-capt",
-                "role": "captain",
-                "host": "codex-desktop",
-                "workspace": "orbit",
-                "model": "sol",
-                "effort": "medium",
-                "record": null,
-                "reports_to": "0-chief-core",
-            },
-            {
-                "name": "orbit-sgt-1",
-                "role": "sergeant",
-                "host": "codex-desktop",
-                "workspace": "orbit",
-                "model": "sol",
-                "effort": "medium",
-                "record": null,
-                "reports_to": "orbit-0-capt",
-            },
-            {
-                "name": "web-0-capt",
-                "role": "captain",
-                "host": "claude-desktop",
-                "workspace": "web",
-                "model": "opus",
-                "effort": "medium",
-                "record": null,
-                "reports_to": "0-chief-web",
-            },
-            {
-                "name": "web-sentry",
-                "role": "sentry",
-                "host": "headless",
-                "workspace": "web",
-                "model": null,
-                "effort": null,
-                "record": null,
-                "reports_to": "web-0-capt",
-            },
-        ],
-        "routes": [
-            {"from": "orbit-0-capt", "to": "0-chief-core"},
-            {"from": "orbit-sgt-1", "to": "orbit-0-capt"},
-            {"from": "web-0-capt", "to": "0-chief-web"},
-        ],
-    }))
-    .unwrap();
-    let roster = formation_store::decode(&roster_bytes).unwrap();
-    store
-        .write(|tx| {
-            tx.roster().apply(&roster, stamp, Some("0-chief-core"))?;
-            tx.seats().bind("0-chief-core", None)?;
-            tx.seats().touch("0-chief-core", stamp + 10)?;
-            tx.seats().bind("0-chief-web", None)?;
-            tx.seats().touch("0-chief-web", stamp + 12)?;
-            tx.seats().bind("orbit-0-capt", None)?;
-            tx.seats().touch("orbit-0-capt", stamp + 15)?;
-            if close {
-                tx.close_room(stamp + 60, "0-chief-core")?;
-            }
-            Ok(())
-        })
-        .unwrap();
+    let close_sql = if close {
+        format!(
+            "INSERT INTO room_close (singleton, closed_at, closed_by)
+             VALUES (1, {}, '0-chief-core');",
+            stamp + 60
+        )
+    } else {
+        String::new()
+    };
+    let sql = format!(
+        "INSERT INTO roster_seat (name, role, workspace, reports_to, model, effort, record) VALUES
+            ('0-chief-core', 'chief', NULL, NULL, 'sol', 'high', 'core-rec'),
+            ('0-chief-web', 'chief', NULL, NULL, 'opus', 'high', 'web-rec'),
+            ('0-aide', 'aide', NULL, '0-chief-core', 'sonnet', 'medium', NULL),
+            ('0-advisor', 'advisor', NULL, '0-chief-core', 'sol', 'high', NULL),
+            ('orbit-0-capt', 'captain', 'orbit', '0-chief-core', 'sol', 'medium', NULL),
+            ('orbit-sgt-1', 'sergeant', 'orbit', 'orbit-0-capt', 'sol', 'medium', NULL),
+            ('web-0-capt', 'captain', 'web', '0-chief-web', 'opus', 'medium', NULL),
+            ('web-sentry', 'sentry', 'web', 'web-0-capt', NULL, NULL, NULL);
+         INSERT INTO roster_seat_workspace (seat, position, workspace) VALUES
+            ('orbit-0-capt', 0, 'orbit'),
+            ('orbit-sgt-1', 0, 'orbit'),
+            ('web-0-capt', 0, 'web'),
+            ('web-sentry', 0, 'web');
+         INSERT INTO roster_route (from_seat, to_seat) VALUES
+            ('orbit-0-capt', '0-chief-core'),
+            ('orbit-sgt-1', 'orbit-0-capt'),
+            ('web-0-capt', '0-chief-web');
+         INSERT INTO roster_workspace (name, selector, repo, base) VALUES
+            ('orbit', 'ws:orbit', 'orbit', 'agent-main'),
+            ('web', 'ws:web', 'web', 'main');
+         INSERT INTO roster_application (applied_at, applied_by, version)
+         VALUES ({stamp}, '0-chief-core', 3);
+         INSERT INTO seats (name, session_id, seen) VALUES
+            ('0-chief-core', NULL, {}),
+            ('0-chief-web', NULL, {}),
+            ('orbit-0-capt', NULL, {});
+         {close_sql}",
+        stamp + 10,
+        stamp + 12,
+        stamp + 15,
+    );
+    let _ = legacy_room::seed_sql(&room_dir, &sql);
 }
 
 fn seed_home_group(
@@ -3726,11 +3799,15 @@ fn group_reads_legacy_divided_and_new_groups_without_conversion() {
         .check("output/group-show.json", &redact_timestamps(&show_json))
         .unwrap();
 
-    let units_json = in_room(
+    let units_json_out = in_room_env(
         &root,
         &cwd,
+        &[],
         &["unit", "list", "--deployed", "--group", "g-23", "--json"],
     );
+    assert!(units_json_out.status.success(), "{units_json_out:?}");
+    assert!(units_json_out.stderr.is_empty(), "{units_json_out:?}");
+    let units_json = String::from_utf8(units_json_out.stdout).unwrap();
     goldens
         .check("output/unit-list.json", &redact_timestamps(&units_json))
         .unwrap();
@@ -3801,10 +3878,35 @@ fn group_reads_legacy_divided_and_new_groups_without_conversion() {
         &["unit", "list", "--deployed", "--group", "g-23"],
     );
     assert!(units_human.status.success(), "{:?}", units_human.stderr);
+    assert!(units_human.stderr.is_empty(), "{units_human:?}");
     let units_text = String::from_utf8(units_human.stdout).unwrap();
     assert!(units_text.contains("orbit"), "{units_text}");
     assert!(units_text.contains("scribe"), "{units_text}");
     assert!(units_text.contains("orbit-lt"), "{units_text}");
+
+    bare_group::open(&root.home().join(".formation"), "empty");
+    let empty = in_room_env(
+        &root,
+        &cwd,
+        &HUMAN,
+        &["unit", "list", "--deployed", "--group", "empty"],
+    );
+    assert!(empty.status.success(), "{empty:?}");
+    assert!(empty.stdout.is_empty());
+    assert_eq!(empty.stderr, b"No deployed units found in group empty.\n");
+    let empty_json = in_room_env(
+        &root,
+        &cwd,
+        &[],
+        &["unit", "list", "--deployed", "--group", "empty", "--json"],
+    );
+    assert!(empty_json.status.success(), "{empty_json:?}");
+    assert_eq!(
+        empty_json.stderr,
+        b"No deployed units found in group empty.\n"
+    );
+    let listing: serde_json::Value = serde_json::from_slice(&empty_json.stdout).unwrap();
+    assert_eq!(listing["units"], serde_json::json!([]));
 
     // Suspended and incomplete-closed home groups retain full lifecycle metadata.
     let _ = seed_home_group(
@@ -4022,7 +4124,7 @@ fn unit_show_distinguishes_kind_from_instance_and_24_reads_write_nothing() {
         .len();
     let seats_before = snap_before.group(&g23).unwrap().seats().list().unwrap();
     let legacy_before = legacy_store
-        .read_strict()
+        .read_compat()
         .unwrap()
         .seats()
         .presence()
@@ -4067,7 +4169,7 @@ fn unit_show_distinguishes_kind_from_instance_and_24_reads_write_nothing() {
     );
     assert_eq!(
         legacy_store
-            .read_strict()
+            .read_compat()
             .unwrap()
             .seats()
             .presence()
@@ -4213,21 +4315,17 @@ fn a_damaged_closed_room_does_not_hide_other_groups() {
         .unwrap();
     }
     let room = root.home().join(".formation/rooms/archived-fixture");
-    let store = formation_store::Store::create(&room).unwrap();
-    store.write(|tx| tx.close_room(20, "chief")).unwrap();
+    let store = legacy_room::seed_sql(
+        &room,
+        "INSERT INTO room_close (singleton, closed_at, closed_by) VALUES (1, 20, 'chief');",
+    );
 
     // A second room opens, but its first join time cannot be summarized.
     let unsummarized = root.home().join(".formation/rooms/bad-stamp");
-    std::fs::create_dir(&unsummarized).unwrap();
-    std::fs::set_permissions(
+    let _ = legacy_room::seed_sql(
         &unsummarized,
-        std::os::unix::fs::PermissionsExt::from_mode(0o700),
-    )
-    .unwrap();
-    formation_store::Store::create(&unsummarized)
-        .unwrap()
-        .write(|tx| tx.close_room(20, "chief"))
-        .unwrap();
+        "INSERT INTO room_close (singleton, closed_at, closed_by) VALUES (1, 20, 'chief');",
+    );
     append_unparseable_join(&root, &unsummarized);
 
     // Each bad room stays local: other groups list, and its history stays refused.
@@ -4242,7 +4340,10 @@ fn a_damaged_closed_room_does_not_hide_other_groups() {
     assert!(added.status.success(), "{added:?}");
     drop(store);
     for (name, bytes) in [("", &b"damage"[..]), ("-wal", b""), ("-shm", b"")] {
-        std::fs::write(room.join(format!("inbox.sqlite3{name}")), bytes).unwrap();
+        let file = room.join(format!("inbox.sqlite3{name}"));
+        std::fs::write(&file, bytes).unwrap();
+        std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o600))
+            .unwrap();
     }
     let inspect = |args: &[&str]| {
         let mut command = root.command(env!("CARGO_BIN_EXE_formation"));

@@ -2,8 +2,8 @@
 
 use cw_cli::{Cell, Column, Sink, Table};
 use formation_core::app::grant::{
-    AuthorityGroup, AuthorityLine, AuthorityList, EffectiveEntry, EffectiveSeat, GrantEffect,
-    GrantOrigin, GrantView, GroupBy, Outcome,
+    Attribution, AuthorityGroup, AuthorityLine, AuthorityList, EffectiveEntry, EffectiveSeat,
+    GrantEffect, GrantOrigin, GrantView, GroupBy, HistoryEntry, Outcome,
 };
 use serde_json::{Value, json};
 use std::io::{self, Write};
@@ -21,18 +21,20 @@ enum Field {
     Workspace,
     From,
     Origin,
+    RelayedBy,
     Flags,
     Limit,
 }
 
 impl Field {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::Class,
         Self::Seat,
         Self::Rank,
         Self::Workspace,
         Self::From,
         Self::Origin,
+        Self::RelayedBy,
         Self::Flags,
         Self::Limit,
     ];
@@ -56,6 +58,7 @@ impl Field {
             Self::Workspace => ("WORKSPACE", 0),
             Self::From => ("FROM", 0),
             Self::Origin => ("ORIGIN", 2),
+            Self::RelayedBy => ("RELAYED BY", 0),
             Self::Flags => ("FLAGS", 1),
             Self::Limit => return Column::new("LIMIT").truncatable(),
         };
@@ -79,6 +82,7 @@ impl Field {
                 (_, None) => entry.from_kind().to_owned(),
             }),
             Self::Origin => Cell::new(origin_cell(entry.origin)),
+            Self::RelayedBy => Cell::from(entry.relayed_by.as_deref()),
             Self::Flags => Cell::from(flags_cell(entry.self_entered)),
             Self::Limit => Cell::from(
                 entry
@@ -102,6 +106,7 @@ impl Field {
             | Self::Rank
             | Self::Workspace
             | Self::Origin
+            | Self::RelayedBy
             | Self::Flags
             | Self::Limit => Cell::from(None::<String>),
         }
@@ -112,10 +117,24 @@ pub(crate) fn write(out: &Outcome, mode: Mode) -> ExitCode {
     if let Outcome::Loaded(loaded) = out {
         return super::rule::house_load(loaded);
     }
+    if let Outcome::History(rows) = out {
+        if rows.is_empty() {
+            let _ = writeln!(io::stderr().lock(), "No grant history in this group.");
+        }
+        if mode == Mode::Json {
+            return super::common::json::write_json(&payload(out));
+        }
+        if rows.is_empty() {
+            return ExitCode::SUCCESS;
+        }
+        let mut sink = Sink::stdio(terminal::decide(Mode::Human));
+        let written = sink.emit(&(), |_| history_table(rows));
+        return terminal::finish(sink, written);
+    }
     if mode == Mode::Human {
         let text = match out {
             Outcome::Recorded { grant, .. } => Some(format!(
-                "{} {}: {} to {} in {}{}",
+                "{} {}: {} to {} in {}{}{}",
                 grant.effect.as_str(),
                 grant.id,
                 grant.class,
@@ -123,15 +142,22 @@ pub(crate) fn write(out: &Outcome, mode: Mode) -> ExitCode {
                 grant.workspace,
                 grant.limit.as_ref().map_or(String::new(), |limit| {
                     format!("; limit: {}", super::common::text::display_line(limit))
+                }),
+                grant.relayed_by().map_or(String::new(), |seat| {
+                    format!("; for the general, relayed by {seat}")
                 })
             )),
             Outcome::Revoked { id, .. } => Some(format!("Revoked grant {id}.")),
             Outcome::Checked { seat, entry, .. } => Some(format!(
-                "{seat} may settle {} in {} ({}{}){}",
+                "{seat} may settle {} in {} ({}{}{}){}",
                 entry.class,
                 entry.workspace,
                 entry.from_kind(),
                 entry.grant_id.map_or(String::new(), |id| format!(" {id}")),
+                entry
+                    .relayed_by
+                    .as_ref()
+                    .map_or(String::new(), |by| format!(", relayed by {by}")),
                 entry.limit.as_ref().map_or(String::new(), |limit| {
                     format!("; limit: {}", super::common::text::display_line(limit))
                 })
@@ -139,6 +165,7 @@ pub(crate) fn write(out: &Outcome, mode: Mode) -> ExitCode {
             Outcome::Loaded(_)
             | Outcome::CheckedHouse(_)
             | Outcome::RoomList(_)
+            | Outcome::History(_)
             | Outcome::SeatList(_)
             | Outcome::AuthorityList(_)
             | Outcome::RuleRoomList { .. }
@@ -154,14 +181,6 @@ pub(crate) fn write(out: &Outcome, mode: Mode) -> ExitCode {
         }
     }
     super::common::json::write_json(&payload(out))
-}
-
-/// Render a grant refusal in the resolved output mode.
-pub(crate) fn refusal(refused: &formation_core::Error, mode: Mode) -> ExitCode {
-    if mode == Mode::Human {
-        return super::common::error::plain_error(refused);
-    }
-    super::common::error::error(refused)
 }
 
 pub(crate) fn group_list(grants: &[GrantView], mode: Mode) -> ExitCode {
@@ -253,6 +272,9 @@ fn payload(out: &Outcome) -> Value {
         Outcome::Loaded(loaded) => super::rule::loaded_payload(loaded),
         Outcome::CheckedHouse(checked) => super::rule::checked_house_payload(checked),
         Outcome::RoomList(grants) => room_list_payload(grants),
+        Outcome::History(rows) => json!({
+            "grants": rows.iter().map(history_payload).collect::<Vec<_>>()
+        }),
         Outcome::SeatList(effective) => seat_list_payload(effective),
         Outcome::AuthorityList(list) => authority_list_payload(list),
         Outcome::Checked { seat, role, entry } => json!({
@@ -266,6 +288,7 @@ fn payload(out: &Outcome) -> Value {
             "grant_id": entry.grant_id,
             "limit": entry.limit,
             "self_entered": entry.self_entered,
+            "relayed_by": entry.relayed_by,
         }),
         Outcome::RuleRoomList { rules, retired, .. } => {
             super::rule::room_list_payload(rules, *retired)
@@ -296,7 +319,57 @@ fn grant_payload(grant: &GrantView) -> Value {
         "entered_by": grant.entered_by,
         "entered_at": grant.entered_at,
         "self_entered": grant.self_entered,
+        "relayed_by": grant.relayed_by(),
     })
+}
+
+fn history_payload(row: &HistoryEntry) -> Value {
+    let mut entry = grant_payload(&row.grant);
+    entry["entered_via"] = json!(row.entered_via);
+    entry["revoked"] = json!(row.revoked_via.is_some());
+    entry["revoked_at"] = json!(row.revoked_at);
+    entry["revoked_by"] = json!(row.revoked_by);
+    entry["revoked_via"] = json!(row.revoked_via);
+    entry
+}
+
+fn history_table(rows: &[HistoryEntry]) -> Table {
+    let mut table = Table::new([
+        Column::new("ID").right(),
+        Column::new("EFFECT"),
+        Column::new("TO"),
+        Column::new("CLASS"),
+        Column::new("WORKSPACE"),
+        Column::new("FROM").optional(1),
+        Column::new("ENTERED BY"),
+        Column::new("REVOKED BY"),
+    ]);
+    for row in rows {
+        let entry = &row.grant;
+        table.push([
+            Cell::new(entry.id.to_string()),
+            Cell::new(entry.effect.as_str()),
+            Cell::new(entry.to.as_str()),
+            Cell::new(entry.class.as_str()),
+            Cell::new(entry.workspace.as_str()),
+            Cell::new(origin_cell(entry.origin)),
+            Cell::new(writer_cell(entry.entered_by.as_deref(), row.entered_via)),
+            Cell::from(
+                row.revoked_via
+                    .map(|via| writer_cell(row.revoked_by.as_deref(), via)),
+            ),
+        ]);
+    }
+    table
+}
+
+fn writer_cell(name: Option<&str>, via: Attribution) -> String {
+    match (via, name) {
+        (Attribution::Terminal, Some(name)) => format!("{name} (terminal)"),
+        (Attribution::Relay, Some(name)) => format!("{name} (relay)"),
+        (Attribution::Migration, _) => "migration".to_owned(),
+        _ => "unknown".to_owned(),
+    }
 }
 
 fn seat_list_payload(effective: &EffectiveSeat) -> Value {
@@ -347,6 +420,7 @@ fn authority_line_payload(line: &AuthorityLine) -> Value {
         "grant_id": entry.grant_id,
         "limit": entry.limit,
         "self_entered": entry.self_entered,
+        "relayed_by": entry.relayed_by,
     })
 }
 
@@ -359,11 +433,12 @@ fn effective_payload(entry: &EffectiveEntry) -> Value {
         "grant_id": entry.grant_id,
         "limit": entry.limit,
         "self_entered": entry.self_entered,
+        "relayed_by": entry.relayed_by,
     })
 }
 
-/// Every grant in the room. On a narrow terminal the kit leaves out `FLAGS`, then `ENTERED BY`,
-/// then `FROM`; `--json` carries all three.
+/// Every grant in the room. On a narrow terminal the kit leaves out `FLAGS`, then `FROM`; `--json`
+/// carries both. `ENTERED BY` stays: a seat there relayed the general's words.
 fn room_table(grants: &[GrantView]) -> Table {
     let mut table = Table::new([
         Column::new("ID").right(),
@@ -373,7 +448,7 @@ fn room_table(grants: &[GrantView]) -> Table {
         Column::new("WORKSPACE"),
         Column::new("FOR"),
         Column::new("FROM").optional(3),
-        Column::new("ENTERED BY").optional(2),
+        Column::new("ENTERED BY"),
         Column::new("FLAGS").optional(1),
         Column::new("LIMIT").truncatable(),
     ]);
@@ -422,6 +497,7 @@ fn effective_table(entries: &[EffectiveEntry]) -> Table {
         Column::new("CLASS"),
         Column::new("WORKSPACE"),
         Column::new("FROM").optional(3),
+        Column::new("RELAYED BY"),
         Column::new("FLAGS").optional(1),
         Column::new("LIMIT").truncatable(),
     ]);
@@ -438,6 +514,7 @@ fn effective_table(entries: &[EffectiveEntry]) -> Table {
             Cell::new(entry.class.as_str()),
             Cell::new(entry.workspace.as_str()),
             Cell::new(from),
+            Cell::from(entry.relayed_by.as_deref()),
             Cell::from(flags_cell(entry.self_entered)),
             Cell::from(
                 entry

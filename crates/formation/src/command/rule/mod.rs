@@ -31,13 +31,12 @@ pub(crate) fn run(env: Env, global: &GlobalOptions, args: Rule) -> ExitCode {
         Action::Show(value) => value.json,
     };
     let mode = output::resolve_mode(json);
-    let target = match contract::resolve_target(&env, global, mode) {
-        Ok(target) => target,
+    let env = match contract::scope_env(env, global, args.as_seat, mode) {
+        Ok(env) => env,
         Err(code) => return code,
     };
-    let env = env.with_mail_options(target, args.as_seat);
     match args.action {
-        Action::List(args) => list::run(&env, args),
-        Action::Show(args) => show::run(&env, args),
+        Action::List(args) => list::run(&env, args, mode),
+        Action::Show(args) => show::run(&env, args, mode),
     }
 }

@@ -10,7 +10,6 @@ use formation_core::app::roster::{
     CloseEvidenceKind, CloseEvidenceReceipt, ClosedGroup, HandoffTarget, HandoffView, Outcome,
     UnusedGroup,
 };
-use std::fmt::Display;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
@@ -33,6 +32,23 @@ fn write_quoted(out: &mut impl Write, text: &str) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Keep the definition payload intact while callers migrate off bare `unit list`.
+pub(crate) fn legacy_unit_list(
+    outcome: Result<Outcome, formation_core::Error>,
+    mode: Mode,
+) -> ExitCode {
+    let code = result(outcome, mode);
+    if code == ExitCode::SUCCESS {
+        let _ = writeln!(
+            io::stderr().lock(),
+            "warning: only after this warning ships in a published release can the general \
+             separately approve a unit list default cutover. Use unit kinds for definitions \
+             or unit list --deployed for group instances."
+        );
+    }
+    code
 }
 
 pub(crate) fn result(result: Result<Outcome, formation_core::Error>, mode: Mode) -> ExitCode {
@@ -62,8 +78,7 @@ pub(crate) fn result(result: Result<Outcome, formation_core::Error>, mode: Mode)
         Ok(Outcome::GroupClosed(close)) => group_close_output(&close, mode),
         Ok(Outcome::GroupUnused(unused)) => group_unused_output(&unused, mode),
         Ok(Outcome::GroupHandoff(view)) => handoff_output(&view, mode),
-        Err(error) if mode == Mode::Human => super::common::error::plain_error(&error),
-        Err(error) => super::common::error::error(&error),
+        Err(error) => super::common::error::refusal(&error, mode),
     }
 }
 
@@ -175,17 +190,6 @@ fn write_handoff(out: &mut impl Write, view: &HandoffView) -> io::Result<()> {
         writeln!(out, "gap {}  {}", display_line(&gap.id), gap.message)?;
     }
     Ok(())
-}
-
-/// Render a roster input failure in the resolved output mode.
-pub(crate) fn input_failure(error: &dyn Display, mode: Mode) -> ExitCode {
-    if mode == Mode::Human {
-        return super::common::error::plain_error(error);
-    }
-    super::common::error::write_json_error(&serde_json::json!({
-        "code": "roster_input",
-        "error": error.to_string(),
-    }))
 }
 
 fn close_evidence_output(receipt: &CloseEvidenceReceipt, mode: Mode) -> ExitCode {

@@ -68,7 +68,7 @@ fn python3_in_space(root: &Path) -> std::path::PathBuf {
 fn python3_in_space_from(root: &Path, source: &Path) -> std::path::PathBuf {
     use std::os::unix::fs::symlink;
 
-    let python_dir = root.join("python bin with space");
+    let python_dir = root.join("python's bin with space");
     std::fs::create_dir(&python_dir).unwrap();
     let python = python_dir.join("python3");
     symlink(std::fs::canonicalize(source).unwrap(), &python).unwrap();
@@ -202,6 +202,8 @@ fn mail_waits_for_an_absent_seat_and_reports_whether_it_is_held() {
         &["send", "captain", "--id", "m-1", "--body", "while away"],
     );
     assert_eq!(absent["held"], false);
+    assert_eq!(absent["recipient_state"], "away");
+    assert_eq!(absent["recipient_seen"], Value::Null);
     let inbox = group.ok("captain", &["inbox"]);
     assert_eq!(inbox["messages"][0]["body"], "while away");
     let sent = inbox["messages"][0]["sent"].as_str().unwrap();
@@ -224,6 +226,8 @@ fn mail_waits_for_an_absent_seat_and_reports_whether_it_is_held() {
         &["send", "captain", "--id", "m-2", "--body", "while waiting"],
     );
     assert_eq!(waiting["held"], true);
+    assert_eq!(waiting["recipient_state"], "listening");
+    assert!(is_rfc3339_utc(waiting["recipient_seen"].as_str().unwrap()));
     let read: Value = {
         let out = waiter.wait_with_output().unwrap();
         assert!(out.status.success());
@@ -247,18 +251,20 @@ fn assert_who_envelope(value: &Value) {
     let seats = value["seats"].as_array().unwrap();
     assert_eq!(seats.len(), 3);
     for seat in seats {
-        assert_eq!(seat.as_object().unwrap().len(), 5);
+        assert_eq!(seat.as_object().unwrap().len(), 6);
     }
     assert_general_row(&seats[2]);
     assert_eq!(seats[0]["name"], "captain");
     assert_eq!(seats[0]["undelivered"], 1);
     assert_eq!(seats[0]["unacknowledged"], 1);
     assert_eq!(seats[0]["held"], false);
+    assert_eq!(seats[0]["recipient_state"], "away");
     assert_eq!(seats[0]["seen"], Value::Null);
     assert_eq!(seats[1]["name"], "chief");
     assert_eq!(seats[1]["undelivered"], 0);
     assert_eq!(seats[1]["unacknowledged"], 0);
     assert_eq!(seats[1]["held"], true);
+    assert_eq!(seats[1]["recipient_state"], "listening");
     assert!(is_rfc3339_utc(seats[1]["seen"].as_str().unwrap()));
 }
 
@@ -268,6 +274,7 @@ fn assert_general_row(seat: &Value) {
     assert_eq!(seat["undelivered"], 0);
     assert_eq!(seat["unacknowledged"], 0);
     assert_eq!(seat["held"], Value::Null);
+    assert_eq!(seat["recipient_state"], Value::Null);
     assert_eq!(seat["seen"], Value::Null);
 }
 
@@ -302,6 +309,56 @@ fn send_to_a_name_nobody_joined_lists_the_joined_seats() {
 }
 
 #[test]
+fn ack_takes_a_batch_and_handles_all_of_it_or_none() {
+    let group = Group::new();
+    group.ok("chief", &["join", "chief"]);
+    group.ok("captain", &["join", "captain"]);
+    for id in ["b-1", "b-2", "b-3"] {
+        group.ok("chief", &["send", "captain", "--id", id, "--body", "batch"]);
+    }
+    let waiting = || {
+        let inbox = group.ok("captain", &["inbox"]);
+        inbox["messages"].as_array().unwrap().len()
+    };
+
+    let refused = group.run("captain", &["ack", "1", "2", "9"]);
+    expect_refusal(&refused, "unknown_receipt", Some("receipt 9"));
+    assert_eq!(waiting(), 3);
+
+    let ack = group.ok("captain", &["ack", "1", "2", "3"]);
+    assert_eq!(
+        ack,
+        serde_json::json!({"acknowledged": null, "receipts": [1, 2, 3]})
+    );
+    assert_eq!(waiting(), 0);
+}
+
+#[test]
+fn send_reads_its_body_unchanged_from_standard_input() {
+    let group = Group::new();
+    group.ok("chief", &["join", "chief"]);
+    group.ok("captain", &["join", "captain"]);
+    let send = |id: &str, body: &[u8]| {
+        let mut command = group.command("chief");
+        command.args(["send", "captain", "--id", id, "--body-stdin"]);
+        support::output_with_input(&mut command, group.0.path(), body)
+    };
+
+    let text = "run `make ci`\nthen \"$HOME\"\n";
+    assert!(send("s-1", text.as_bytes()).status.success());
+    let inbox = group.ok("captain", &["inbox"]);
+    assert_eq!(inbox["messages"][0]["body"], text);
+
+    let long = vec![b'x'; 8193];
+    for (body, code) in [(&b"\xff"[..], 2), (&long, 2), (b" \n", 1)] {
+        let refused = send("s-2", body);
+        assert_eq!(refused.status.code(), Some(code));
+        let error: Value = serde_json::from_slice(&refused.stderr).unwrap();
+        assert_eq!(error["code"], "invalid_body");
+    }
+}
+
+#[test]
 fn who_lists_every_joined_seat_with_undelivered_unacknowledged_held_and_seen() {
     let group = Group::new();
     group.ok("chief", &["join", "chief"]);
@@ -320,11 +377,13 @@ fn who_lists_every_joined_seat_with_undelivered_unacknowledged_held_and_seen() {
     assert_eq!(seats[0]["unacknowledged"], 1);
     assert!(seats[0].get("unread").is_none());
     assert_eq!(seats[0]["held"], false);
+    assert_eq!(seats[0]["recipient_state"], "away");
     assert_eq!(seats[0]["seen"], Value::Null);
     assert_eq!(seats[1]["name"], "chief");
     assert_eq!(seats[1]["undelivered"], 0);
     assert_eq!(seats[1]["unacknowledged"], 0);
     assert_eq!(seats[1]["held"], true);
+    assert_eq!(seats[1]["recipient_state"], "listening");
     assert!(is_rfc3339_utc(seats[1]["seen"].as_str().unwrap()));
 }
 
@@ -511,7 +570,11 @@ fn antigravity_session_binds_mail_watch_grant_and_request_without_as() {
     // Naming another seat does not lend it to a joined session.
     let mut named = session_cmd(&root, &home, "ANTIGRAVITY_CONVERSATION_ID", captain);
     named.args(["mail", "inbox", "--as", "chief"]);
-    expect_refusal(&named.output().unwrap(), "unauthorized_session", None);
+    expect_refusal(
+        &named.output().unwrap(),
+        "unauthorized_session",
+        Some("session is bound to seat `captain`"),
+    );
 
     for (winner_var, winner, loser) in [
         ("CLAUDE_CODE_SESSION_ID", "claude-wins", "agy-loses-claude"),
@@ -526,7 +589,11 @@ fn antigravity_session_binds_mail_watch_grant_and_request_without_as() {
         assert!(winner_inbox["messages"].as_array().unwrap().is_empty());
         let mut lost = session_cmd(&root, &home, "ANTIGRAVITY_CONVERSATION_ID", loser);
         lost.args(["mail", "inbox", "--group", "trial"]);
-        expect_refusal(&lost.output().unwrap(), "unauthorized_session", None);
+        expect_refusal(
+            &lost.output().unwrap(),
+            "unauthorized_session",
+            Some("session is not bound to an active seat"),
+        );
     }
 }
 
@@ -640,14 +707,16 @@ fn scribe_python_fixture_resolves_a_relative_host_path_entry() {
     assert!(python.to_string_lossy().contains(' '));
 
     let home = root.path().join("formation-home");
-    bare_group::open(&home, "trial");
+    bare_group::linked(&home, "trial");
     let bin = root.path().join("scribe-bin");
     std::fs::create_dir(&bin).unwrap();
     let scribe = bin.join("scribe");
     support::process_guard::write_python_fixture(
         &scribe,
-        r#"import json, os
-assert os.environ['PATH'] == os.environ['EXPECTED_PATH']
+        &python,
+        &[&bin],
+        r#"import json, os, sys
+assert os.environ['PATH'] == sys.argv[1]
 print(json.dumps({'items': [{'id': 'trial', 'closed': None, 'seats': [
     {'name': 'captain', 'transcripts': ['session-one']}
 ]}]}))
@@ -658,13 +727,297 @@ print(json.dumps({'items': [{'id': 'trial', 'closed': None, 'seats': [
     let child = SpawnedChild::spawn(
         formation_with_home(&root, &home)
             .env("PATH", &bin)
-            .env("EXPECTED_PATH", &bin)
-            .env(support::process_guard::PYTHON3_ENV, &python)
             .env("CLAUDE_CODE_SESSION_ID", "session-one")
             .args(["mail", "join"]),
     );
     let joined = child.wait_within(Duration::from_secs(10));
     assert_eq!(ok(&joined)["seat"], "captain");
+}
+
+/// Scribe membership can enable capture. Only a committed join to an explicitly linked
+/// group may ask for it, even when a local group has the shape of a Scribe id.
+#[cfg(unix)]
+#[test]
+fn linked_join_is_optional_and_uses_only_the_bound_session() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.path().join("formation-home");
+    let bin = root.path().join("scribe-bin");
+    std::fs::create_dir(&bin).unwrap();
+    let script = bin.join("scribe");
+    let calls = bin.join("calls");
+    let command = |group: &str, session: &str| {
+        let mut cmd = formation_with_home(&root, &home);
+        cmd.env("PATH", &bin)
+            .env("CODEX_THREAD_ID", session)
+            .env("ANTIGRAVITY_CONVERSATION_ID", "other-session")
+            .env("UNRELATED_SETTING", "private")
+            .args(["mail", "join", "--group", group]);
+        cmd
+    };
+    let run = |cmd: &mut Command| SpawnedChild::spawn(cmd).wait_within(support::CHILD_DEADLINE);
+    let join = |group: &str, session: &str| {
+        let output = run(command(group, session).arg("captain"));
+        assert!(output.stderr.is_empty(), "{output:?}");
+        ok(&output)
+    };
+    bare_group::open(&home, "g-4");
+    bare_group::linked(&home, "g-5");
+    let scribe = |exit: u8, id: &str| {
+        let body = format!(
+            r#"#!/bin/sh
+printf '%s\n' "$*" >> "$PATH/calls"
+[ -z "$UNRELATED_SETTING$ANTIGRAVITY_CONVERSATION_ID" ] || exit 8
+case "$*" in
+  *"group show "*) printf '%s\n' '{{"id":"{id}","closed":null,"seats":[]}}' ;;
+  *"group join "*)
+    [ -n "$CODEX_THREAD_ID" ] || exit 7
+    printf 'private diagnostic\n' >&2
+    exit {exit} ;;
+  *) exit 9 ;;
+esac
+"#
+        );
+        std::fs::write(&script, body).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    scribe(0, "g-5");
+    let local = join("g-4", "local");
+    assert_eq!(local["scribe"], "not_linked");
+    let unnamed = run(&mut command("g-4", "local"));
+    expect_refusal(&unnamed, "no_scribe_seat", Some("pass the seat"));
+    let message = refusal_message(&unnamed, "no_scribe_seat");
+    assert!(
+        message.contains("unnamed mail join is deprecated"),
+        "{message}"
+    );
+    assert!(message.contains("formation mail join <seat> --group <group>"));
+    let absent = run(&mut command("g-absent", "local"));
+    let absent_message = refusal_message(&absent, "group_not_found");
+    assert!(absent_message.contains("`g-absent`"), "{absent_message}");
+    assert!(!calls.exists());
+    let other_group = run(command("g-5", "local").arg("captain"));
+    assert!(!other_group.status.success());
+    let mut headless = formation_with_home(&root, &home);
+    headless
+        .env("PATH", &bin)
+        .args(["mail", "join", "worker", "--group", "g-5"]);
+    assert_eq!(ok(&run(&mut headless))["scribe"], "no_session");
+    assert!(!calls.exists());
+    let first = join("g-5", "current");
+    assert_eq!(first["scribe"], "joined");
+    let repeat = join("g-5", "current");
+    assert_eq!(repeat["generation"], first["generation"]);
+    assert_eq!(repeat["scribe"], "unchanged");
+    let log = std::fs::read_to_string(&calls).unwrap();
+    assert_eq!(log.lines().count(), 2, "{log}");
+    assert!(
+        log.contains("--provider codex group join --as=captain --author=codex -- g-5"),
+        "{log}"
+    );
+
+    scribe(0, "g-51");
+    assert_eq!(join("g-5", "wrong-id")["scribe"], "unconfirmed");
+    assert_eq!(std::fs::read_to_string(&calls).unwrap().lines().count(), 3);
+    scribe(1, "g-5");
+    let mut refused = command("g-5", "refused");
+    refused.arg("captain");
+    let result = support::on_terminal(refused);
+    assert!(result.status.success());
+    assert!(result.stdout.contains("Scribe did not confirm"));
+    assert_eq!(result.stdout.lines().count(), 1);
+    assert!(!result.stdout.contains("private") && !result.stderr.contains("private"));
+    assert!(in_group(&home, "g-5", "captain"));
+    let refused_calls = std::fs::read_to_string(&calls).unwrap();
+    assert_eq!(refused_calls.lines().count(), 5);
+    assert_eq!(join("g-5", "refused")["scribe"], "unchanged");
+    assert_eq!(std::fs::read_to_string(&calls).unwrap(), refused_calls);
+    std::fs::remove_file(script).unwrap();
+    let missing = join("g-5", "missing");
+    assert_eq!(missing["scribe"], "unavailable");
+    assert_eq!(missing["replaced_session"], "refused");
+    assert!(in_group(&home, "g-5", "captain"));
+}
+
+/// The negotiated wire form and the number of Scribe calls are both observable.
+#[cfg(unix)]
+#[test]
+fn linked_join_negotiates_once_and_never_replays_a_write() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.path().join("formation-home");
+    bare_group::linked(&home, "trial");
+    let chief = formation_store::RosterSeat {
+        name: "chief".to_owned(),
+        role: "colonel".to_owned(),
+        model: Some("astra".to_owned()),
+        workspace: None,
+        workspaces: Vec::new(),
+        reports_to: None,
+        effort: None,
+        record: None,
+    };
+    formation_store::HomeStore::open(&home)
+        .unwrap()
+        .write_group(&formation_store::GroupId::try_new("trial").unwrap(), |tx| {
+            tx.roster()
+                .apply_seats(&[chief], 2, Some("chief"), Some(2))?;
+            Ok(())
+        })
+        .unwrap();
+    let bin = root.path().join("scribe-bin");
+    std::fs::create_dir(&bin).unwrap();
+    let script = bin.join("scribe");
+    std::fs::write(
+        &script,
+        r#"#!/bin/sh
+printf '%s|%s\n' "$CODEX_THREAD_ID" "$*" >> "$PATH/calls"
+[ -z "$UNRELATED_SETTING$ANTIGRAVITY_CONVERSATION_ID" ] || exit 8
+case "$*" in
+  "group show --json -- trial") IFS= read -r reply < "$PATH/show"; printf '%s\n' "$reply" ;;
+  *"group join "*)
+    [ "$CODEX_THREAD_ID" != "refused" ] || exit 1
+    printf '%s\n' "$CODEX_THREAD_ID" >> "$PATH/writes" ;;
+  *) exit 9 ;;
+esac
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let join = |session: &str| {
+        let output = SpawnedChild::spawn(
+            formation_with_home(&root, &home)
+                .env("PATH", &bin)
+                .env("CODEX_THREAD_ID", session)
+                .env("ANTIGRAVITY_CONVERSATION_ID", "other")
+                .env("UNRELATED_SETTING", "fixture")
+                .args(["mail", "join", "chief", "--group", "trial"]),
+        )
+        .wait_within(support::CHILD_DEADLINE);
+        ok(&output)
+    };
+    let legacy = "--as=chief --author=astra --role=colonel";
+    let short = "--author=astra";
+    let cases = [
+        ("legacy", r#""seats":[]"#, "joined", Some(legacy)),
+        (
+            "false",
+            r#""seatless_join":false,"seats":[]"#,
+            "joined",
+            Some(legacy),
+        ),
+        (
+            "short",
+            r#""seatless_join":true,"seats":[]"#,
+            "joined",
+            Some(short),
+        ),
+        (
+            "refused",
+            r#""seatless_join":true,"seats":[]"#,
+            "unconfirmed",
+            Some(short),
+        ),
+        (
+            "legacy-held",
+            r#""seats":[{"name":"chief","transcripts":["legacy-held"]}]"#,
+            "unchanged",
+            None,
+        ),
+        (
+            "active",
+            r#""seatless_join":true,"seats":[],"memberships":[{"session":"active","active":true,"label":"placeholder"}]"#,
+            "unchanged",
+            None,
+        ),
+        (
+            "ended",
+            r#""seatless_join":true,"seats":[{"name":"chief","transcripts":["ended"]}],"memberships":[{"session":"ended","active":false}]"#,
+            "joined",
+            Some(short),
+        ),
+        (
+            "empty",
+            r#""seatless_join":true,"seats":[{"name":"chief","transcripts":["empty"]}],"memberships":[]"#,
+            "joined",
+            Some(short),
+        ),
+        (
+            "other",
+            r#""seatless_join":true,"seats":[],"memberships":[{"session":"other-long","active":true}]"#,
+            "joined",
+            Some(short),
+        ),
+        (
+            "current",
+            r#""seatless_join":true,"seats":[{"name":"placeholder","transcripts":["past","current"]}]"#,
+            "unchanged",
+            None,
+        ),
+        (
+            "prior",
+            r#""seatless_join":true,"seats":[{"name":"chief","transcripts":["prior","later"]}]"#,
+            "joined",
+            Some(short),
+        ),
+    ];
+    let calls = bin.join("calls");
+    for (session, fields, status, flags) in cases {
+        let show = format!(r#"{{"id":"trial","closed":null,{fields}}}"#);
+        std::fs::write(bin.join("show"), show).unwrap();
+        std::fs::write(&calls, "").unwrap();
+        let first = join(session);
+        assert_eq!(first["scribe"], status, "{session}: {first}");
+        assert_eq!(first["seat"], "chief");
+        let mut expected = "|group show --json -- trial\n".to_owned();
+        if let Some(flags) = flags {
+            expected.push_str(&format!(
+                "{session}|--provider codex group join {flags} -- trial\n"
+            ));
+        }
+        assert_eq!(
+            std::fs::read_to_string(&calls).unwrap(),
+            expected,
+            "{session}"
+        );
+        if matches!(session, "short" | "refused" | "active") {
+            let writes = std::fs::read(bin.join("writes")).unwrap();
+            let repeat = join(session);
+            assert_eq!(repeat["generation"], first["generation"]);
+            assert_eq!(repeat["scribe"], "unchanged");
+            assert_eq!(std::fs::read_to_string(&calls).unwrap(), expected);
+            assert_eq!(std::fs::read(bin.join("writes")).unwrap(), writes);
+        }
+    }
+    for (index, show) in [
+        "not json",
+        r#"["trial",null,[],true]"#,
+        r#"{"id":"trial","closed":null,"seats":[["name",["prior"]]],"seatless_join":true}"#,
+        r#"{"id":"trial","closed":null,"seats":[],"seatless_join":true,"memberships":[["a",true]]}"#,
+        r#"{"id":"trial-long","closed":null,"seats":[],"seatless_join":true}"#,
+        r#"{"id":"trial","closed":"yesterday","seats":[],"seatless_join":true}"#,
+        r#"{"id":"trial","seats":[],"seatless_join":true}"#,
+        r#"{"id":"trial","closed":null,"seatless_join":true}"#,
+        r#"{"id":"trial","closed":null,"seats":[],"seatless_join":null}"#,
+        r#"{"id":"trial","closed":null,"seats":[],"seatless_join":"true"}"#,
+        r#"{"id":"trial","closed":null,"seats":[],"seatless_join":1}"#,
+        r#"{"id":"trial","closed":null,"seats":[],"seatless_join":true,"memberships":null}"#,
+        r#"{"id":"trial","closed":null,"seats":[],"seatless_join":true,"memberships":[{"session":"","active":true}]}"#,
+        r#"{"id":"trial","closed":null,"seats":[],"seatless_join":true,"memberships":[{"session":"a","active":"true"}]}"#,
+        r#"{"id":"trial","closed":null,"seats":[],"seatless_join":true,"memberships":[{"active":true}]}"#,
+        r#"{"id":"trial","closed":null,"seats":[{"name":"label","transcripts":[""]}],"seatless_join":true}"#,
+        r#"{"id":"trial","closed":null,"seats":[],"seatless_join":true,"memberships":[{"session":"a"}]}"#,
+        r#"{"id":"trial","closed":null,"seats":[],"seatless_join":true,"memberships":[{"session":null,"active":true}]}"#,
+        r#"{"id":"trial","closed":null,"seats":[],"seatless_join":true,"seatless_join":false}"#,
+    ].iter().enumerate() {
+        std::fs::write(bin.join("show"), show).unwrap();
+        std::fs::write(&calls, "").unwrap();
+        let result = join(&format!("bad-{index}"));
+        assert_eq!(result["scribe"], "unconfirmed", "{show}");
+        assert_eq!(std::fs::read_to_string(&calls).unwrap(), "|group show --json -- trial\n");
+        assert!(in_group(&home, "trial", "chief"));
+    }
 }
 
 #[cfg(unix)]
@@ -673,8 +1026,8 @@ fn join_resolves_scribe_seats_and_refuses_missing_or_ambiguous_results() {
     use std::os::unix::fs::PermissionsExt;
     let root = TempRoot::new("FORMATION").unwrap();
     let home = root.path().join("formation-home");
-    bare_group::open(&home, "trial");
-    bare_group::open(&home, "shift");
+    bare_group::linked(&home, "trial");
+    bare_group::linked(&home, "shift");
     let bin = root.path().join("scribe-bin");
     std::fs::create_dir(&bin).unwrap();
     let scribe = bin.join("scribe");
@@ -687,29 +1040,46 @@ fn join_resolves_scribe_seats_and_refuses_missing_or_ambiguous_results() {
         cmd.env("PATH", &bin)
             .env("CLAUDE_CODE_SESSION_ID", "session-one")
             .args(["mail", "join"]);
-        cmd
+        SpawnedChild::spawn(&mut cmd).wait_within(support::CHILD_DEADLINE)
     };
+    let warning = "warning: unnamed mail join is deprecated. \
+                   Use formation mail join <seat> --group <group>.";
+    let placeholder = r#"{"id":"trial","closed":null,"seatless_join":true,
+        "memberships":[{"label":"chief","session":"session-one","active":true}],
+        "seats":[{"name":"placeholder","transcripts":["session-one"]}]}"#;
+    fixture(r#"{"items":[["trial",null,[{"name":"chief","transcripts":["session-one"]}]]]}"#);
+    expect_refusal(&join(), "scribe_unavailable", None);
+    fixture(&format!(r#"{{"items":[{placeholder}]}}"#));
+    expect_refusal(&join(), "no_scribe_seat", None);
+    assert!(!in_group(&home, "trial", "placeholder"));
+    assert!(!in_group(&home, "trial", "chief"));
+    fixture(&format!(
+        r#"{{"items":[{}]}}"#,
+        placeholder.replacen("true", "null", 1)
+    ));
+    expect_refusal(&join(), "scribe_unavailable", None);
+    let named = r#"{"id":"shift","closed":null,"seatless_join":false,
+        "seats":[{"name":"captain","transcripts":["session-one"]}]}"#;
+    fixture(&format!(r#"{{"items":[{placeholder},{named}]}}"#));
+    let joined = join();
+    assert_eq!(ok(&joined)["seat"], "captain");
+    assert_eq!(joined.stderr, format!("{warning}\n").as_bytes());
     fixture(
-        r#"{"items":[{"id":"closed","closed":"yesterday","seats":[{"name":"old","transcripts":["session-one"]}]},{"id":"shift","closed":null,"seats":[{"name":"captain","transcripts":["session-one"]}]}]}"#,
+        r#"{"items":[{"id":"trial","closed":"yesterday","seats":[{"name":"old","transcripts":["session-one"]}]},{"id":"shift","closed":null,"seats":[{"name":"captain","transcripts":["session-one"]}]}]}"#,
     );
-    assert_eq!(run_ok(&mut join())["seat"], "captain");
+    assert_eq!(ok(&join())["seat"], "captain");
     assert!(in_group(&home, "shift", "captain"));
+    assert!(!in_group(&home, "trial", "old"));
     fixture(
-        r#"{"items":[{"id":"closed","closed":"yesterday","seats":[{"name":"old","transcripts":["session-one"]}]}]}"#,
+        r#"{"items":[{"id":"shift","closed":"yesterday","seats":[{"name":"old","transcripts":["session-one"]}]}]}"#,
     );
-    expect_refusal(
-        &join().output().unwrap(),
-        "no_scribe_seat",
-        Some("join the scribe group"),
-    );
+    expect_refusal(&join(), "no_scribe_seat", Some("pass the seat"));
     fixture(
         r#"{"items":[{"id":"one","closed":null,"seats":[{"name":"chief","transcripts":["session-one"]}]},{"id":"two","closed":null,"seats":[{"name":"captain","transcripts":["session-one"]}]}]}"#,
     );
-    let ambiguous = join().output().unwrap();
-    expect_refusal(&ambiguous, "ambiguous_scribe_seat", Some("one/chief"));
-    expect_refusal(&ambiguous, "ambiguous_scribe_seat", Some("two/captain"));
+    expect_refusal(&join(), "no_scribe_seat", None);
     std::fs::write(&scribe, "#!/bin/sh\nprintf 'failed\\nmore' >&2\nexit 1\n").unwrap();
-    let failed = join().output().unwrap();
+    let failed = join();
     expect_refusal(
         &failed,
         "scribe_unavailable",
@@ -718,15 +1088,25 @@ fn join_resolves_scribe_seats_and_refuses_missing_or_ambiguous_results() {
     let message = refusal_message(&failed, "scribe_unavailable");
     assert!(message.contains("failed"), "{message}");
     fixture("not json");
-    expect_refusal(&join().output().unwrap(), "scribe_unavailable", None);
+    expect_refusal(&join(), "scribe_unavailable", None);
     std::fs::remove_file(&scribe).unwrap();
-    let missing = join().output().unwrap();
+    let missing = join();
     expect_refusal(
         &missing,
         "scribe_unavailable",
         Some("formation mail join <seat> --group <group>"),
     );
     let message = refusal_message(&missing, "scribe_unavailable");
+    assert!(
+        message.contains("warning: unnamed mail join is deprecated."),
+        "{message}"
+    );
+    assert_eq!(
+        message
+            .matches("formation mail join <seat> --group <group>")
+            .count(),
+        1
+    );
     assert!(
         message.contains("failed to start scribe lookup"),
         "{message}"
@@ -747,11 +1127,103 @@ fn join_resolves_scribe_seats_and_refuses_missing_or_ambiguous_results() {
 
 #[cfg(unix)]
 #[test]
+fn unnamed_join_resolves_only_eligible_scribe_memberships() {
+    use std::os::unix::fs::PermissionsExt;
+
+    for (selected, multiple) in [(true, false), (true, true), (false, false), (false, true)] {
+        let root = TempRoot::new("FORMATION").unwrap();
+        let home = root.path().join("formation-home");
+        bare_group::linked(&home, "trial");
+        bare_group::linked(&home, "shift");
+        let bin = root.path().join("scribe-bin");
+        std::fs::create_dir(&bin).unwrap();
+        let scribe = bin.join("scribe");
+        let other = if multiple { "shift" } else { "unrelated" };
+        let body = format!(
+            r#"{{"items":[{{"id":"trial","closed":null,"seats":[{{"name":"chief","transcripts":["session-one"]}}]}},{{"id":"{other}","closed":null,"seats":[{{"name":"captain","transcripts":["session-one"]}}]}}]}}"#
+        );
+        let script = format!(
+            r#"#!/bin/sh
+[ "$*" = "group list --json" ] || exit 7
+[ -z "${{UNRELATED_SETTING+x}}${{OPENAI_API_KEY+x}}${{CLAUDE_CODE_SESSION_ID+x}}" ] || exit 8
+[ "$SCRIBE_ROOT" = "$PATH/store" ] || exit 9
+printf '%s' '{body}'
+"#
+        );
+        std::fs::write(&scribe, script).unwrap();
+        std::fs::set_permissions(&scribe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut join = formation_with_home(&root, &home);
+        join.env("PATH", &bin)
+            .env("SCRIBE_ROOT", bin.join("store"))
+            .env("UNRELATED_SETTING", "fixture")
+            .env("OPENAI_API_KEY", "fixture")
+            .env("CLAUDE_CODE_SESSION_ID", "session-one")
+            .args(["mail", "join"]);
+        if selected {
+            join.args(["--group", "trial"]);
+        }
+        let output = SpawnedChild::spawn(&mut join).wait_within(support::CHILD_DEADLINE);
+        if multiple && !selected {
+            expect_refusal(&output, "ambiguous_scribe_seat", Some("trial/chief"));
+            expect_refusal(&output, "ambiguous_scribe_seat", Some("shift/captain"));
+            assert!(!in_group(&home, "trial", "chief"));
+            assert!(!in_group(&home, "shift", "captain"));
+        } else {
+            let result = ok(&output);
+            assert_eq!(result["group"], "trial");
+            assert_eq!(result["seat"], "chief");
+            assert!(in_group(&home, "trial", "chief"));
+            assert!(!in_group(&home, "shift", "captain"));
+        }
+    }
+    // A selected legacy group (no `seatless_join`) resolves despite a
+    // different ineligible item with an invalid capability, while the same
+    // malformed record is refused when it is eligible (no `--group`).
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.path().join("formation-home");
+    bare_group::linked(&home, "trial");
+    bare_group::linked(&home, "shift");
+    let bin = root.path().join("scribe-bin");
+    std::fs::create_dir(&bin).unwrap();
+    let scribe = bin.join("scribe");
+    let body = r#"{"items":[
+        {"id":"trial","closed":null,
+         "seats":[{"name":"chief","transcripts":["session-one"]}]},
+        {"id":"shift","closed":null,"seatless_join":null,
+         "seats":[{"name":"captain","transcripts":["session-one"]}]}]}"#;
+    let script = format!(
+        r#"#!/bin/sh
+[ "$*" = "group list --json" ] || exit 7
+printf '%s' '{body}'
+"#
+    );
+    std::fs::write(&scribe, script).unwrap();
+    std::fs::set_permissions(&scribe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let join = |group: Option<&str>| {
+        let mut cmd = formation_with_home(&root, &home);
+        cmd.env("PATH", &bin)
+            .env("CLAUDE_CODE_SESSION_ID", "session-one")
+            .args(["mail", "join"]);
+        if let Some(group) = group {
+            cmd.args(["--group", group]);
+        }
+        SpawnedChild::spawn(&mut cmd).wait_within(support::CHILD_DEADLINE)
+    };
+    expect_refusal(&join(None), "scribe_unavailable", None);
+    let result = ok(&join(Some("trial")));
+    assert_eq!(result["group"], "trial");
+    assert_eq!(result["seat"], "chief");
+    assert!(in_group(&home, "trial", "chief"));
+    assert!(!in_group(&home, "shift", "captain"));
+}
+
+#[cfg(unix)]
+#[test]
 fn interrupted_scribe_lookup_reaps_the_group_without_joining() {
     for signal in [libc::SIGINT, libc::SIGTERM] {
         let root = TempRoot::new("FORMATION").unwrap();
         let home = root.path().join("formation-home");
-        bare_group::open(&home, "shift");
+        bare_group::linked(&home, "shift");
         let bin = root.path().join("scribe-bin");
         let ready = root.path().join("ready");
         let stopped = root.path().join("stopped");
@@ -760,8 +1232,10 @@ fn interrupted_scribe_lookup_reaps_the_group_without_joining() {
         let scribe = bin.join("scribe");
         support::process_guard::write_python_fixture(
             &scribe,
-            r#"import os, signal
-ready, stopped = os.environ['READY'], os.environ['STOPPED']
+            &python,
+            &[&ready, &stopped],
+            r#"import os, signal, sys
+ready, stopped = sys.argv[1:3]
 r, w = os.pipe()
 child = os.fork()
 if child == 0:
@@ -791,9 +1265,6 @@ while True:
         let mut join = SpawnedChild::spawn(
             formation_with_home(&root, &home)
                 .env("PATH", &bin)
-                .env(support::process_guard::PYTHON3_ENV, &python)
-                .env("READY", &ready)
-                .env("STOPPED", &stopped)
                 .env("CLAUDE_CODE_SESSION_ID", "session-one")
                 .args(["mail", "join"]),
         );
@@ -826,39 +1297,42 @@ fn scribe_capture_refuses_overflow_and_sweeps_pipe_holders() {
     const DEADLINE: Duration = Duration::from_secs(5);
     let root = TempRoot::new("FORMATION").unwrap();
     let home = root.path().join("formation-home");
-    bare_group::open(&home, "shift");
+    bare_group::linked(&home, "shift");
     let bin = root.path().join("scribe-bin");
     let python = python3_in_space(root.path());
     std::fs::create_dir(&bin).unwrap();
     let scribe = bin.join("scribe");
     assert!(!bin.join("python3").exists());
     // Every fixture bounds its own life, so a regression cannot leave it running.
-    let fixture = |body: &str| {
+    let fixture = |pidfile: &Path, body: &str| {
         support::process_guard::write_python_fixture(
             &scribe,
+            &python,
+            &[pidfile],
             &format!(
                 "import os, signal\nsignal.alarm(10)\n{}\n{body}\n",
                 support::process_guard::RECORD_IDENTITY_PY
             ),
         );
     };
-    let join = |pids: &Path| {
+    let join = || {
         let mut cmd = formation_with_home(&root, &home);
         cmd.env("PATH", &bin)
-            .env(support::process_guard::PYTHON3_ENV, &python)
-            .env("PIDFILE", pids)
             .env("CLAUDE_CODE_SESSION_ID", "session-one")
             .args(["mail", "join"]);
         cmd
     };
     for (stream, size) in [("stdout", 4 * 1024 * 1024 + 1), ("stderr", 64 * 1024 + 1)] {
         let writer = ProcessGuard::new(root.path().join(format!("{stream}.pid")));
-        fixture(&format!(
-            "import sys\n\
-             record_identity(os.environ['PIDFILE'])\n\
+        fixture(
+            writer.path(),
+            &format!(
+                "import sys\n\
+             record_identity(sys.argv[1])\n\
              sys.{stream}.buffer.write(b'x' * {size})"
-        ));
-        let out = SpawnedChild::spawn(&mut join(writer.path())).wait_within(DEADLINE);
+            ),
+        );
+        let out = SpawnedChild::spawn(&mut join()).wait_within(DEADLINE);
         assert!(writer.pid().is_some(), "the fixture never started");
         expect_refusal(&out, "scribe_unavailable", Some("exceeded"));
         assert!(!in_group(&home, "shift", "captain"));
@@ -869,11 +1343,12 @@ fn scribe_capture_refuses_overflow_and_sweeps_pipe_holders() {
     // deadline fails the test and the alarm ends the holder.
     let holder = ProcessGuard::new(root.path().join("holder.pid"));
     fixture(
+        holder.path(),
         r#"import select, sys
 r, w = os.pipe()
 if os.fork() == 0:
     os.close(r)
-    record_identity(os.environ['PIDFILE'])
+    record_identity(sys.argv[1])
     os.write(w, b'x')
     os.close(w)
     signal.alarm(8)
@@ -887,7 +1362,7 @@ os.close(r)
 sys.stdout.write('{"items":[{"id":"shift","closed":null,'
                  '"seats":[{"name":"captain","transcripts":["session-one"]}]}]}')"#,
     );
-    let out = SpawnedChild::spawn(&mut join(holder.path())).wait_within(DEADLINE);
+    let out = SpawnedChild::spawn(&mut join()).wait_within(DEADLINE);
     assert_eq!(ok(&out)["seat"], "captain");
     assert!(holder.pid().is_some(), "the pipe holder never started");
     // The holder may linger as a zombie until its adoptive parent waits; only a running holder
@@ -930,22 +1405,34 @@ fn inbox_streams_a_reply_larger_than_a_pipe_and_keeps_refusal_exit_codes() {
 
     let refused = SpawnedChild::spawn(group.command("nobody").arg("inbox"))
         .wait_within(Duration::from_secs(10));
-    expect_refusal(&refused, "unknown_seat", None);
+    expect_refusal(
+        &refused,
+        "unknown_seat",
+        Some("formation mail join nobody --group trial"),
+    );
 }
 
 #[cfg(unix)]
 #[test]
-fn mail_log_show_and_status_refuse_unjoined_seats_with_join_remedy() {
+fn mail_log_show_sent_and_status_refuse_unjoined_seats_with_join_remedy() {
     let group = Group::new();
     group.ok("alpha", &["join", "alpha"]);
 
-    let remedy = "seat has not joined this group; run `formation mail join` first";
+    let remedy = "seat `ghost` has not joined group `trial`; \
+                  run `formation mail join ghost --group trial` from the seat's session first";
     for args in [&["log", "--json"][..], &["show", "1", "--json"]] {
         let refused = group.run("ghost", args);
         expect_refusal(&refused, "unknown_seat", Some(remedy));
         let body: Value = serde_json::from_slice(&refused.stderr).unwrap();
         assert_eq!(body["error"], remedy, "{args:?}");
     }
+
+    let inactive = "seat `ghost` is not an active seat in group `trial`; \
+                    run `formation mail join ghost --group trial` from the seat's session first";
+    let sent = group.run("ghost", &["sent", "--json"]);
+    expect_refusal(&sent, "unknown_seat", Some(inactive));
+    let body: Value = serde_json::from_slice(&sent.stderr).unwrap();
+    assert_eq!(body["error"], inactive, "sent");
 
     let mut status = formation_with_home(&group.0, &group.home());
     status.args(["status", "--group", "trial", "--as", "ghost", "--json"]);
@@ -1006,7 +1493,7 @@ fn scribe_fixture_records_identity_without_proc_or_the_ambient_path() {
     use support::process_guard::ProcessGuard;
     let root = TempRoot::new("FORMATION").unwrap();
     let home = root.path().join("formation-home");
-    bare_group::open(&home, "shift");
+    bare_group::linked(&home, "shift");
     let bin = root.path().join("scribe-bin");
     // An absolute interpreter, so a current-directory `python3` still runs under the fixture PATH.
     let python = python3_in_space(root.path());
@@ -1016,6 +1503,8 @@ fn scribe_fixture_records_identity_without_proc_or_the_ambient_path() {
     // Refuse /proc, as a host without it does, so the recorder falls back to `ps`.
     support::process_guard::write_python_fixture(
         &bin.join("scribe"),
+        &python,
+        &[guard.path()],
         &format!(
             "import builtins, os, signal, sys\nsignal.alarm(10)\n{}\n\
              real_open = builtins.open\n\
@@ -1024,7 +1513,7 @@ fn scribe_fixture_records_identity_without_proc_or_the_ambient_path() {
             \x20       raise FileNotFoundError(path)\n\
             \x20   return real_open(path, *args, **kwargs)\n\
              builtins.open = refuse_proc\n\
-             record_identity(os.environ['PIDFILE'])\n\
+             record_identity(sys.argv[1])\n\
              sys.stdout.write('{{\"items\":[{{\"id\":\"shift\",\"closed\":null,'\n\
                               '\"seats\":[{{\"name\":\"captain\",'\n\
                               '\"transcripts\":[\"session-one\"]}}]}}]}}')\n",
@@ -1034,8 +1523,6 @@ fn scribe_fixture_records_identity_without_proc_or_the_ambient_path() {
     let out = SpawnedChild::spawn(
         formation_with_home(&root, &home)
             .env("PATH", &bin)
-            .env(support::process_guard::PYTHON3_ENV, &python)
-            .env("PIDFILE", guard.path())
             .env("CLAUDE_CODE_SESSION_ID", "session-one")
             .args(["mail", "join"]),
     )
@@ -1100,7 +1587,10 @@ fn a_terminal_gets_human_output_for_every_verb_and_json_overrides_a_human_prefer
     let group = Group::new();
     let join = on_terminal(&group, "chief", None, &["join", "chief"]);
     assert!(join.status.success(), "{}", join.stderr);
-    assert_eq!(join.stdout, "Joined group trial as chief\n");
+    assert_eq!(
+        join.stdout,
+        "Joined group trial as chief. No Scribe link.\n"
+    );
     assert!(join.stderr.is_empty());
     group.ok("captain", &["join", "captain"]);
 
@@ -1112,21 +1602,21 @@ fn a_terminal_gets_human_output_for_every_verb_and_json_overrides_a_human_prefer
     );
     assert_eq!(
         send.stdout,
-        "Sent t-1 as receipt 1; recipient is not present\n"
+        "Stored t-1 as receipt 1; the recipient is away and must be woken\n"
     );
 
     let who = on_terminal(&group, "chief", None, &["who"]);
     let lines: Vec<&str> = who.stdout.lines().collect();
     assert_eq!(
         lines[0].split_whitespace().collect::<Vec<_>>(),
-        ["SEAT", "HELD", "SEEN", "UNDELIVERED", "UNACKNOWLEDGED"]
+        ["SEAT", "STATE", "SEEN", "UNDELIVERED", "UNACKNOWLEDGED"]
     );
     assert_eq!(
         lines[1].split_whitespace().collect::<Vec<_>>(),
-        ["captain", "no", "-", "1", "1"]
+        ["captain", "away", "-", "1", "1"]
     );
     let chief = lines[2].split_whitespace().collect::<Vec<_>>();
-    assert_eq!(chief[..2], ["chief", "yes"]);
+    assert_eq!(chief[..2], ["chief", "listening"]);
     assert_eq!(chief[3..], ["0", "0"]);
     assert_eq!(
         lines[3].split_whitespace().collect::<Vec<_>>(),
@@ -1415,6 +1905,12 @@ fn a_join_returns_its_group_and_seat_and_writes_only_the_database() {
         SpawnedChild::spawn(&mut cmd).wait_within(Duration::from_secs(10))
     };
 
+    // Unnamed discovery over an explicit unknown group gets the same refusal,
+    // before any Scribe lookup and without creating the home database.
+    let unnamed_absent = run(Some("sess-1"), &["join", "--group", "g-23"]);
+    expect_refusal(&unnamed_absent, "group_not_found", None);
+    assert!(!home.join("formation.sqlite3").exists());
+
     // A join never creates a group: an unknown ID is refused before anything is written.
     let unknown = run(Some("sess-1"), &["join", "chief", "--group", "g-23"]);
     expect_refusal(&unknown, "group_not_found", None);
@@ -1446,7 +1942,7 @@ fn a_join_returns_its_group_and_seat_and_writes_only_the_database() {
     assert!(rebound_human.status.success(), "{}", rebound_human.stderr);
     assert_eq!(
         rebound_human.stdout,
-        "Rebound seat chief in group g-23 (replaced session sess-1)\n"
+        "Rebound seat chief in group g-23 (replaced session sess-1). No Scribe link.\n"
     );
     assert!(!rebound_human.stdout.contains("Seat folder:"));
 
@@ -1461,6 +1957,12 @@ fn a_join_returns_its_group_and_seat_and_writes_only_the_database() {
     bare_group::open(&home, "g-24");
     let cross = run(Some("sess-2"), &["join", "captain", "--group", "g-24"]);
     expect_refusal(&cross, "cross_group_conflict", None);
+    let wrong_group = run(Some("sess-2"), &["inbox", "--group", "g-24"]);
+    expect_refusal(
+        &wrong_group,
+        "unauthorized_session",
+        Some("session is bound to group `g-23`"),
+    );
     let snap = HomeStore::open(&home).unwrap().read().unwrap();
     assert!(snap.group(&g24).unwrap().seats().list().unwrap().is_empty());
     drop(snap);

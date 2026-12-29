@@ -2,7 +2,7 @@
 title: Formation — Terminal output design
 owner: claude
 created_date: 2026-11-28
-updated_date: 2026-12-21
+updated_date: 2026-12-28
 status: Accepted
 feature: terminal-output
 doc_role: design
@@ -42,9 +42,9 @@ Each list states which columns it can lose and in what order. No table is reorde
 | `roster show` | `RECORD`, `EFFORT`, `MODEL`, `WORKSPACE` | JSON |
 | `roster list` | `CLOSED BY`, `WORKSPACES` | JSON |
 | `watch list` | `ADDED BY`, `SENT`, `EVERY (s)` | JSON |
-| `grant list` | `FLAGS`, `ENTERED BY`, `FROM` | JSON |
+| `grant list` | `FLAGS`, `FROM` | JSON |
 | `grant list --by …` (authority view) | `FLAGS`, `ORIGIN`, `RANK` | JSON |
-| `request list` | `OPTIONS`, `RECOMMEND`, `GRANT`, `LIMIT` | `request show` |
+| `request list` | `OPTIONS`, `RECOMMEND`, `GRANT`, `LIMIT`, then, when the line still cannot fit, `CHOICE`, `SETTLED BY`, `ASK`, `CLASS`, `CHIEF` (when present), `HOLDER`, `STATE` | `request show` |
 
 - **When they go.** The kit leaves them out while a prose column would be cut below 20 columns, or while the table is still wider than the terminal. A list with no prose column loses them only in the second case.
 - **After them,** the kit leaves out further columns from the right and keeps the first, so no line is ever wider than the terminal. Stderr names every column left out to fit. A column that rule 5 leaves out is not named.
@@ -116,11 +116,13 @@ general           0            0               -     -
 Proposed:
 
 ```
-SEAT       HELD  SEEN         UNDELIVERED  UNACKNOWLEDGED
-0-maj-ops  yes   03:31                  0               3
-0-maj-arc  no    11-28 21:50            1               1
-general    -     -                      0               0
+SEAT       STATE      SEEN         UNDELIVERED  UNACKNOWLEDGED
+0-maj-ops  listening  03:31                  0               3
+0-maj-arc  away       11-28 21:50            1               1
+general    -          -                      0               0
 ```
+
+`STATE` replaced `HELD` on 2026-12-24, because `yes` and `no` did not say whether a seat would read its mail. [Shift messaging](../shift-messaging/2_design.md#when-a-seat-will-read-its-mail) defines the three states.
 
 `mail sent` becomes `RECEIPT  TIME  TO  STATE  ID`, the log's order. It keeps `ID`, because a sender reads this list to find the key of a send it may retry.
 
@@ -157,7 +159,7 @@ extra         -       -          -      -       -          never seen       1
 - **`roster list`:** short times in `OPENED`, `CLOSED` and `LAST SEEN`, and `SEATS` aligned as text under its header.
 - **`watch list`:** short times in `LAST READ` and in the reader line (`reader formation-lt, pid 11065, last beat 03:31`). Nothing else changes: it is the one table that already follows the rules.
 - **`grant list`:** `LIMIT` becomes a prose column. The other columns are unchanged.
-- **`request list`:** `ASK` and `LIMIT` become prose columns. `OPTIONS`, `RECOMMEND`, `GRANT` and `LIMIT` are the optional columns, left out in that order when the terminal is narrow. `request show` prints all of them.
+- **`request list`:** `ASK`, `SETTLED BY` and `LIMIT` become prose columns. `OPTIONS`, `RECOMMEND`, `GRANT` and `LIMIT` are the optional columns, left out in that order when the terminal is narrow. `SETTLED BY` is cut before it is left out: a relayed answer reads `general, relayed by <seat> (self-entered)`, and at 100 and 120 columns that cut keeps the decider and `CHOICE` on the row. When the line still cannot fit, the kit then leaves out `CHOICE`, `SETTLED BY`, `ASK`, `CLASS`, `CHIEF` when present, `HOLDER` and `STATE` from the right, in that order. `request show` prints all of them.
 
 `rule list` is not in this list. On a terminal it is a page of full sentences under their subjects ([rule catalog](../rule-catalog/4_decisions.md#rules-on-a-terminal-are-a-page-not-a-table)).
 

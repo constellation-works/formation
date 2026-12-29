@@ -235,12 +235,17 @@ impl<T: Copy + PartialEq> Trait<T> {
     }
 }
 
+/// The seat that recorded a rule for the general, and the seat that retired it for him.
+type Relay<'a> = (Option<&'a str>, Option<&'a str>);
+
 struct Traits<'a> {
     origin: Trait<&'a str>,
     /// Left out for one seat, whose rules all bind it.
     audience: Option<Trait<&'a [String]>>,
     /// Left out when the heading names the one workspace that the list is for.
     scope: Option<Trait<&'a [&'a str]>>,
+    /// Which seats recorded and retired each rule for the general.
+    relay: Trait<Relay<'a>>,
 }
 
 impl<'a> Traits<'a> {
@@ -248,7 +253,8 @@ impl<'a> Traits<'a> {
         let entries = page.entries.iter();
         let origins = entries.clone().map(|entry| entry.rule.origin.as_str());
         let audiences = entries.clone().map(|entry| entry.rule.to.as_slice());
-        let scopes = entries.map(|entry| entry.scope.as_slice());
+        let scopes = entries.clone().map(|entry| entry.scope.as_slice());
+        let relays = entries.map(|entry| relay(entry.rule));
         Self {
             origin: Trait::of(origins, |origin| origin == HOUSE),
             audience: page.seat.is_none().then(|| Trait::of(audiences, is_all)),
@@ -259,6 +265,7 @@ impl<'a> Traits<'a> {
                 (None, Some(_)) => Some(Trait::Mixed),
                 (_, None) => Some(Trait::of(scopes, is_everywhere)),
             },
+            relay: Trait::of(relays, |relay| relay == (None, None)),
         }
     }
 
@@ -268,6 +275,9 @@ impl<'a> Traits<'a> {
             Trait::Shared(origin) => parts.push(origin_text(origin).to_owned()),
             Trait::Usual => parts.push(format!("{} unless noted", origin_text(HOUSE))),
             Trait::Mixed => {}
+        }
+        if let Trait::Shared(relay) = self.relay {
+            parts.extend(relay_text(relay));
         }
         match self.audience {
             Some(Trait::Shared(to)) => parts.push(audience_text(to)),
@@ -289,6 +299,9 @@ impl<'a> Traits<'a> {
         let origin = rule.origin.as_str();
         if self.origin.is_noted(origin == HOUSE) {
             notes.push(origin_text(origin).to_owned());
+        }
+        if self.relay.is_noted(false) {
+            notes.extend(relay_text(relay(rule)));
         }
         if let Some(audience) = &self.audience
             && audience.is_noted(is_all(&rule.to))
@@ -337,6 +350,19 @@ fn is_all(names: &[String]) -> bool {
     matches!(names, [name] if name == ALL_WORKSPACES)
 }
 
+fn relay(rule: &RuleView) -> Relay<'_> {
+    (rule.relayed_by(), rule.retirement_relayed_by())
+}
+
+fn relay_text((recorded, retired): Relay<'_>) -> Option<String> {
+    let recorded = recorded.map(|seat| format!("relayed by {seat}"));
+    let retired = retired.map(|seat| format!("retirement relayed by {seat}"));
+    match (recorded, retired) {
+        (Some(recorded), Some(retired)) => Some(format!("{recorded}, {retired}")),
+        (recorded, retired) => recorded.or(retired),
+    }
+}
+
 fn origin_text(origin: &str) -> &str {
     match origin {
         HOUSE => "from the house catalog",
@@ -355,14 +381,16 @@ fn audience_text(to: &[String]) -> String {
 /// Write `text` as one escaped paragraph, wrapped to `width` with every line indented.
 ///
 /// The indent is at most half the width, so on a narrow terminal the text keeps at least half the
-/// columns and every line still fits `width`.
+/// columns. The text also keeps two, so a double-width glyph fits. Every line still fits `width`.
 fn write_block(
     out: &mut impl Write,
     text: &str,
     indent: usize,
     width: Option<usize>,
 ) -> io::Result<()> {
-    let indent = width.map_or(indent, |width| indent.min(width / 2));
+    let indent = width.map_or(indent, |width| {
+        indent.min(width / 2).min(width.saturating_sub(2))
+    });
     let width = width.map(|width| width.saturating_sub(indent));
     for line in wrap(&display_line(text), width) {
         writeln!(out, "{:indent$}{line}", "")?;

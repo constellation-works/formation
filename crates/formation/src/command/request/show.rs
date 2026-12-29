@@ -15,8 +15,8 @@ pub(super) struct Show {
     id: String,
 }
 
-pub(super) fn run(env: &Env, args: Show, format: output::RequestFormat) -> ExitCode {
+pub(super) fn run(env: &Env, args: Show, mode: output::Mode) -> ExitCode {
     request::exec(env, Command::Show(args.id), |result| {
-        output::request(result, format)
+        output::request(result, mode)
     })
 }

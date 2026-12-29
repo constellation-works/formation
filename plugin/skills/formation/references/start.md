@@ -52,6 +52,12 @@ A sergeant works on the task it is given and needs no record. Claim yours in one
 
 ## 4. Write and check the plan
 
+Read definitions offline with `formation unit kinds`. To inspect an existing
+group, use `formation unit list --deployed --group <group>`. `--group` applies
+only with `--deployed`; bare `unit list` rejects it. Avoid bare `unit list` in
+scripts. Only after this warning ships in a published release can the general
+separately approve a default cutover.
+
 ```json
 {
   "version": 1,
@@ -78,7 +84,7 @@ formation group check < plan.json
 
 ## 5. Open the group and take your seat
 
-Where Scribe is configured, open its group first with the general's typed line, and pass the ID it returns as `--scribe-id`. Without Scribe, leave the flag out.
+Where Scribe is configured, open its group first with the general's typed line. Pass the full ID as `--scribe-id` to let `mail join` add each session to Scribe, which can save its typed messages. For a local group, omit the Scribe command and flag.
 
 ```sh
 scribe group open --kind formation --project "$project" --title "$title" --quote "$typed_line"
@@ -101,7 +107,7 @@ formation grant add --to <seat> --class <class> --workspace <repo> --limit "<lim
 formation grant list --group <group>
 ```
 
-Load the catalog if the house file names one. Report any `warnings` and `unstaffed_workspaces` it prints. Enter only the day grants the general gave, in the general's words, with where they gave them. Grants from the last shift ended with it.
+Load the catalog if the house file names one. Report any `warnings` and `unstaffed_workspaces` it prints. Only the opening colonel may load or record grants from a seat. Cite the general's words and where they gave them. If the load or a grant would expand your own authority, ask the general to make the change from a terminal. Grants from the last shift ended with it.
 
 Open requests from an earlier group can be carried over. For a closed group, the general does that from a terminal:
 

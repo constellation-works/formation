@@ -575,10 +575,31 @@ fn removed_forms_are_usage_errors_and_write_nothing() {
         assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
         assert!(out.stdout.is_empty(), "{args:?}: {out:?}");
     }
-    let setting = home.run(None, &["mail", "who"], &[("FORMATION_ROOM", "old")], b"");
-    assert_eq!(setting.status.code(), Some(2), "{setting:?}");
-    let error: Value = serde_json::from_slice(&setting.stderr).unwrap();
-    assert_eq!(error["code"], "room_setting_removed");
-    assert!(error["error"].as_str().unwrap().contains("FORMATION_GROUP"));
+    let oversized = vec![b'x'; 64 * 1024 + 1];
+    for (args, input) in [
+        (&["mail", "who"][..], &b""[..]),
+        (
+            &[
+                "roster",
+                "add",
+                "orbit-sgt-1",
+                "--rank",
+                "sergeant",
+                "--brief-stdin",
+                "--json",
+            ],
+            oversized.as_slice(),
+        ),
+        (
+            &["roster", "update", "orbit-sgt-1", "--brief-stdin", "--json"],
+            oversized.as_slice(),
+        ),
+    ] {
+        let setting = home.run(None, args, &[("FORMATION_ROOM", "old")], input);
+        assert_eq!(setting.status.code(), Some(2), "{args:?}: {setting:?}");
+        let error: Value = serde_json::from_slice(&setting.stderr).unwrap();
+        assert_eq!(error["code"], "room_setting_removed", "{args:?}: {error}");
+        assert!(error["error"].as_str().unwrap().contains("FORMATION_GROUP"));
+    }
     assert_eq!(entries(&home.path()), before);
 }

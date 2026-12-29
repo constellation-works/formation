@@ -47,11 +47,10 @@ pub(super) fn run(env: &Env, global: &GlobalOptions, args: List) -> ExitCode {
     let env = if args.all_groups {
         env.clone()
     } else {
-        let target = match contract::resolve_target(env, global, mode) {
-            Ok(target) => target,
+        match contract::scope_env(env.clone(), global, None, mode) {
+            Ok(env) => env,
             Err(code) => return code,
-        };
-        env.clone().with_mail_options(target, None)
+        }
     };
     let filter = SeatListFilter {
         rank: args.rank,

@@ -43,6 +43,14 @@ fn ok_json(root: &TempRoot, args: &[&str], env: &[(&str, &str)]) -> Value {
     serde_json::from_slice(&out.stdout).unwrap()
 }
 
+fn terminal_grant(root: &TempRoot, args: &[&str]) -> Value {
+    let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
+    cmd.env("FORMATION_HOME", home(root))
+        .args(args)
+        .arg("--json");
+    support::general::json_of(&support::on_terminal(cmd))
+}
+
 fn err_code(root: &TempRoot, args: &[&str], env: &[(&str, &str)]) -> String {
     let out = run_bin(root, args, env);
     assert_eq!(
@@ -172,13 +180,11 @@ fn a_colonel_all_grant_covers_the_unit_workspaces_and_the_list_says_all() {
             "routes": []
         }),
     );
-    ok_json(
+    terminal_grant(
         &root,
         &[
             "grant",
             "add",
-            "--as",
-            "orbit-lt",
             "--group",
             &group,
             "--to",
@@ -190,7 +196,6 @@ fn a_colonel_all_grant_covers_the_unit_workspaces_and_the_list_says_all() {
             "--source",
             "operator chat",
         ],
-        &[],
     );
 
     let checked = ok_json(
@@ -262,13 +267,11 @@ fn colonel_in_hq_group() -> (TempRoot, String) {
 #[test]
 fn an_omitted_check_workspace_is_the_colonels_roster_workspace() {
     let (root, group) = colonel_in_hq_group();
-    ok_json(
+    terminal_grant(
         &root,
         &[
             "grant",
             "add",
-            "--as",
-            "orbit-lt",
             "--group",
             &group,
             "--to",
@@ -280,7 +283,6 @@ fn an_omitted_check_workspace_is_the_colonels_roster_workspace() {
             "--source",
             "operator chat",
         ],
-        &[],
     );
     ok_json(
         &root,
@@ -384,13 +386,11 @@ fn an_omitted_check_workspace_is_the_colonels_roster_workspace() {
 #[test]
 fn an_omitted_check_workspace_takes_a_rank_grant_for_the_colonels_roster_workspace() {
     let (root, group) = colonel_in_hq_group();
-    ok_json(
+    terminal_grant(
         &root,
         &[
             "grant",
             "add",
-            "--as",
-            "orbit-lt",
             "--group",
             &group,
             "--to",
@@ -402,7 +402,6 @@ fn an_omitted_check_workspace_takes_a_rank_grant_for_the_colonels_roster_workspa
             "--source",
             "operator chat",
         ],
-        &[],
     );
 
     // The rank's named `hq` grant covers the omitted check exactly as `--workspace hq` does.
@@ -463,31 +462,31 @@ fn add_check_and_revoke_direction_for_colonel() {
         "not_authorized"
     );
 
-    let added = ok_json(
-        &root,
-        &[
-            "grant",
-            "add",
-            "--as",
-            "site-lt",
-            "--group",
-            &group,
-            "--to",
-            "colonel",
-            "--class",
-            "direction",
-            "--workspace",
-            "all",
-            "--for",
-            "day",
-            "--source",
-            "advisor chat 2026-11-27 12:00",
-        ],
-        &[],
+    let args = [
+        "grant",
+        "add",
+        "--group",
+        &group,
+        "--to",
+        "0-colonel",
+        "--class",
+        "direction",
+        "--workspace",
+        "all",
+        "--for",
+        "day",
+        "--source",
+        "advisor chat 2026-11-27 12:00",
+    ];
+    assert_eq!(
+        err_code(&root, &[&args[..], &["--as", "0-colonel"]].concat(), &[]),
+        "own_authority"
     );
+    assert!(staffed::unread(&home(&root), &group, "0-colonel").is_empty());
+    let added = terminal_grant(&root, &args);
     let grant_id = added["id"].as_i64().unwrap();
     assert_eq!(added["self_entered"], false);
-    assert_eq!(added["entered_by"], "site-lt");
+    assert_eq!(added["entered_by"], "general");
     assert_eq!(added["notified"], json!(["0-colonel"]));
 
     let checked = ok_json(
@@ -622,22 +621,30 @@ fn grant_writes_refuse_a_caller_without_a_joined_seat_and_change_nothing() {
         }
     }
 
-    // A seat on the roster that never joined the group is not a joined seat.
+    // A seat on the roster that never joined the group is not a joined seat, and the refusal
+    // names the join that binds it.
+    let stranger = run_bin(
+        &root,
+        &[
+            "grant",
+            "revoke",
+            &id,
+            "--group",
+            &group,
+            "--as",
+            "orbit-sgt",
+        ],
+        &[],
+    );
+    assert_eq!(stranger.status.code(), Some(1));
+    let diagnostic: Value = serde_json::from_slice(&stranger.stderr).unwrap();
+    assert_eq!(diagnostic["code"], "seat_required");
     assert_eq!(
-        err_code(
-            &root,
-            &[
-                "grant",
-                "revoke",
-                &id,
-                "--group",
-                &group,
-                "--as",
-                "orbit-sgt",
-            ],
-            &[]
-        ),
-        "seat_required"
+        diagnostic["error"],
+        format!(
+            "seat `orbit-sgt` is not an active seat in group `{group}`; \
+             run `formation mail join orbit-sgt --group {group}` from the seat's session first"
+        )
     );
 
     assert_eq!(
@@ -1151,52 +1158,45 @@ fn self_entered_flag_marks_own_seat_or_rank_in_text_and_json() {
     staffed::join(&home(&root), &group, "orbit-lt", None);
     apply_roster(&root, &group, &standard_roster());
 
-    // Entered from colonel's bound session for rank `colonel` -> self-entered.
-    let rank_grant = ok_json(
-        &root,
-        &[
-            "grant",
-            "add",
-            "--to",
-            "colonel",
-            "--class",
-            "direction",
-            "--workspace",
-            "all",
-            "--for",
-            "day",
-            "--source",
-            "colonel chat",
-        ],
-        &[("CLAUDE_CODE_SESSION_ID", "sess-colonel")],
-    );
-    assert_eq!(rank_grant["entered_by"], "0-colonel");
-    assert_eq!(rank_grant["self_entered"], true);
-
-    // Entered by orbit-lt via `--as` for its own seat -> self-entered.
-    let seat_grant = ok_json(
-        &root,
-        &[
-            "grant",
-            "add",
-            "--group",
-            &group,
-            "--as",
-            "orbit-lt",
-            "--to",
-            "orbit-lt",
-            "--class",
-            "operator",
-            "--workspace",
-            "orbit",
-            "--for",
-            "day",
-            "--source",
-            "lieutenant chat",
-        ],
-        &[],
-    );
-    assert_eq!(seat_grant["self_entered"], true);
+    // Only stored records from before the keeper rule can carry self-entered grants.
+    staffed::write(&home(&root), &group, |tx| {
+        for (target_kind, target, writer, class, workspace) in [
+            (
+                GrantTargetKind::Rank,
+                "colonel",
+                "0-colonel",
+                "direction",
+                "all",
+            ),
+            (
+                GrantTargetKind::Seat,
+                "orbit-lt",
+                "orbit-lt",
+                "operator",
+                "orbit",
+            ),
+        ] {
+            tx.grants().insert(&NewGrant {
+                effect: GrantEffect::Grant,
+                target_kind,
+                target,
+                class,
+                workspace,
+                limit: None,
+                lifetime: GrantLifetime::Day,
+                origin: GrantOrigin::Room,
+                source: "historical chat",
+                entered_by: Some(writer),
+                entered_at: 1,
+                entered_at_ns: 0,
+            })?;
+        }
+        Ok(())
+    });
+    let listed = ok_json(&root, &["grant", "list", "--group", &group, "--json"], &[]);
+    let rows = listed["grants"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|row| row["self_entered"] == true));
 
     // Entered by colonel for lieutenant -> not self-entered.
     let other_grant = ok_json(
@@ -1250,13 +1250,11 @@ fn mails_one_envelope_only_to_joined_seats_whose_effective_list_changed() {
     };
 
     // 1. Add grant for `colonel` -> only `0-colonel` changes and gets 1 envelope.
-    let added = ok_json(
+    let added = terminal_grant(
         &root,
         &[
             "grant",
             "add",
-            "--as",
-            "0-colonel",
             "--group",
             &group,
             "--to",
@@ -1270,7 +1268,6 @@ fn mails_one_envelope_only_to_joined_seats_whose_effective_list_changed() {
             "--source",
             "chat 1",
         ],
-        &[],
     );
     assert_eq!(inbox_count("0-colonel"), 1);
     assert_eq!(inbox_count("orbit-lt"), 0);
@@ -1356,13 +1353,11 @@ fn a_sole_notice_takes_the_last_free_envelope_identifier() {
     let (root, group) = setup_group();
     seed_last_receipt(&root, &group);
 
-    let added = ok_json(
+    let added = terminal_grant(
         &root,
         &[
             "grant",
             "add",
-            "--as",
-            "0-colonel",
             "--group",
             &group,
             "--to",
@@ -1376,7 +1371,6 @@ fn a_sole_notice_takes_the_last_free_envelope_identifier() {
             "--source",
             "chat 1",
         ],
-        &[],
     );
     assert_eq!(added["notified"], json!(["0-colonel"]));
     let inbox = ok_json(
@@ -1509,6 +1503,9 @@ fn every_grant_command_refuses_group_without_applied_roster() {
 fn grant_refusals_follow_output_mode() {
     let (root, group) = setup_group();
 
+    let list = || ok_json(&root, &["grant", "list", "--group", &group, "--json"], &[]);
+    let before = list();
+
     // Readable on a terminal or with FORMATION_FORMAT=human: the first stderr line.
     let human = run_bin(
         &root,
@@ -1613,6 +1610,22 @@ fn grant_refusals_follow_output_mode() {
         "seat `ghost-seat` is not in the applied roster or joined to this group"
     );
 
+    assert_eq!(list(), before);
+    let seat = ok_json(
+        &root,
+        &[
+            "grant",
+            "list",
+            "--group",
+            &group,
+            "--seat",
+            "0-colonel",
+            "--json",
+        ],
+        &[],
+    );
+    assert_eq!(seat["seat"], "0-colonel");
+
     let recovered = [
         "grant",
         "add",
@@ -1621,7 +1634,7 @@ fn grant_refusals_follow_output_mode() {
         "--as",
         "0-colonel",
         "--to",
-        "colonel",
+        "lieutenant",
         "--class",
         "operator",
         "--source",
@@ -1630,7 +1643,7 @@ fn grant_refusals_follow_output_mode() {
     assert!(ok_json(&root, &recovered, &[])["id"].is_number());
 }
 
-/// `grant add` as the colonel with a source, for the authority-view tests.
+/// The general enters grants to the colonel. The colonel records the other fixtures.
 fn colonel_grant(
     root: &TempRoot,
     group: &str,
@@ -1639,6 +1652,26 @@ fn colonel_grant(
     class: &str,
     workspace: &str,
 ) {
+    if effect == "add" && matches!(to, "0-colonel" | "colonel") {
+        terminal_grant(
+            root,
+            &[
+                "grant",
+                effect,
+                "--group",
+                group,
+                "--to",
+                to,
+                "--class",
+                class,
+                "--workspace",
+                workspace,
+                "--source",
+                "operator chat",
+            ],
+        );
+        return;
+    }
     ok_json(
         root,
         &[
@@ -1945,6 +1978,14 @@ fn operator_lines(doc: &Value) -> Vec<(String, String, String, String)> {
 
 #[test]
 fn a_workspace_filter_lists_a_staffed_seats_wildcard_grant_in_another_workspace() {
+    let usage = include_str!("../../../docs/usage.md");
+    assert!(
+        usage.contains("`applies_in`: effective; `seat_workspace`: the seat's roster workspace")
+    );
+    assert!(usage.contains(concat!(
+        "A grant entered for `all` reads `all` in the grouped `workspace`, ",
+        "but the seat-only `workspace` can show the seat's own workspace instead."
+    )));
     let (root, group) = setup_group();
     colonel_grant(&root, &group, "add", "orbit-lt", "operator", "all");
 
@@ -1970,6 +2011,22 @@ fn a_workspace_filter_lists_a_staffed_seats_wildcard_grant_in_another_workspace(
     let entry = &section(&doc, "operator")["entries"][0];
     assert_eq!(entry["grant_id"], checked["grant_id"], "{doc}");
     assert_eq!(entry["seat_workspace"], "orbit");
+
+    let seat = ok_json(
+        &root,
+        &[
+            "grant", "list", "--group", &group, "--seat", "orbit-lt", "--json",
+        ],
+        &[],
+    );
+    let entry = seat["settles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["class"] == "operator")
+        .unwrap();
+    assert_eq!(entry["workspace"], "orbit");
+    assert!(entry.get("applies_in").is_none());
 
     // A workspace nobody is staffed in is covered the same way.
     let doc = authority(
@@ -2349,6 +2406,15 @@ fn the_authority_view_prints_one_table_row_per_line() {
 
 #[test]
 fn the_grouped_view_prints_its_table_when_piped() {
+    let usage = include_str!("../../../docs/usage.md");
+    for claim in [
+        "| Automatic (`FORMATION_FORMAT=auto` or unset), piped | Table on stdout |",
+        "| `FORMATION_FORMAT=human` | Table on stdout |",
+        "| `--json` or `FORMATION_FORMAT=json` | JSON on stdout |",
+        "| Grouped (`--by`, or `--class`, `--workspace`, `--rank` or `--origin`, with or without `--seat`) | `groups[].entries` | Recorded |",
+    ] {
+        assert!(usage.contains(claim), "missing grant-list claim: {claim}");
+    }
     let (root, group) = setup_group();
     colonel_grant(&root, &group, "add", "lieutenant", "operator", "all");
     // Automatic piped output is the table; only `--json` or `FORMATION_FORMAT=json` asks for JSON.
@@ -2356,6 +2422,11 @@ fn the_grouped_view_prints_its_table_when_piped() {
     assert!(piped.status.success(), "{piped:?}");
     let text = String::from_utf8_lossy(&piped.stdout);
     assert!(text.starts_with("CLASS"), "{text}");
+    let row = text
+        .lines()
+        .find(|line| line.contains("operator") && line.contains("orbit-lt"))
+        .unwrap();
+    assert!(row.split_whitespace().any(|cell| cell == "all"), "{row}");
     assert!(
         serde_json::from_slice::<Value>(&piped.stdout).is_err(),
         "{text}"
@@ -2368,7 +2439,49 @@ fn the_grouped_view_prints_its_table_when_piped() {
     );
     assert_eq!(human.stdout, piped.stdout);
     let json = list_with(&root, &group, &["--by", "class", "--json"], &[]);
-    serde_json::from_slice::<Value>(&json.stdout).unwrap();
+    let doc: Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(
+        holders(section(&doc, "operator")),
+        [("orbit-lt", "all", "orbit"), ("site-lt", "all", "site")]
+    );
+}
+
+#[test]
+fn the_seat_summary_can_omit_a_grant_that_still_covers_another_workspace() {
+    let skill = include_str!("../../../plugin/skills/formation/references/authority.md");
+    assert!(skill.contains(concat!(
+        "`grant list --seat <seat>` is a summary. It can leave out a grant that covers every ",
+        "repository, so an absent line is not a refusal. ",
+        "`grant list --class <class>` shows who holds a class."
+    )));
+    let (root, group) = setup_group();
+    colonel_grant(&root, &group, "add", "orbit-lt", "operator", "all");
+    colonel_grant(&root, &group, "withhold", "orbit-lt", "operator", "orbit");
+    let seat = ok_json(
+        &root,
+        &[
+            "grant", "list", "--group", &group, "--seat", "orbit-lt", "--json",
+        ],
+        &[],
+    );
+    assert!(
+        seat["settles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|entry| entry["class"] != "operator")
+    );
+    let checked = ok_json(&root, &check_args(&group, "orbit-lt", "site"), &[]);
+    assert_eq!(checked["allowed"], true);
+    let grouped = authority(
+        &root,
+        &group,
+        &["--class", "operator", "--workspace", "site"],
+    );
+    assert_eq!(
+        holders(section(&grouped, "operator")),
+        [("orbit-lt", "all", "site")]
+    );
 }
 
 /// `grant list` for `group` with `flags` and the environment `env`, through a pipe.
@@ -2501,6 +2614,12 @@ fn the_authority_view_refuses_bad_names_and_accepts_a_well_formed_absent_workspa
 
 #[test]
 fn a_workspace_filter_keeps_a_group_wide_seat_grant_as_all_for_a_colonel() {
+    let design = include_str!("../../../docs/design/delegated-authority/2_design.md");
+    assert!(design.contains(concat!(
+        "The colonel has no staffed workspace to confine it, so its seat-targeted or rank grant ",
+        "for `all` is a group-wide row that the view retains with `applies_in` `all` under any ",
+        "filtered workspace, unless the colonel has an entry for that workspace."
+    )));
     let (root, group) = setup_group();
     colonel_grant(&root, &group, "add", "0-colonel", "operator", "all");
 

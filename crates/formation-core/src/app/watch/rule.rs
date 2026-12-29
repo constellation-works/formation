@@ -23,6 +23,11 @@ pub(super) const MAX_BATCH_ITEMS: usize = 20;
 /// Consecutive successful complete reads omitting a fingerprint before forgetting it.
 pub(super) const FORGET_AFTER_ABSENT_READS: u32 = 2;
 
+/// The stored result of a read that returned nothing usable.
+pub(super) const READ_FAILED: &str = "read failed";
+
+const PARTIAL_READ: &str = "partial";
+
 const MAX_PROBE_NAME_LEN: usize = 32;
 
 const MAX_COMMAND_BYTES: usize = 8192;
@@ -248,6 +253,18 @@ pub(super) fn parse_output(stdout: &[u8]) -> Result<ProbeRead, String> {
         return Err("partial probe read returned no items".to_owned());
     }
     Ok(ProbeRead { items, warning })
+}
+
+/// The stored result of a read that returned `count` items.
+pub(super) fn read_result(count: usize, partial: bool) -> String {
+    let unit = if count == 1 { "item" } else { "items" };
+    let state = if partial { PARTIAL_READ } else { "ok" };
+    format!("{state}, {count} {unit}")
+}
+
+/// Whether a stored result is a failed or a partial read.
+pub(super) fn was_incomplete(result: &str) -> bool {
+    result == READ_FAILED || result.starts_with(PARTIAL_READ)
 }
 
 pub(super) fn first_line(text: &str) -> String {

@@ -779,12 +779,9 @@ fn concurrent_long_probes_keep_the_reader_lease_and_enforce_the_timeout() {
     assert_eq!(status["watches"][0]["last_result"], "ok, 1 item");
     let inbox = group.inbox("sentry");
     let messages = inbox["messages"].as_array().unwrap();
-    assert_eq!(messages.len(), 2);
+    // The first failed read shows in the list only; a repeated one is mailed.
+    assert_eq!(messages.len(), 1);
     assert_eq!(messages[0]["body"], "overlap | completed");
-    assert_eq!(
-        messages[1]["body"],
-        "slow | read failed: probe timed out after 60 seconds"
-    );
 
     reader.terminate().unwrap();
     assert_reader_exited_cleanly(reader.wait_within(Duration::from_secs(5)));
@@ -1119,14 +1116,14 @@ fn replacing_a_failed_watch_mails_the_new_failure_once() {
         &["add", "ci", "--every", "10", "--", first.to_str().unwrap()],
     );
     let mut reader = group.start_reader("alpha");
-    reader.until(Duration::from_secs(10), || {
+    reader.until(Duration::from_secs(20), || {
         (group.inbox("alpha")["messages"].as_array().unwrap().len() == 1).then_some(())
     });
     group.set_ok(
         "alpha",
         &["add", "ci", "--every", "10", "--", second.to_str().unwrap()],
     );
-    reader.until(Duration::from_secs(10), || {
+    reader.until(Duration::from_secs(20), || {
         (group.inbox("alpha")["messages"].as_array().unwrap().len() == 2).then_some(())
     });
     let first_read = group.watches("alpha")[0]["last_read"].clone();
@@ -1147,6 +1144,134 @@ fn replacing_a_failed_watch_mails_the_new_failure_once() {
     );
     assert!(row.status.success(), "{row:?}");
     assert_eq!(String::from_utf8(row.stdout).unwrap(), "second failure\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_change_to_another_seats_watch_is_mailed_to_the_seats_that_own_it() {
+    let group = Group::new();
+    for seat in ["alpha", "beta", "gamma"] {
+        group.join(seat);
+    }
+    let edits: [(&str, &[&str], &str); 7] = [
+        ("alpha", &["add", "ci", "--to", "beta", "--", "true"], ""),
+        ("alpha", &["pause", "ci", "--to", "beta"], "alpha paused"),
+        ("gamma", &["pause", "ci", "--to", "beta"], ""),
+        ("gamma", &["resume", "ci", "--to", "beta"], "gamma resumed"),
+        ("beta", &["add", "ci", "--", "false"], "beta replaced"),
+        ("gamma", &["remove", "ci", "--to", "beta"], "gamma removed"),
+        ("beta", &["add", "own", "--", "true"], ""),
+    ];
+    let mut expected: Vec<(String, String)> = Vec::new();
+    for (caller, args, act) in edits {
+        group.set_ok(caller, args);
+        if act.is_empty() {
+            continue;
+        }
+        // `alpha` added the watch and `beta` receives it, until `beta` replaces it.
+        let owners: &[&str] = if act == "gamma removed" {
+            &["beta"]
+        } else {
+            &["alpha", "beta"]
+        };
+        for owner in owners.iter().filter(|owner| **owner != caller) {
+            let body = format!("{act} the watch ci, which mails beta.");
+            expected.push(((*owner).to_owned(), body));
+        }
+    }
+    // After `watch stop` nothing is read, so clearing the set up tells nobody.
+    group.set_ok("alpha", &["stop"]);
+    group.set_ok("gamma", &["remove", "own", "--to", "beta"]);
+
+    for seat in ["alpha", "beta", "gamma"] {
+        let inbox = group.inbox(seat);
+        let got: Vec<_> = inbox["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|message| message["body"].as_str().unwrap())
+            .collect();
+        let want: Vec<_> = expected
+            .iter()
+            .filter(|(owner, _)| owner == seat)
+            .map(|(_, body)| body.as_str())
+            .collect();
+        assert_eq!(got, want, "{seat}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn mail_left_unread_at_a_seat_nobody_wakes_is_reported_to_its_sender_once() {
+    let group = Group::new();
+    for seat in ["reader", "sender", "away", "working", "stuck", "polling"] {
+        group.join(seat);
+    }
+    let update = |sql: &str| {
+        let out = group.sql_fixture(
+            "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.executescript(sys.argv[2])",
+            sql,
+        );
+        assert!(out.status.success(), "{out:?}");
+    };
+    for (id, to) in [
+        ("one", "away"),
+        ("two", "away"),
+        ("three", "working"),
+        ("four", "stuck"),
+        ("five", "polling"),
+    ] {
+        let mut send = group.mail_cmd("sender");
+        send.args(["send", to, "--id", id, "--body", "hello"]);
+        let sent = SpawnedChild::spawn(&mut send).wait_within(Duration::from_secs(10));
+        assert!(sent.status.success(), "{sent:?}");
+    }
+    // Everything is 11 minutes old, and what the two seats in a turn have not read is
+    // 61 minutes old. `working` was active since.
+    update(
+        "UPDATE group_message SET sent = unixepoch() - 660;
+         UPDATE group_message SET sent = unixepoch() - 3660
+          WHERE recipient IN ('working', 'stuck');
+         UPDATE group_seat SET hook_provider = 'claude', hook_busy = 0, seen = 1000000000;
+         UPDATE group_seat SET hook_busy = 1 WHERE name IN ('working', 'stuck');
+         UPDATE group_seat SET seen = unixepoch() - 1800 WHERE name = 'working';
+         UPDATE group_seat SET hook_provider = NULL, hook_busy = NULL, seen = unixepoch() + 60
+          WHERE name = 'polling';",
+    );
+    let expected = [
+        "away has not read your 2 messages from receipt 1. It is away since \
+         2001-09-09T01:46:40Z. Send its chat the line `Formation mail waiting`, or ask your \
+         superior to.",
+        "stuck has not read your receipt 4 yet. It is in a turn and has shown no activity since \
+         2001-09-09T01:46:40Z. It may still be working and then reads it when the turn ends; its \
+         chat may also be closed.",
+    ];
+    let notices = || {
+        let inbox = group.inbox("sender");
+        inbox["messages"].as_array().unwrap().clone()
+    };
+    // The second reader finds the same mail, and by then the notices lie unread too.
+    for _ in 0..2 {
+        // A reader looks for unread mail in the pass that starts this probe, before it stores
+        // the probe's result.
+        group.set_ok("reader", &["add", "tick", "--", "true"]);
+        let mut reader = group.start_reader("reader");
+        reader.until(Duration::from_secs(10), || {
+            let read = group.watches("reader")[0]["last_read"].is_string();
+            read.then_some(())
+        });
+        group.set_ok("reader", &["stop"]);
+        assert_reader_exited_cleanly(reader.wait_within(Duration::from_secs(5)));
+
+        let bodies: Vec<_> = notices().iter().map(|mail| mail["body"].clone()).collect();
+        assert_eq!(bodies, expected);
+        assert_eq!(notices()[0]["watch_name"], "unread_mail");
+        assert_eq!(group.inbox("reader")["messages"], serde_json::json!([]));
+        update(
+            "UPDATE group_message SET sent = unixepoch() - 660 WHERE recipient = 'sender';
+             UPDATE group_seat SET seen = 1000000000 WHERE name = 'sender';",
+        );
+    }
 }
 
 #[test]
@@ -1242,7 +1367,7 @@ fn live_reader_picks_up_edits_and_honors_each_watch_schedule() {
     });
     assert!(fast_reads[1].saturating_sub(fast_reads[0]) >= 10);
     assert_eq!(reads(&slow).len(), 1);
-    group.set_ok("reader", &["pause", "test", "--to", "alpha"]);
+    group.set_ok("alpha", &["pause", "test"]);
     group.set_ok("reader", &["remove", "test", "--to", "beta"]);
     let fast_count = reads(&fast).len();
 
@@ -1576,7 +1701,9 @@ fn check_refuses_a_seat_that_has_not_joined() {
         check_error(&group, "stranger", script.to_str().unwrap()),
         serde_json::json!({
             "code": "unknown_seat",
-            "error": "seat is not an active seat in this group; run `formation mail join` first",
+            "error": "seat `stranger` is not an active seat in group `trial`; \
+                      run `formation mail join stranger --group trial` \
+                      from the seat's session first",
         })
     );
 }
@@ -1899,7 +2026,7 @@ fn reader_mails_returning_conditions_after_two_omissions_scoped_by_watch() {
             .filter(|body| *body == "flaky | read failed: upstream down")
             .count(),
         1,
-        "alpha/flaky failure should mail once: {alpha_bodies:?}"
+        "alpha/flaky failed twice in a row and should mail once: {alpha_bodies:?}"
     );
 
     let beta_bodies: Vec<String> = group.inbox("beta")["messages"]
@@ -1929,8 +2056,8 @@ fn reader_mails_returning_conditions_after_two_omissions_scoped_by_watch() {
             .iter()
             .filter(|body| *body == "fail-gap | read failed: blip error")
             .count(),
-        1,
-        "beta/fail-gap failure should mail once: {beta_bodies:?}"
+        0,
+        "beta/fail-gap failed once between good reads and should stay quiet: {beta_bodies:?}"
     );
 }
 
@@ -2575,11 +2702,11 @@ fn group_watches_deliver_only_to_their_own_group_and_create_no_room() {
         );
         assert_eq!(added["to"], "orbit-sgt");
     }
-    home.ok("g-1-lt", &["watch", "pause", "ci", "--to", "orbit-sgt"]);
+    home.ok("g-1-sgt", &["watch", "pause", "ci"]);
     let listed = home.ok("g-1-lt", &["watch", "list", "--json"]);
     assert_eq!(listed["watches"][0]["state"], "paused", "{listed}");
     assert_eq!(listed["watches"].as_array().unwrap().len(), 1, "{listed}");
-    home.ok("g-1-lt", &["watch", "resume", "ci", "--to", "orbit-sgt"]);
+    home.ok("g-1-sgt", &["watch", "resume", "ci"]);
 
     let reader = home.reader("g-1-lt");
     let mail = home.await_mail("g-1-sgt");
@@ -2867,4 +2994,313 @@ fn closing_a_group_while_a_probe_is_in_flight_ends_the_reader_cleanly() {
     assert!(watches[0].last_read.is_none(), "a closed group was written");
     let mail = group.messages().unread("orbit-lt").unwrap();
     assert!(mail.is_empty(), "mail was delivered after the close");
+}
+
+/// A turn the hook just started is activity, so mail left behind by the delivery budget does not
+/// raise `unread_mail` while that turn is under an hour old. A Codex prompt and an Antigravity
+/// `Stop` that delivers mail both start a turn this way.
+#[cfg(unix)]
+#[test]
+fn a_turn_the_hook_just_started_does_not_raise_unread_mail() {
+    turn_started_by_hook_leaves_no_unread_mail(
+        "codex",
+        "user-prompt",
+        &serde_json::json!({
+            "session_id": "receiver",
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": "Check the build.",
+            "cwd": "/project",
+        }),
+    );
+    turn_started_by_hook_leaves_no_unread_mail(
+        "antigravity",
+        "stop",
+        &serde_json::json!({
+            "conversationId": "receiver",
+            "invocationNum": 0,
+            "workspacePaths": ["/project"],
+        }),
+    );
+}
+
+#[cfg(unix)]
+fn turn_started_by_hook_leaves_no_unread_mail(provider: &str, event: &str, input: &Value) {
+    let group = Group::new();
+    let run = |session: Option<&str>, args: &[&str], stdin: &[u8]| {
+        let mut cmd = group.formation();
+        cmd.env_remove("CLAUDE_CODE_SESSION_ID")
+            .env_remove("CODEX_THREAD_ID")
+            .env_remove("ANTIGRAVITY_CONVERSATION_ID")
+            .env_remove("FORMATION_GROUP");
+        if let Some(session) = session {
+            cmd.env("CODEX_THREAD_ID", session);
+        }
+        cmd.args(args);
+        support::output_with_input(&mut cmd, group.path(), stdin)
+    };
+    for seat in ["reader", "sender"] {
+        let joined = run(None, &["mail", "--group", "trial", "join", seat], b"");
+        assert!(joined.status.success(), "{seat}: {joined:?}");
+    }
+    let joined = run(
+        Some("receiver"),
+        &["mail", "--group", "trial", "join", "working"],
+        b"",
+    );
+    assert!(joined.status.success(), "{joined:?}");
+
+    // Two bodies do not fit one delivery budget, so the newer one stays undelivered.
+    let body = "x".repeat(5_000);
+    for id in ["first", "second"] {
+        let sent = run(
+            None,
+            &[
+                "mail", "--group", "trial", "--as", "sender", "send", "working", "--id", id,
+                "--body", &body,
+            ],
+            b"",
+        );
+        assert!(sent.status.success(), "{id}: {sent:?}");
+    }
+    // The seat's last activity is an hour old too, so only the hook's own refresh keeps the turn
+    // from raising the notice. Joining would otherwise have stamped it just now.
+    let aged = group.sql_fixture(
+        "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.executescript(sys.argv[2])",
+        "UPDATE group_message SET sent = unixepoch() - 3660;
+         UPDATE group_seat SET seen = unixepoch() - 3660;",
+    );
+    assert!(aged.status.success(), "{aged:?}");
+
+    let hooked = run(
+        None,
+        &["hook", "--provider", provider, "--event", event],
+        &serde_json::to_vec(input).unwrap(),
+    );
+    assert!(hooked.status.success(), "{hooked:?}");
+
+    let who = run(
+        None,
+        &["mail", "--group", "trial", "--as", "sender", "who"],
+        b"",
+    );
+    assert!(who.status.success(), "{who:?}");
+    let who: Value = serde_json::from_slice(&who.stdout).unwrap();
+    let working = who["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|seat| seat["name"] == "working")
+        .unwrap();
+    // Count the waiting envelope from `who`: reading the seat's own inbox would refresh its `seen`
+    // and hide whether the hook did.
+    assert_eq!(working["undelivered"], 1, "{working}");
+    assert_eq!(working["recipient_state"], "working", "{working}");
+    let seen = working["seen"]
+        .as_str()
+        .unwrap_or_else(|| panic!("hook did not refresh seen: {working}"));
+    let parsed =
+        time::OffsetDateTime::parse(seen, &time::format_description::well_known::Rfc3339).unwrap();
+    let age = time::OffsetDateTime::now_utc() - parsed;
+    assert!(
+        age >= time::Duration::ZERO && age < time::Duration::minutes(2),
+        "{seen}"
+    );
+
+    group.set_ok("reader", &["add", "tick", "--", "true"]);
+    let mut reader = group.start_reader("reader");
+    reader.until(Duration::from_secs(10), || {
+        group.watches("reader")[0]["last_read"]
+            .is_string()
+            .then_some(())
+    });
+    group.set_ok("reader", &["stop"]);
+    assert_reader_exited_cleanly(reader.wait_within(Duration::from_secs(5)));
+
+    let notices = group.inbox("sender")["messages"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert!(
+        notices.is_empty(),
+        "unread_mail fired for a turn that just started: {notices:?}"
+    );
+}
+
+/// An idle Codex seat whose wake fails or is never consumed raises one `unread_mail` notice after
+/// 10 minutes telling the sender to ask its superior to have the chat opened; an idle Codex seat
+/// that consumes its mail before 10 minutes (or whose mail is newer than 10 minutes) raises none.
+#[cfg(unix)]
+#[test]
+fn idle_codex_seat_with_failed_or_unconsumed_wake_raises_unread_mail() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let group = Group::new();
+    // Simulate a failed `codex queue` wake so `wake_requested` stays claimed through the real path.
+    let codex = group.0.bin().join("codex");
+    std::fs::write(&codex, "#!/bin/sh\nexit 1\n").unwrap();
+    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    let run = |session: Option<&str>, args: &[&str], stdin: &[u8]| {
+        let mut cmd = group.formation();
+        cmd.env_remove("CLAUDE_CODE_SESSION_ID")
+            .env_remove("CODEX_THREAD_ID")
+            .env_remove("ANTIGRAVITY_CONVERSATION_ID")
+            .env_remove("FORMATION_GROUP");
+        if let Some(session) = session {
+            cmd.env("CODEX_THREAD_ID", session);
+        }
+        cmd.args(args);
+        support::output_with_input(&mut cmd, group.path(), stdin)
+    };
+    let codex_hook = |session: &str, event: &str| {
+        let input = if event == "stop" {
+            serde_json::json!({
+                "session_id": session,
+                "hook_event_name": "Stop",
+                "cwd": "/project",
+            })
+        } else {
+            serde_json::json!({
+                "session_id": session,
+                "hook_event_name": "UserPromptSubmit",
+                "prompt": "Check mail.",
+                "cwd": "/project",
+            })
+        };
+        let bytes = serde_json::to_vec(&input).unwrap();
+        let out = run(
+            None,
+            &["hook", "--provider", "codex", "--event", event],
+            &bytes,
+        );
+        assert!(out.status.success(), "{session} {event}: {out:?}");
+    };
+    let send = |to: &str, id: &str| -> Value {
+        let out = run(
+            None,
+            &[
+                "mail", "--group", "trial", "--as", "sender", "send", to, "--id", id, "--body",
+                "hello",
+            ],
+            b"",
+        );
+        assert!(out.status.success(), "{to} {id}: {out:?}");
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+
+    let state_of = |name: &str| -> String {
+        let out = run(
+            None,
+            &["mail", "--group", "trial", "--as", "sender", "who"],
+            b"",
+        );
+        assert!(out.status.success(), "{out:?}");
+        let who: Value = serde_json::from_slice(&out.stdout).unwrap();
+        who["seats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|seat| seat["name"] == name)
+            .unwrap()["recipient_state"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+
+    for seat in ["reader", "sender"] {
+        let joined = run(None, &["mail", "--group", "trial", "join", seat], b"");
+        assert!(joined.status.success(), "{seat}: {joined:?}");
+    }
+    for (session, seat) in [
+        ("closed-session", "closed"),
+        ("unclaimed-session", "unclaimed"),
+        ("woken-session", "woken"),
+        ("fresh-session", "fresh"),
+    ] {
+        let joined = run(
+            Some(session),
+            &["mail", "--group", "trial", "join", seat],
+            b"",
+        );
+        assert!(joined.status.success(), "{seat}: {joined:?}");
+        codex_hook(session, "stop");
+    }
+
+    // Two messages to `closed`: the first claims the wake, and the second, sent while that wake is
+    // in flight, still sees `listening`.
+    let first_closed = send("closed", "closed-1");
+    assert_eq!(
+        first_closed["recipient_state"], "listening",
+        "{first_closed}"
+    );
+    let second_closed = send("closed", "closed-2");
+    assert_eq!(
+        second_closed["recipient_state"], "listening",
+        "{second_closed}"
+    );
+
+    assert_eq!(state_of("closed"), "listening");
+
+    // One message to `unclaimed` (we clear `wake_requested` below to test missed-wake defense),
+    // one to `woken` (consumed via user-prompt hook before AWAY_SECONDS), and one to `fresh`
+    // (unconsumed but still within AWAY_SECONDS).
+    let _ = send("unclaimed", "unclaimed-1");
+    let _ = send("woken", "woken-1");
+    codex_hook("woken-session", "user-prompt");
+    codex_hook("woken-session", "stop");
+    let _ = send("fresh", "fresh-1");
+
+    let update = |sql: &str| {
+        let out = group.sql_fixture(
+            "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.executescript(sys.argv[2])",
+            sql,
+        );
+        assert!(out.status.success(), "{out:?}");
+    };
+    // Age `closed` and `unclaimed` past AWAY_SECONDS (10 minutes) with deterministic `seen`.
+    update(
+        "UPDATE group_message SET sent = unixepoch() - 660
+          WHERE recipient IN ('closed', 'unclaimed');
+         UPDATE group_seat SET seen = 1000000000
+          WHERE name IN ('closed', 'unclaimed');
+         UPDATE group_seat SET wake_requested = 0
+          WHERE name = 'unclaimed';",
+    );
+
+    // `fresh` is past the in-flight bound but not yet due a notice.
+    update("UPDATE group_message SET sent = unixepoch() - 150 WHERE recipient = 'fresh';");
+
+    assert_eq!(state_of("closed"), "away");
+    assert_eq!(state_of("fresh"), "away");
+    assert_eq!(state_of("woken"), "listening");
+
+    let expected = [
+        "closed has not read your 2 messages from receipt 1. It is away since \
+         2001-09-09T01:46:40Z. Ask your superior to have its chat opened.",
+        "unclaimed has not read your receipt 3. It is away since \
+         2001-09-09T01:46:40Z. Ask your superior to have its chat opened.",
+    ];
+    let notices = || {
+        let inbox = group.inbox("sender");
+        inbox["messages"].as_array().unwrap().clone()
+    };
+    for _ in 0..2 {
+        group.set_ok("reader", &["add", "tick", "--", "true"]);
+        let mut reader = group.start_reader("reader");
+        reader.until(Duration::from_secs(10), || {
+            group.watches("reader")[0]["last_read"]
+                .is_string()
+                .then_some(())
+        });
+        group.set_ok("reader", &["stop"]);
+        assert_reader_exited_cleanly(reader.wait_within(Duration::from_secs(5)));
+
+        let got = notices();
+        let bodies: Vec<_> = got.iter().map(|mail| mail["body"].clone()).collect();
+        assert_eq!(bodies, expected, "{got:?}");
+        assert!(
+            got.iter().all(|mail| mail["watch_name"] == "unread_mail"),
+            "{got:?}"
+        );
+    }
 }

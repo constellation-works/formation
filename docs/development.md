@@ -4,7 +4,7 @@ summary: The one command to run before handoff, and what to run after a change t
 reader: a contributor who is about to hand off a change to Formation
 question: what must I run before handoff, and what else does my kind of change need?
 created_date: 2026-11-24
-updated_date: 2026-12-19
+updated_date: 2026-12-29
 last_validated: 2026-12-12
 ---
 
@@ -54,8 +54,8 @@ Install the two cargo tools with `cargo install cargo-nextest --locked` and `car
 |---|---|
 | `fmt-check` | Rust formatting |
 | `structure` | Crate layering, source style and test hygiene. See the list below |
-| `standards-check` | The vendored standards in `docs/standards/` are unmodified |
-| `docs-check` | The README, the shipped skill, the routing table, the usage refusal table (`scripts/check-usage-contracts.py`), the feature board and the docs index |
+| `standards-check` | The vendored standards in `docs/standards/` are unmodified and their checks pass, including shared Rust layout (STD-12 R12, R13, R16, R19, R21, R22, R26 and R27) via `sh docs/standards/check.sh` |
+| `docs-check` | Project document dates, the README, the shipped skill, the routing table, the usage refusal table (`scripts/check-usage-contracts.py`), the STD-09 prose ratchet, the feature board and the docs index |
 | `ci-lint` | Clippy with warnings denied, then the dependency policy in cargo-deny |
 | `test` | All unit and integration tests, including the CLI tests, and doctests |
 | `goldens` | Help and output match their stored copies |
@@ -66,12 +66,12 @@ See [What CI adds](#what-ci-adds) for hosted check selection.
 
 `structure` runs these checks:
 
-- The architecture unit map matches the crates.
+- The architecture unit map matches the crates, and each unit's production code imports only the units and external crates its `may import` sentence names.
 - Crate dependencies follow the direction in [ARCHITECTURE.md](../ARCHITECTURE.md).
 - Every unit-test module is reachable.
 - The terminal guard confirms which code owns standard output.
 - The test-process guard counts bare child spawns in `crates/formation/tests/*.rs` and in the helpers under `crates/formation/tests/support/` (except the owner, `support/mod.rs`) against the per-file baseline in `scripts/test-processes-baseline.txt`.
-- The source-style checks cover what rustfmt cannot: line width, imports and singular module names.
+- The singular-name check (`python3 -I scripts/check-source-style.py names`) enforces STD-12 R1; `standards-check` runs the shared Rust layout checks via `sh docs/standards/check.sh`.
 - No Orbit task ID, `ORB-` followed by digits, appears in a tracked file outside `docs/standards/`.
 - The self-tests of the CI and release helpers, such as `scripts/test-release.sh` and `scripts/test-nextest.sh`.
 
@@ -103,20 +103,47 @@ Every Markdown file in `docs/` and at the repository root, apart from the root `
 
 | Edit | What to do |
 | --- | --- |
-| Edited a page | Set its `updated_date` to today. Never change `created_date` |
+| Edited a page | Set its `updated_date` to today in UTC. Never change `created_date` |
 | Added or edited a guide | Its frontmatter also carries `reader` and `question`, one line each. Its first sentence answers the question. A guide past 1,200 words has a contents list |
 | Changed a page's title or `summary`, or added or removed a page | Run `make docs-index`. It regenerates `docs/INDEX.md`; do not edit that file by hand |
 | Added a feature folder under `docs/design/`, or changed the `owner`, `next`, `stage` or `title` in a feature's `1_overview.md` | Run `make feature-board`. It regenerates `docs/design/FEATURES.md` |
 | Any change to docs | Run `make docs-check`. It fails when the index or the board is stale |
 
+`make docs-check` runs the date fixtures and `scripts/check-doc-frontmatter.py`.
+Project Markdown with frontmatter needs valid `created_date` and `updated_date`
+values in `YYYY-MM-DD` format. Remove legacy `created`, `updated` and `last_updated`
+keys. Only design templates under `docs/design/_templates/` may use literal
+`YYYY-MM-DD` placeholders. The release changelog, vendored standards and shipped
+skill manifest have separate checks.
+
+The checker compares the working tree with the merge base of `HEAD` and
+`origin/agent-main`, `agent-main` or `HEAD~1`, in that order. It rejects a changed
+creation date or a content edit (body, title, summary or other frontmatter) with an
+unchanged update date, unless that update date is already today in UTC. Without
+history it checks fields only. To choose
+a base, run `FORMATION_DOC_BASE=<commit> make docs-check` or pass `--base <commit>`
+to the checker. An explicit base must resolve.
+
+The Linux (docs-only and full) and macOS jobs fetch full history. For a pull
+request merge, CI verifies that the second parent is the submitted head and
+sets `FORMATION_DOC_BASE` to the first parent. This excludes changes already
+on the base branch even if the event names an earlier commit. A direct head
+checkout uses the event base. A normal push uses the preceding push commit when
+available, including a merge commit. A forced push leaves `FORMATION_DOC_BASE`
+unset.
+
+`make docs-check` also runs `scripts/check-doc-prose.py`, a ratchet on the STD-09 word caps (§R39) and contents lists (§R36), with its fixtures. The vendored checker only warns; the ratchet fails on a new or longer block over its cap, and on a new or larger gap in a long page's contents list.
+
+`scripts/doc-prose-baseline.txt` records the debt the pages already had. Fix the page rather than add or raise a row. When the check reports an improvement, lower that page's rows. When you rename a page, move its rows.
+
 Do not edit `docs/standards/`. It is a read-only copy; `make standards-check` fails when it changes.
 
 ## After a change to Rust source
 
-Run `make fmt` to format. The source-style checks cover what rustfmt cannot, such as line width and import grouping. `make structure` runs them; to run only them, run:
+Run `make fmt` to format. `make standards-check` runs the shared Rust layout checks (blank lines, line width, imports, `rustfmt::skip` comments, item and member ordering, and `super::super`), and `make structure` runs the singular-name check (STD-12 R1); to run them directly, run:
 
 ```sh
-./scripts/check-source-style.sh
+sh docs/standards/check.sh
 python3 -I scripts/check-source-style.py names
 ```
 
@@ -139,13 +166,13 @@ The package version must equal the workspace version in `Cargo.toml`. Both comma
 
 ## What CI adds
 
-On a pull request or an `agent-main` push, the Linux CI job runs documentation and standards checks without compiling when the entire diff qualifies under [the prose allowlist](../.github/ci_docs.py). Examples include design notes and the documentation index. The check inspects both sides of moves and rejects binary files, symlinks and executable modes.
+On a pull request or an `agent-main` push, the Linux CI job runs documentation and standards checks without compiling when the entire diff qualifies under [the prose allowlist](../.github/ci_docs.py). Examples include design notes, the documentation index and visible Markdown files directly under `wiki/` with names made of letters, digits, underscores, dots and hyphens. The check inspects both sides of moves and rejects binary files, symlinks and executable modes.
 
 A push also needs a successful push run of the same workflow at the previous branch tip. Missing evidence keeps the full push checks. Documentation runs skip native builds and any minimum Rust version job. Manual runs keep full coverage. A closed pull request runs no job.
 
 Before tagging, verify both platforms on the exact candidate, dispatching full CI if necessary.
 
-The workflow's `changes` job decides for a pull request. It compares the pull request's base commit with the commit CI checks out, and it prints `portable=true` only when every changed path is one of:
+For pull requests outside the prose allowlist, the workflow's `changes` job also checks portability. It compares the pull request's base commit with the commit CI checks out, and it prints `portable=true` only when every changed path is one of:
 
 - a Markdown file at the repository root, directly in `npm/`, or anywhere under `docs/`;
 - a Rust file under `crates/*-core/src/app/` or `crates/*-core/src/format/`, under `crates/cw-base/src/`, or under a crate's `tests/` or `src/tests/` directory.

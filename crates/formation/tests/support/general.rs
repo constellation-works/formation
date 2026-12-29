@@ -286,6 +286,7 @@ pub(crate) fn empty_general() -> Value {
         "undelivered": 0,
         "unacknowledged": 0,
         "held": null,
+        "recipient_state": null,
         "seen": null,
     })
 }

@@ -6,7 +6,7 @@ An Antigravity conversation can hold a seat. It cannot be woken when idle, so it
 
 - No host adapter has been qualified for Antigravity, so `group start` leaves a pending manual start. Open the conversation and send `formation seat <seat> <group>` as its first message.
 - If the skill is not loaded there, send `Run formation mail join <seat> --group <group>, then roster show <seat>, and take that seat.`
-- Formation reads the conversation ID from `ANTIGRAVITY_CONVERSATION_ID`. Always name the seat and group when you join: finding them through Scribe has not been tested here.
+- Formation reads the conversation ID from `ANTIGRAVITY_CONVERSATION_ID`. Use `formation mail join <seat> --group <group>`. Omitting the seat is deprecated and warns. Discovery through Scribe has no live Antigravity trial.
 
 ## Session title
 
@@ -57,12 +57,12 @@ These capabilities are unavailable or unqualified for Antigravity. Do not claim 
 
 | Mechanic | Status | Basis |
 | --- | --- | --- |
-| Hook output for both events, conversation binding and missing-id refusal | Verified by build tests | `cargo test -p formation --test hook antigravity` |
+| Hook output for both events, conversation binding and missing-id refusal | Verified by build tests | `cargo test -p formation --test hook_route antigravity` |
 | Binding from `ANTIGRAVITY_CONVERSATION_ID` without `--as` | Verified by build test | `cargo test -p formation --test mail antigravity` |
 | Plugin loader reads `plugin/hooks.json` with one hook and both events | Verified by the local `agy plugin validate --strict` | Validator output |
 | Hooks fire in a live Antigravity conversation | Not run | Planned live trial |
 | Continuation does not loop on the same mail | Not verified | Planned live trial |
-| Unnamed join through Scribe | Not verified | None |
+| Unnamed join through Scribe | Deprecated, warns | No live trial. Use `formation mail join <seat> --group <group>` |
 | Subagent hook identity | Not known | None |
 | `invoke_subagent` and `send_message` with seat mail | Not exercised | None |
 | Self-retitling via `ConversationService/UpdateConversation` | Verified in a live conversation | Returned updated `annotations.title` for `ANTIGRAVITY_CONVERSATION_ID` |

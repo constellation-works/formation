@@ -2,7 +2,7 @@
   <a href="https://github.com/constellation-works/formation"><img src="assets/logo.svg" alt="Formation" width="96" height="96"></a>
   <h1>Formation</h1>
   <p>Coordinate AI coding sessions across providers and workspaces.</p>
-  <a href="Cargo.toml"><img src="https://img.shields.io/badge/version-0.7.0-blue" alt="Current version"></a>
+  <a href="Cargo.toml"><img src="https://img.shields.io/badge/version-0.8.0-blue" alt="Current version"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
   <a href="https://github.com/constellation-works/formation/actions/workflows/ci.yml"><img src="https://github.com/constellation-works/formation/actions/workflows/ci.yml/badge.svg?branch=agent-main" alt="CI"></a>
 </div>
@@ -33,7 +33,7 @@ formation init
 3. Say `formation <repository> defend`. Your chat becomes the colonel and starts a lieutenant.
 4. Run `formation status` in a terminal to see the sessions, your inbox and open requests.
 
-Later, `formation update` updates a supported installation and refreshes the skill and hooks. See [updating](docs/usage.md#plugin-package) for its limits.
+Later, `formation update` updates a supported installation and refreshes the skill and hooks. See [updating](docs/usage.md#updating-formation) for its limits.
 
 <details>
 <summary>Install without npm</summary>
@@ -105,6 +105,8 @@ Claude Code can wake on mail while its Stop hook holds, up to 55 minutes. Later 
 ## Contributing
 
 Read the [development guide](docs/development.md) for setup and required checks. Changes integrate on `agent-main`.
+
+The [security policy](SECURITY.md) says how to report a vulnerability and what Formation does not protect.
 
 ## License
 

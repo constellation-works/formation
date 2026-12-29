@@ -4,7 +4,7 @@ use cw_base::Error;
 use cw_sqlite::rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::contract::{
-    GroupId, GroupSeatState, HookProvider, Mailbox, SeatBindResult, SeatHistoryEntry,
+    ADMIRAL, GroupId, GroupSeatState, HookProvider, Mailbox, SeatBindResult, SeatHistoryEntry,
     SeatHistoryEvent, SessionId,
 };
 use crate::error;
@@ -22,6 +22,7 @@ pub struct GroupSeatsRead<'a> {
     pub(crate) group_id: &'a GroupId,
     pub(crate) available: bool,
     pub(crate) has_session_routing: bool,
+    pub(crate) has_seat_prior_seen: bool,
 }
 
 impl GroupSeatsRead<'_> {
@@ -64,6 +65,36 @@ impl GroupSeatsRead<'_> {
         .map_err(error::sql)?
         .collect::<Result<_, _>>()
         .map_err(error::sql)
+    }
+
+    /// Latest presence timestamp across current and prior occupants in this group, excluding
+    /// `admiral`, or `None` when no seat has been seen.
+    pub fn last_seen(&self) -> Result<Option<i64>, Error> {
+        if !self.available {
+            return Ok(None);
+        }
+        let current: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT MAX(seen) FROM group_seat
+                  WHERE group_id = ?1 AND name != ?2 AND seen > 0",
+                params![self.group_id.as_str(), ADMIRAL],
+                |row| row.get(0),
+            )
+            .map_err(error::sql)?;
+        let prior: Option<i64> = if self.has_seat_prior_seen {
+            self.conn
+                .query_row(
+                    "SELECT MAX(prior_seen) FROM group_seat_history
+                      WHERE group_id = ?1 AND seat != ?2 AND prior_seen > 0",
+                    params![self.group_id.as_str(), ADMIRAL],
+                    |row| row.get(0),
+                )
+                .map_err(error::sql)?
+        } else {
+            None
+        };
+        Ok(current.into_iter().chain(prior).max())
     }
 
     /// Whether a seat with this name exists in this group.
@@ -170,25 +201,6 @@ impl GroupSeatsRead<'_> {
         rows.into_iter().map(validate_raw_history).collect()
     }
 
-    /// Current idle Codex binding in this group when no wake has been requested yet.
-    pub fn idle_codex(&self, name: &str) -> Result<Option<SessionId>, Error> {
-        if !self.available {
-            return Ok(None);
-        }
-        self.conn
-            .query_row(
-                "SELECT session_id FROM group_seat
-                  WHERE group_id = ?1 AND name = ?2 AND retired_at IS NULL
-                    AND session_id IS NOT NULL AND hook_provider = 'codex'
-                    AND hook_busy = 0 AND wake_requested = 0",
-                params![self.group_id.as_str(), name],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()
-            .map(|session| session.and_then(|id| SessionId::try_new(id).ok()))
-            .map_err(error::sql)
-    }
-
     /// All seat names recorded in this group, ordered alphabetically.
     pub fn names(&self) -> Result<Vec<String>, Error> {
         if !self.available {
@@ -259,6 +271,7 @@ impl GroupSeats<'_> {
             group_id: self.group_id,
             available: true,
             has_session_routing: true,
+            has_seat_prior_seen: true,
         }
         .by_session(session)
     }
@@ -282,25 +295,6 @@ impl GroupSeats<'_> {
         )
     }
 
-    /// Verify that `name` exists, is active (not retired) and matches `expected_generation`.
-    pub fn verify_generation(
-        &self,
-        name: &str,
-        expected_generation: u64,
-    ) -> Result<GroupSeatState, Error> {
-        verify_generation(self.conn, self.group_id, name, expected_generation)
-    }
-
-    /// Verify that `name` is active, matches `expected_generation` and is bound to `session`.
-    pub fn verify_occupant(
-        &self,
-        name: &str,
-        expected_generation: u64,
-        session: &SessionId,
-    ) -> Result<GroupSeatState, Error> {
-        verify_occupant(self.conn, self.group_id, name, expected_generation, session)
-    }
-
     /// Bind or rebind a seat in this group to an optional host session.
     ///
     /// Refuses retired seats and refuses to steal a session bound in another group. Idempotent
@@ -319,37 +313,6 @@ impl GroupSeats<'_> {
         at: i64,
     ) -> Result<SeatBindResult, Error> {
         bind_seat(self.conn, self.group_id, name, None, session, None, at)
-    }
-
-    /// Conditionally rebind or unbind an existing active seat only when its occupant generation
-    /// still equals `expected_generation`.
-    pub fn bind_if_generation(
-        &self,
-        name: &str,
-        expected_generation: u64,
-        session: Option<&SessionId>,
-    ) -> Result<SeatBindResult, Error> {
-        self.bind_if_generation_at(name, expected_generation, session, 0)
-    }
-
-    /// Conditionally rebind or unbind an existing active seat against `expected_generation` with
-    /// an explicit history timestamp.
-    pub fn bind_if_generation_at(
-        &self,
-        name: &str,
-        expected_generation: u64,
-        session: Option<&SessionId>,
-        at: i64,
-    ) -> Result<SeatBindResult, Error> {
-        bind_seat(
-            self.conn,
-            self.group_id,
-            name,
-            Some(expected_generation),
-            session,
-            None,
-            at,
-        )
     }
 
     /// Retire an active seat against `expected_generation`, clearing its indexed route, session,
@@ -392,6 +355,7 @@ impl GroupSeats<'_> {
             None,
             current.session_id.as_ref().map(SessionId::as_str),
             now,
+            current.seen,
         )?;
         Ok(GroupSeatState {
             generation: next_gen,
@@ -402,6 +366,23 @@ impl GroupSeats<'_> {
             retired_at: Some(now),
             ..current
         })
+    }
+
+    /// Release a seat's session at `expected_generation` and keep the seat and its history.
+    pub fn leave(
+        &self,
+        name: &str,
+        expected_generation: u64,
+        now: i64,
+    ) -> Result<GroupSeatState, Error> {
+        let _ = verify_generation(self.conn, self.group_id, name, expected_generation)?;
+        unbind_seat_in_group(
+            self.conn,
+            self.group_id,
+            name,
+            SeatHistoryEvent::Unbind,
+            now,
+        )
     }
 
     /// Permanently retire a planned seat that has never joined, recording generation 1 with
@@ -436,6 +417,7 @@ impl GroupSeats<'_> {
             None,
             None,
             now,
+            0,
         )?;
         Ok(GroupSeatState {
             group_id: self.group_id.clone(),
@@ -448,35 +430,6 @@ impl GroupSeats<'_> {
             wake_requested: false,
             retired_at: Some(now),
         })
-    }
-
-    /// Record a hook lifecycle event only for a session currently bound inside this group.
-    pub fn mark_hook(
-        &self,
-        session: &SessionId,
-        provider: HookProvider,
-        busy: bool,
-    ) -> Result<bool, Error> {
-        self.conn
-            .execute(
-                "UPDATE group_seat
-                    SET hook_provider = ?3,
-                        hook_busy = ?4,
-                        wake_requested = CASE
-                            WHEN hook_provider = ?3 AND hook_busy = 0 AND ?4 = 0
-                            THEN wake_requested
-                            ELSE 0
-                        END
-                  WHERE group_id = ?1 AND session_id = ?2 AND retired_at IS NULL",
-                params![
-                    self.group_id.as_str(),
-                    session.as_str(),
-                    provider_wire(provider),
-                    busy,
-                ],
-            )
-            .map(|affected| affected == 1)
-            .map_err(error::sql)
     }
 
     /// Record a hook lifecycle event only when `(name, expected_generation, session)` still holds
@@ -539,20 +492,6 @@ impl GroupSeats<'_> {
         Ok(())
     }
 
-    /// Reserve one Codex wake in this group if the observed binding is still current and idle.
-    pub fn claim_codex_wake(&self, name: &str, session: &SessionId) -> Result<bool, Error> {
-        self.conn
-            .execute(
-                "UPDATE group_seat SET wake_requested = 1
-                  WHERE group_id = ?1 AND name = ?2 AND session_id = ?3
-                    AND retired_at IS NULL AND hook_provider = 'codex'
-                    AND hook_busy = 0 AND wake_requested = 0",
-                params![self.group_id.as_str(), name, session.as_str()],
-            )
-            .map(|affected| affected == 1)
-            .map_err(error::sql)
-    }
-
     /// Reserve one Codex wake only when `(name, expected_generation, session)` is still current.
     pub fn claim_codex_wake_for_generation(
         &self,
@@ -588,44 +527,6 @@ impl GroupSeats<'_> {
                 params![self.group_id.as_str(), name, now],
             )
             .map(|affected| affected == 1)
-            .map_err(error::sql)
-    }
-
-    /// Refresh presence only when `name` is still at `expected_generation`.
-    pub fn touch_for_generation(
-        &self,
-        name: &str,
-        expected_generation: u64,
-        now: i64,
-    ) -> Result<(), Error> {
-        let _ = verify_generation(self.conn, self.group_id, name, expected_generation)?;
-        self.conn
-            .execute(
-                "UPDATE group_seat SET seen = ?4
-                  WHERE group_id = ?1 AND name = ?2 AND generation = ?3
-                    AND retired_at IS NULL",
-                params![
-                    self.group_id.as_str(),
-                    name,
-                    generation_to_sql(expected_generation)?,
-                    now,
-                ],
-            )
-            .map_err(error::sql)?;
-        Ok(())
-    }
-
-    /// Refresh the active seat bound to `session` inside this group and return its name.
-    pub fn touch_session(&self, session: &SessionId, now: i64) -> Result<Option<String>, Error> {
-        self.conn
-            .query_row(
-                "UPDATE group_seat SET seen = ?3
-                  WHERE group_id = ?1 AND session_id = ?2 AND retired_at IS NULL
-                  RETURNING name",
-                params![self.group_id.as_str(), session.as_str(), now],
-                |row| row.get(0),
-            )
-            .optional()
             .map_err(error::sql)
     }
 
@@ -676,6 +577,7 @@ impl GroupSeats<'_> {
             group_id: self.group_id,
             available: true,
             has_session_routing: true,
+            has_seat_prior_seen: true,
         }
         .mailboxes()
     }
@@ -752,6 +654,7 @@ impl GroupSeats<'_> {
             group_id: self.group_id,
             available: true,
             has_session_routing: true,
+            has_seat_prior_seen: true,
         }
         .names()
     }
@@ -899,14 +802,14 @@ pub(super) fn release_sessions_on_close(
 ) -> Result<(), Error> {
     let mut stmt = conn
         .prepare(
-            "SELECT name, generation, session_id FROM group_seat
+            "SELECT name, generation, session_id, seen FROM group_seat
               WHERE group_id = ?1 AND session_id IS NOT NULL
               ORDER BY name ASC",
         )
         .map_err(error::sql)?;
-    let bound: Vec<(String, i64, String)> = stmt
+    let bound: Vec<(String, i64, String, i64)> = stmt
         .query_map([group_id.as_str()], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
         })
         .map_err(error::sql)?
         .collect::<Result<_, _>>()
@@ -927,7 +830,7 @@ pub(super) fn release_sessions_on_close(
     )
     .map_err(error::sql)?;
 
-    for (name, raw_gen, prior_session) in bound {
+    for (name, raw_gen, prior_session, prior_seen) in bound {
         let current_gen = u64::try_from(raw_gen)
             .ok()
             .filter(|value| *value >= 1)
@@ -953,6 +856,7 @@ pub(super) fn release_sessions_on_close(
             None,
             Some(&prior_session),
             at,
+            prior_seen,
         )?;
     }
     Ok(())
@@ -971,13 +875,17 @@ pub(super) fn load_seat(
     raw.map(validate_raw_seat).transpose()
 }
 
-pub(super) fn verify_generation(
-    conn: &Connection,
-    group_id: &GroupId,
+/// Refuse a missing, retired or stale occupant from a seat the caller already read.
+///
+/// `name` is the requested seat and is the name on the refusal. `None` means the seat was not
+/// found. This does not read the database, so a snapshot with no seat tables and a connection
+/// read share one check.
+pub(crate) fn verify_loaded_generation(
+    seat: Option<GroupSeatState>,
     name: &str,
     expected_generation: u64,
 ) -> Result<GroupSeatState, Error> {
-    let Some(seat) = load_seat(conn, group_id, name)? else {
+    let Some(seat) = seat else {
         return Err(Failure::SeatNotFound(name.to_owned()).into());
     };
     if seat.retired_at.is_some() {
@@ -992,6 +900,15 @@ pub(super) fn verify_generation(
         .into());
     }
     Ok(seat)
+}
+
+pub(super) fn verify_generation(
+    conn: &Connection,
+    group_id: &GroupId,
+    name: &str,
+    expected_generation: u64,
+) -> Result<GroupSeatState, Error> {
+    verify_loaded_generation(load_seat(conn, group_id, name)?, name, expected_generation)
 }
 
 pub(super) fn verify_occupant(
@@ -1073,7 +990,7 @@ pub(super) fn bind_seat(
         for (holder_group, holder_seat) in holders {
             if holder_group != group_id.as_str() {
                 return Err(Failure::CrossGroupConflict(
-                    "session is already bound to another group; use an explicit cross-group transfer",
+                    "session already holds a seat in another group; if that seat is not on its roster, give it up first with `formation mail leave`",
                 )
                 .into());
             }
@@ -1107,6 +1024,7 @@ pub(super) fn bind_seat(
                 session_str,
                 None,
                 at,
+                0,
             )?;
         }
         Some(current) => {
@@ -1120,7 +1038,8 @@ pub(super) fn bind_seat(
                             session_id = ?4,
                             hook_provider = NULL,
                             hook_busy = NULL,
-                            wake_requested = 0
+                            wake_requested = 0,
+                            seen = 0
                       WHERE group_id = ?1 AND name = ?2",
                     params![
                         group_id.as_str(),
@@ -1148,6 +1067,7 @@ pub(super) fn bind_seat(
                     session_str,
                     prior.as_deref(),
                     at,
+                    current.seen,
                 )?;
             }
         }
@@ -1184,7 +1104,8 @@ pub(super) fn unbind_seat_in_group(
                 session_id = NULL,
                 hook_provider = NULL,
                 hook_busy = NULL,
-                wake_requested = 0
+                wake_requested = 0,
+                seen = 0
           WHERE group_id = ?1 AND name = ?2",
         params![group_id.as_str(), name, generation_to_sql(next_gen)?],
     )
@@ -1199,10 +1120,12 @@ pub(super) fn unbind_seat_in_group(
         None,
         current.session_id.as_ref().map(SessionId::as_str),
         at,
+        current.seen,
     )?;
     Ok(GroupSeatState {
         generation: next_gen,
         session_id: None,
+        seen: 0,
         hook_provider: None,
         hook_busy: None,
         wake_requested: false,
@@ -1252,11 +1175,12 @@ fn insert_history(
     session_id: Option<&str>,
     replaced_session_id: Option<&str>,
     at: i64,
+    prior_seen: i64,
 ) -> Result<(), Error> {
     conn.execute(
         "INSERT INTO group_seat_history (
-            group_id, seat, generation, event, session_id, replaced_session_id, at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            group_id, seat, generation, event, session_id, replaced_session_id, at, prior_seen
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
             group_id.as_str(),
             seat,
@@ -1265,6 +1189,7 @@ fn insert_history(
             session_id,
             replaced_session_id,
             at,
+            prior_seen.max(0),
         ],
     )
     .map_err(error::sql)?;

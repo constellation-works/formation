@@ -13,6 +13,7 @@ use formation_store::contract::{NewRule, RuleLifetime, RuleOrigin};
 use serde_json::{Value, json};
 use std::process::Output;
 use std::time::Duration;
+use unicode_width::UnicodeWidthStr;
 
 use support::SpawnedChild;
 use support::staffed;
@@ -921,6 +922,160 @@ fn named_seats_are_checked_against_the_roster_only_on_load() {
     assert!(reloaded.status.success());
     let result: Value = serde_json::from_slice(&reloaded.stdout).unwrap();
     assert_eq!(result["unchanged"], true);
+}
+
+#[cfg(unix)]
+#[test]
+fn rules_a_seat_loaded_are_listed_as_relayed_and_the_generals_own_are_not() {
+    let (root, group) = setup_group();
+    let list = ["rule", "list", "--group", &group, "--relayed"];
+    assert!(house_load(&root, &group, &catalog_v2()).status.success());
+
+    let all = ok_json(&root, &["rule", "list", "--group", &group, "--json"]);
+    let relayed = ok_json(&root, &[&list[..], &["--json"]].concat());
+    assert!(!relayed["rules"].as_array().unwrap().is_empty());
+    assert_eq!(relayed["rules"], all["rules"]);
+    assert_eq!(relayed["rules"][0]["relayed_by"], "0-colonel");
+    let id = relayed["rules"][0]["id"].as_str().unwrap();
+    let shown = ok_text(&root, &["rule", "show", id, "--group", &group]);
+    assert!(
+        shown.contains("general, relayed by 0-colonel at "),
+        "{shown}"
+    );
+    // Every list names the seat, whether or not it is narrowed to relayed rules.
+    for args in [
+        &list[..],
+        &list[..4],
+        &["rule", "list", "--group", &group, "--seat", "orbit-lt"],
+    ] {
+        let text = ok_text(&root, args);
+        assert!(
+            text.lines()
+                .all(|line| line.ends_with("house, relayed by 0-colonel")),
+            "{args:?}: {text}"
+        );
+    }
+    let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
+    cmd.env("FORMATION_HOME", home(&root)).args(&list[..4]);
+    let heading = support::on_terminal(cmd).stderr;
+    assert!(heading.contains(", relayed by 0-colonel"), "{heading}");
+
+    // The general loads another catalog from a terminal: those rules are his own.
+    let mut own = catalog_v2();
+    let dropped = own["rules"].as_array_mut().unwrap().pop().unwrap();
+    for rule in own["rules"].as_array_mut().unwrap() {
+        rule["source"] = json!("the general's file");
+    }
+    let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
+    cmd.env("FORMATION_HOME", home(&root))
+        .args(["house", "load", "--group", &group]);
+    let loaded =
+        support::on_terminal_with_input(cmd, root.path(), &serde_json::to_vec(&own).unwrap());
+    assert!(loaded.status.success(), "{}", loaded.stderr);
+    let relayed = ok_json(&root, &[&list[..], &["--json"]].concat());
+    assert_eq!(relayed["rules"], json!([]));
+    let shown = ok_text(&root, &["rule", "show", id, "--group", &group]);
+    assert!(shown.contains("general at "), "{shown}");
+    assert!(!shown.contains("relayed"), "{shown}");
+    let retired = ok_json(&root, &[&list[..], &["--retired", "--json"]].concat());
+    assert_eq!(retired["rules"].as_array().unwrap().len(), 1, "{retired}");
+    assert_eq!(retired["rules"][0]["id"], dropped["id"]);
+    assert_eq!(retired["rules"][0]["relayed_by"], "0-colonel");
+    assert_eq!(retired["rules"][0]["retired_by"], "general");
+    assert_eq!(retired["rules"][0]["retirement_relayed_by"], Value::Null);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_seat_loading_a_catalog_over_the_generals_rules_appears_under_relayed_retired() {
+    let (root, group) = setup_group();
+    let list = ["rule", "list", "--group", &group, "--relayed"];
+
+    let mut own = catalog_v2();
+    let rule_count = own["rules"].as_array().unwrap().len();
+    let first_id = own["rules"][0]["id"].as_str().unwrap().to_owned();
+    let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
+    cmd.env("FORMATION_HOME", home(&root))
+        .args(["house", "load", "--group", &group]);
+    let loaded =
+        support::on_terminal_with_input(cmd, root.path(), &serde_json::to_vec(&own).unwrap());
+    assert!(loaded.status.success(), "{}", loaded.stderr);
+
+    assert_eq!(
+        ok_json(&root, &[&list[..], &["--json"]].concat())["rules"],
+        json!([])
+    );
+    assert_eq!(
+        ok_json(&root, &[&list[..], &["--retired", "--json"]].concat())["rules"],
+        json!([])
+    );
+
+    // The colonel loads a catalog with no rules, retiring every rule the general loaded.
+    own["rules"] = json!([]);
+    assert!(house_load(&root, &group, &own).status.success());
+
+    let active = ok_json(&root, &[&list[..], &["--json"]].concat());
+    assert_eq!(active["retired"], false);
+    assert_eq!(active["rules"], json!([]));
+
+    let retired = ok_json(&root, &[&list[..], &["--retired", "--json"]].concat());
+    assert_eq!(retired["retired"], true);
+    let retired_rules = retired["rules"].as_array().unwrap();
+    assert_eq!(retired_rules.len(), rule_count, "{retired}");
+    for rule in retired_rules {
+        assert_eq!(rule["entered_by"], "general", "{rule}");
+        assert_eq!(rule["relayed_by"], Value::Null, "{rule}");
+        assert_eq!(rule["retired_by"], "0-colonel", "{rule}");
+        assert_eq!(rule["retirement_relayed_by"], "0-colonel", "{rule}");
+    }
+
+    let piped = ok_text(&root, &[&list[..], &["--retired"]].concat());
+    assert_eq!(piped.lines().count(), rule_count, "{piped}");
+    assert!(
+        piped
+            .lines()
+            .all(|line| line.ends_with("house, retirement relayed by 0-colonel")),
+        "{piped}"
+    );
+
+    let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
+    cmd.env("FORMATION_HOME", home(&root))
+        .args([&list[..], &["--retired"]].concat());
+    let heading = support::on_terminal(cmd).stderr;
+    assert!(
+        heading.contains("retirement relayed by 0-colonel"),
+        "{heading}"
+    );
+    assert!(!heading.contains(", relayed by "), "{heading}");
+
+    let shown = ok_text(&root, &["rule", "show", &first_id, "--group", &group]);
+    assert!(shown.contains("entered      general at "), "{shown}");
+    assert!(
+        shown.contains("retired      general, relayed by 0-colonel at "),
+        "{shown}"
+    );
+
+    // Loading a replacement rule puts the new rule in `--relayed` and keeps the retirements in
+    // `--relayed --retired`.
+    own["rules"] = json!([
+        {
+            "id": "seat-replacement",
+            "to": ["colonel"],
+            "about": ["drain"],
+            "rule": "Check with the general before starting a drain.",
+            "source": "colonel chat 2026-12-28"
+        }
+    ]);
+    assert!(house_load(&root, &group, &own).status.success());
+
+    let active = ok_json(&root, &[&list[..], &["--json"]].concat());
+    assert_eq!(active["rules"].as_array().unwrap().len(), 1, "{active}");
+    assert_eq!(active["rules"][0]["id"], "seat-replacement");
+    assert_eq!(active["rules"][0]["relayed_by"], "0-colonel");
+    assert_eq!(active["rules"][0]["retirement_relayed_by"], Value::Null);
+
+    let retired = ok_json(&root, &[&list[..], &["--retired", "--json"]].concat());
+    assert_eq!(retired["rules"].as_array().unwrap().len(), rule_count);
 }
 
 #[test]
@@ -1839,7 +1994,7 @@ A rule's source and date: formation rule show <id>
         assert!(
             shown
                 .lines()
-                .all(|line| line.chars().count() <= columns.into()),
+                .all(|line| UnicodeWidthStr::width(line) <= columns.into()),
             "{shown}"
         );
         // A narrow page breaks words across lines, so the rule is compared without its spaces.
@@ -1849,6 +2004,24 @@ A rule's source and date: formation rule show <id>
             )),
             "{shown}"
         );
+    }
+
+    // A double-width glyph takes two columns, so on a two-column page it must still stand whole
+    // on a line of its own, with no indent left to push it past the edge.
+    let wide = page_group(&[PageRule {
+        id: "wide",
+        text: "界界界 界",
+        ..PAGE_RULE
+    }]);
+    for columns in [2, 3, 6] {
+        let shown = page(&wide, &[], columns).stdout;
+        assert!(
+            shown
+                .lines()
+                .all(|line| UnicodeWidthStr::width(line) <= columns.into()),
+            "{shown}"
+        );
+        assert!(unspaced(&shown).contains("界界界界"), "{shown}");
     }
 
     let retired = page(&root, &["--retired"], 80);

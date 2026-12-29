@@ -16,16 +16,20 @@ pub(super) struct List {
     /// Show only decisions made by this seat.
     #[arg(long, value_name = "SEAT")]
     settled_by: Option<String>,
-    /// From this RFC 3339 time, by activity, or by ruling with --settled-by.
+    /// Show only answers and reopens of the general that a seat recorded.
+    #[arg(long, conflicts_with = "settled_by")]
+    relayed: bool,
+    /// RFC 3339 time: by ruling, or by reopen with --relayed, else activity.
     #[arg(long, value_name = "TIME")]
     since: Option<String>,
 }
 
-pub(super) fn run(env: &Env, args: List, format: output::RequestFormat) -> ExitCode {
+pub(super) fn run(env: &Env, args: List, mode: output::Mode) -> ExitCode {
     let cmd = Command::List(Filter {
         waiting: args.waiting,
         settled_by: args.settled_by,
+        relayed: args.relayed,
         since: args.since,
     });
-    request::exec(env, cmd, |result| output::request(result, format))
+    request::exec(env, cmd, |result| output::request(result, mode))
 }

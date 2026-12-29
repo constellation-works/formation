@@ -2,7 +2,7 @@
 title: Design Doc Conventions
 owner: claude
 created_date: 2026-11-24
-updated_date: 2026-12-21
+updated_date: 2026-12-27
 status: Accepted
 type: design
 summary: How feature design docs under docs/design are laid out, named and tracked.
@@ -77,10 +77,11 @@ section listing cited public issues or pull requests as plain text, with a
 verb phrase describing what each did. Use a placeholder when no public
 reference exists.
 
-The scaffolds carry `YYYY-MM-DD` placeholders in `created_date` and
-`updated_date`. When you copy one, replace both with the date the document
-is created. On later content edits, change only `updated_date` and leave
-`created_date` as written.
+The scaffolds carry `YYYY-MM-DD` placeholders in `created_date`,
+`updated_date` and `last_validated`. When you copy one, replace the first two
+with the date the document is created. Set `last_validated` to the date you
+checked the document against the code, or remove it if you have not. On later
+content edits, change `updated_date` and leave `created_date` as written.
 
 ## 3. What earns a decision entry
 

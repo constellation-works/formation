@@ -46,12 +46,13 @@ help:
 	@echo "  make test             All tests (nextest when installed, else cargo test) + doctests"
 	@echo "  make goldens          Compare --help and output goldens with the built binary"
 	@echo "  make goldens UPDATE=1 Regenerate goldens after an intended surface change"
-	@echo "  make standards-check  Run the vendored standards check (docs/standards/check.sh)"
+	@echo "  make structure        Source-only layering, guard and singular-name checks (STD-12 R1)"
+	@echo "  make standards-check  Vendored standards and shared Rust layout checks (sh docs/standards/check.sh)"
 	@echo "  make feature-board    Regenerate the design feature board"
 	@echo "  make docs-index       Regenerate docs/INDEX.md from document summaries"
 	@echo "  make ci               Everything above; what CI runs"
 	@echo "  make update-plugins   Install Formation and refresh its Claude, Codex, and Antigravity plugins; reports Codex hook trust"
-	@echo "  make cleanup-branches  List every worktree and local branch except the primary and invoking checkouts, main, agent-main and their checked-out branches; CONFIRM=1 force-removes them; do not run on a host where an Orbit drain is in progress (DESTRUCTIVE)"
+	@echo "  make cleanup-branches  List every worktree and local branch except the primary and invoking checkouts, main, agent-main and their checked-out branches; CONFIRM=1 saves uncommitted and ignored files, build output excepted, and force-removes them; do not run on a host where an Orbit drain is in progress (DESTRUCTIVE)"
 	@echo "  make build | fmt | install | clean"
 
 build:
@@ -69,7 +70,8 @@ fmt-check:
 
 # Source-only structure checks: dependency direction (STD-02 R1-R6), unit-test
 # module reachability (STD-02 R19), terminal/stream ownership (STD-01 R17),
-# and the source style rustfmt cannot check (STD-12 R12, R13, R16, R19, R21, R22, R26, R27).
+# and singular Rust names (STD-12 R1). Repository Rust layout runs once via
+# standards-check (sh docs/standards/check.sh).
 structure:
 	python3 -I .github/test_ci_docs.py
 	python3 -I scripts/test-report-codex-hook-trust.py
@@ -83,12 +85,12 @@ structure:
 	bash scripts/test-release.sh
 	./scripts/check-architecture-map.sh
 	./scripts/check-dependency-direction.sh
+	bash scripts/test-check-dependency-direction.sh
 	./scripts/check-test-modules.sh
 	./scripts/check-test-processes.sh
 	bash scripts/test-check-test-processes.sh
 	./scripts/check-terminal-guard.sh
 	python3 -I scripts/test-check-source-style.py
-	./scripts/check-source-style.sh
 	python3 -I scripts/check-source-style.py names
 	sh scripts/check-private-task-ids.sh
 
@@ -195,11 +197,15 @@ standards-check:
 # that needs no build (STD-04 R12). Goldens need the binary, so they are
 # their own target. Handoff still needs `make ci` (see docs/development.md).
 docs-check:
+	python3 -B -I scripts/test-check-doc-frontmatter.py
+	python3 -B scripts/check-doc-frontmatter.py
 	python3 -B scripts/check-readme.py
 	python3 -B scripts/check-skill.py
 	python3 -B scripts/check-request-routing-docs.py
 	python3 -B -I scripts/test-check-usage-contracts.py
 	python3 -B scripts/check-usage-contracts.py
+	python3 -B -I scripts/test-check-doc-prose.py
+	python3 -B scripts/check-doc-prose.py
 	python3 -B scripts/generate-feature-board.py --check
 	python3 -B scripts/generate-docs-index.py --check
 

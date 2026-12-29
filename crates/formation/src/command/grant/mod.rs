@@ -8,6 +8,7 @@ mod withhold;
 
 use clap::{Args, Subcommand};
 use formation_core::Env;
+use formation_core::app::grant;
 use std::process::ExitCode;
 
 use crate::command::common::contract::{self, GlobalOptions};
@@ -45,16 +46,23 @@ pub(crate) fn run(
         Action::Check(value) => value.json,
     };
     let mode = output::resolve_mode(json);
-    let target = match contract::resolve_target(&env, global, mode) {
-        Ok(target) => target,
+    let env = match contract::scope_env(env, global, args.as_seat, mode) {
+        Ok(env) => env,
         Err(code) => return code,
     };
-    let env = env.with_mail_options(target, args.as_seat);
     match args.action {
-        Action::Add(args) => add::run(&env, args, queue),
-        Action::Withhold(args) => withhold::run(&env, args, queue),
-        Action::Revoke(args) => revoke::run(&env, args, queue),
-        Action::List(args) => list::run(&env, args),
-        Action::Check(args) => check::run(&env, args),
+        Action::Add(args) => add::run(&env, args, queue, mode),
+        Action::Withhold(args) => withhold::run(&env, args, queue, mode),
+        Action::Revoke(args) => revoke::run(&env, args, queue, mode),
+        Action::List(args) => list::run(&env, args, mode),
+        Action::Check(args) => check::run(&env, args, mode),
     }
+}
+
+/// Run `cmd` and print its write result or refusal.
+fn exec_write(env: &Env, cmd: grant::Command<'_>, mode: output::Mode) -> ExitCode {
+    grant::exec(env, cmd, |result| match result {
+        Ok(out) => output::grant_write(&out, mode),
+        Err(error) => output::refusal(&error, mode),
+    })
 }

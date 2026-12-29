@@ -3,8 +3,8 @@ Validate and load the house catalog of grants, classes, subjects and rules
 Usage: formation house [OPTIONS] <COMMAND>
 
 Commands:
-  load   Load the house catalog from standard input, replacing the group's house entries together
   check  Validate a version 1, 2 or 3 house catalog on stdin offline (maximum 256 KiB)
+  load   Load the house catalog from standard input, replacing the group's house entries together
   help   Print this message or the help of the given subcommand(s)
 
 Options:

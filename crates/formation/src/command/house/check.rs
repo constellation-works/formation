@@ -33,9 +33,13 @@ pub(super) fn run(env: &Env, args: Check) -> ExitCode {
             |result| match result {
                 Ok(grant::Outcome::CheckedHouse(checked)) => output::house_check(&checked, mode),
                 Ok(out) => output::grant_write(&out, mode),
-                Err(error) => output::grant_refusal(&error, mode),
+                Err(error) => output::refusal(&error, mode),
             },
         ),
-        Err(error) => output::house_input_failure(&error.into_io(MAX_BYTES, "house catalog"), mode),
+        Err(error) => output::input_failure(
+            "house_input",
+            &error.into_io(MAX_BYTES, "house catalog"),
+            mode,
+        ),
     }
 }

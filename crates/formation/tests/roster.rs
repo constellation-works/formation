@@ -73,7 +73,7 @@ impl Home {
     fn ok(&self, session: Option<&str>, args: &[&str], input: &[u8]) -> Value {
         let out = self.run(session, args, input);
         assert!(out.status.success(), "{args:?}: {out:?}");
-        assert!(out.stderr.is_empty(), "{args:?}: {out:?}");
+        support::hook::assert_diagnostics(&out, args, session.is_some());
         serde_json::from_slice(&out.stdout).unwrap()
     }
 
@@ -932,6 +932,78 @@ fn live_brief_prefix_budget_partial_updates_authority_and_retirement_guards() {
         b"",
         "seat_retired",
     );
+}
+
+/// A retired seat cannot join again, so no refusal for one may offer `mail join`.
+#[test]
+fn a_retired_seat_named_with_as_is_told_it_is_retired_and_not_to_join() {
+    let home = Home::new();
+    home.open("g-23", "att-23");
+    home.join("g-23", "orbit-sgt-1", "sess-sgt");
+    home.ok(
+        None,
+        &[
+            "roster",
+            "retire",
+            "orbit-sgt-1",
+            "--confirm",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    let retired = "seat `orbit-sgt-1` is retired in group `g-23` and cannot join again; \
+                   `formation roster list --group g-23 --active true` lists the active seats";
+    let refused = |args: &[&str], code: &str| {
+        let mut args = args.to_vec();
+        args.extend(["--group", "g-23", "--as", "orbit-sgt-1"]);
+        // `watch check` takes its probe last, after `--`.
+        if args.starts_with(&["watch", "check"]) {
+            args.extend(["--", "true"]);
+        }
+        let out = home.run(None, &args, b"");
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {out:?}");
+        assert!(out.stdout.is_empty(), "{args:?}: {out:?}");
+        let error: Value =
+            serde_json::from_slice(&out.stderr).unwrap_or_else(|_| panic!("{args:?}: {out:?}"));
+        assert_eq!(error, json!({ "code": code, "error": retired }), "{args:?}");
+    };
+
+    for args in [
+        &["mail", "send", "0-colonel", "--id", "m-1", "--body", "hi"][..],
+        &["mail", "inbox"],
+        &["mail", "ack", "1"],
+        &["mail", "who"],
+        &["mail", "sent"],
+        &["watch", "check"],
+        &["watch", "resume", "probe"],
+        &["request", "pass", "request-1", "--json"],
+    ] {
+        refused(args, "unknown_seat");
+    }
+    // `roster retire` keeps the roster row, which the grant refusal codes as `seat_required`.
+    let grant = ["grant", "revoke", "1", "--json"];
+    refused(&grant, "seat_required");
+
+    // The seats the remedy points to leave the retired one out.
+    let active = home.ok(
+        None,
+        &[
+            "roster", "list", "--group", "g-23", "--active", "true", "--json",
+        ],
+        b"",
+    );
+    assert!(!seat_ids(&active).contains(&"orbit-sgt-1"), "{active}");
+
+    // A retired seat that has also left the roster keeps the grant code for an unrostered one.
+    let store = HomeStore::open(&home.path()).unwrap();
+    store
+        .write_group(&GroupId::try_new("g-23").unwrap(), |tx| {
+            tx.roster().remove_seat("orbit-sgt-1")
+        })
+        .unwrap();
+    refused(&grant, "unknown_seat");
 }
 
 #[test]

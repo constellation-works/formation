@@ -1,10 +1,13 @@
-//! Owns the shared execution context for offline and room commands and may import
-//! composition, formation-store, cw-base, time and tracing.
+//! Owns the shared execution context, mailbox presence and the legacy-target
+//! write refusal and may import composition, formation-store, cw-base, time,
+//! tracing and serde.
 
 mod audit;
 mod envelope;
 mod exec;
-mod presence;
+mod legacy;
+mod occupant;
+pub(crate) mod presence;
 #[cfg(test)]
 mod tests;
 
@@ -13,6 +16,8 @@ use crate::composition::{HomeGroupContext, HomeHookContext, HomeJoinContext, Mai
 pub(crate) use audit::{AuditAction, AuditCaller, record_delivery, record_group_transaction};
 pub(crate) use envelope::reserve_envelope_id;
 pub(crate) use exec::{App, RoomAccess, exec};
+pub(crate) use legacy::legacy_read_only;
+pub(crate) use occupant::{holds_session, retired_seat_refusal};
 pub(crate) use presence::held;
 
 /// Resolved legacy room or versioned per-home group target for a contextual command.
@@ -64,4 +69,20 @@ impl Ctx<'_> {
             std::io::Error::other("mail context unavailable"),
         ))
     }
+}
+
+/// Control characters (C0, DEL, C1), line and paragraph separators, and bidirectional
+/// formatting marks.
+pub(crate) fn hidden(ch: char) -> bool {
+    ch.is_control()
+        || matches!(
+            ch,
+            '\u{2028}'
+                | '\u{2029}'
+                | '\u{061c}'
+                | '\u{200e}'
+                | '\u{200f}'
+                | '\u{202a}'..='\u{202e}'
+                | '\u{2066}'..='\u{2069}'
+        )
 }

@@ -2,7 +2,7 @@
 title: Formation — Platoon command decisions
 owner: codex
 created_date: 2026-12-19
-updated_date: 2026-12-22
+updated_date: 2026-12-28
 status: Accepted
 feature: platoon-command
 doc_role: decisions
@@ -296,6 +296,31 @@ Closed legacy groups stay readable. The operator approved this on 2026-12-21.
   2026-12-21 that Formation has one command line and no version switch.
 - Cost: a session still working from the old skill text gets a usage error for the
   flag until it reloads the skill. Installed hooks never pass it and keep working.
+
+## Warn before changing the default for unit list
+
+**Recorded:** 2026-12-28
+
+### Context
+
+Scripts can read definitions offline from `unit list --json`. A group query
+also returns `units`, but each row describes an instance. A script looking up
+`units[].name` could silently lose every name. Changing the default breaks the
+public contract under STD-01@7 §R10 and §R35. The legacy room waiver covers
+only the retirement list.
+
+### Decision
+
+Publish `unit kinds` for definitions first. For one release, keep bare
+`unit list` compatible on stdout and warn on stderr with both explicit commands.
+Keep `unit list --deployed` for group instances. Changing the default requires
+a separate go from the general after the warning release.
+
+### Consequences
+
+Callers that require empty stderr should switch to `unit kinds` as soon as
+they upgrade. Clients spanning releases can keep using `unit list --deployed`
+for instances. The meaning of `unit show` stays the same.
 
 ## Task References
 

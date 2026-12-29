@@ -11,9 +11,9 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use super::input;
 use crate::command::common::contract::{self, GlobalOptions};
 use crate::command::common::host::{Host, HostFence};
-use crate::command::common::stdin;
 use crate::output;
 
 /// Largest platoon plan read from stdin.
@@ -517,12 +517,13 @@ fn handoff(env: &Env, global: &GlobalOptions, args: Handoff) -> ExitCode {
     }
     let submission = match args.revision {
         Some(revision) => {
-            let body = stdin::read_bounded(MAX_HANDOFF_BYTES)
-                .map_err(|error| error.into_io(MAX_HANDOFF_BYTES, "handoff report"))
-                .and_then(|bytes| String::from_utf8(bytes).map_err(std::io::Error::other));
-            let body = match body {
+            let bytes = match input::read_input(MAX_HANDOFF_BYTES, "handoff report", mode) {
+                Ok(bytes) => bytes,
+                Err(code) => return code,
+            };
+            let body = match String::from_utf8(bytes).map_err(std::io::Error::other) {
                 Ok(body) => body,
-                Err(error) => return output::roster_input_failure(&error, mode),
+                Err(error) => return output::input_failure("roster_input", &error, mode),
             };
             Some(HandoffSubmission {
                 revision,
@@ -555,11 +556,7 @@ fn with_plan(
     mode: output::Mode,
     command: impl FnOnce(Vec<u8>) -> Command,
 ) -> Result<Command, ExitCode> {
-    stdin::read_bounded(MAX_PLAN_BYTES)
-        .map(command)
-        .map_err(|error| {
-            output::roster_input_failure(&error.into_io(MAX_PLAN_BYTES, "platoon plan"), mode)
-        })
+    input::read_input(MAX_PLAN_BYTES, "platoon plan", mode).map(command)
 }
 
 /// The one explicit group a write names, as GROUP or --group.
@@ -586,7 +583,7 @@ fn target(
 
 fn show(env: &Env, global: &GlobalOptions, args: Show) -> ExitCode {
     let mode = output::resolve_mode(args.json);
-    let target = if let Some(group_pos) = args.group_pos {
+    let env = if let Some(group_pos) = args.group_pos {
         if global.group.is_some() {
             return output::contract_usage_error(
                 "group_selector_conflict",
@@ -594,13 +591,12 @@ fn show(env: &Env, global: &GlobalOptions, args: Show) -> ExitCode {
                 mode,
             );
         }
-        Some(group_pos)
+        env.clone().with_mail_options(Some(group_pos), None)
     } else {
-        match contract::resolve_target(env, global, mode) {
-            Ok(target) => target,
+        match contract::scope_env(env.clone(), global, None, mode) {
+            Ok(env) => env,
             Err(code) => return code,
         }
     };
-    let env = env.clone().with_mail_options(target, None);
     exec(&env, Command::ShowGroup, mode)
 }

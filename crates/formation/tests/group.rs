@@ -293,7 +293,7 @@ impl Home {
     fn ok_as(&self, session: Option<&str>, args: &[&str], input: &[u8]) -> Value {
         let out = self.run_as(session, args, input);
         assert!(out.status.success(), "{args:?}: {out:?}");
-        assert!(out.stderr.is_empty(), "{args:?}: {out:?}");
+        support::hook::assert_diagnostics(&out, args, session.is_some());
         serde_json::from_slice(&out.stdout).unwrap()
     }
 
@@ -611,7 +611,7 @@ fn conflicting_ids_invalid_plans_and_stale_revisions_commit_nothing() {
     assert_eq!(opened["group"], "g-23");
     assert_eq!(opened["id_origin"], "scribe");
 
-    let refusals: [(&[&str], Vec<u8>, &str, i32); 8] = [
+    let refusals: [(&[&str], Vec<u8>, &str, i32); 9] = [
         (
             &[
                 "group",
@@ -686,6 +686,12 @@ fn conflicting_ids_invalid_plans_and_stale_revisions_commit_nothing() {
             "stale_group_revision",
             1,
         ),
+        (
+            &["group", "check"],
+            vec![b' '; 256 * 1024 + 1],
+            "roster_input",
+            1,
+        ),
     ];
     for (args, input, code, exit) in &refusals {
         let mut args = args.to_vec();
@@ -719,6 +725,7 @@ fn bulk_apply_previews_and_suspension_keeps_claims_while_blocking_assignments() 
     assert_eq!(home.show("g-23")["revision"], 1);
     assert_eq!(home.show("g-23")["seats"].as_array().unwrap().len(), 8);
 
+    let reason = r#"host isn't up at "work\stage""#;
     let suspended = home.ok(
         &[
             "group",
@@ -728,7 +735,7 @@ fn bulk_apply_previews_and_suspension_keeps_claims_while_blocking_assignments() 
             "1",
             "--suspend",
             "--reason",
-            "host upgrade",
+            reason,
             "--json",
         ],
         b"",
@@ -736,20 +743,16 @@ fn bulk_apply_previews_and_suspension_keeps_claims_while_blocking_assignments() 
     assert_eq!(suspended["status"], "suspended");
     assert_eq!(suspended["revision"], 2);
     assert_eq!(suspended["joined_seats"], 1);
-    home.refused(
-        &[
-            "group",
-            "apply",
-            "g-23",
-            "--revision",
-            "2",
-            "--confirm",
-            "--json",
-        ],
-        &reinforced(),
-        "group_state",
-    );
+    assert_eq!(suspended["suspended_reason"], reason);
     let held = home.show("g-23");
+    for confirm in [false, true] {
+        let mut args = vec!["group", "apply", "g-23", "--revision", "2", "--json"];
+        if confirm {
+            args.push("--confirm");
+        }
+        home.refused(&args, &reinforced(), "group_state");
+        assert_eq!(home.show("g-23"), held);
+    }
     let lieutenant = held["seats"]
         .as_array()
         .unwrap()
@@ -1076,7 +1079,8 @@ fn a_failed_first_read_creates_no_group_and_later_staffing_keeps_the_pinned_duti
 fn open_suspend_and_resume_create_no_group_folder_until_the_first_save() {
     let home = Home::new();
     home.open("opening-1", PLAN);
-    home.ok(
+    let reason = r#"host isn't up at "work\stage""#;
+    let suspended = home.run(
         &[
             "group",
             "update",
@@ -1084,10 +1088,19 @@ fn open_suspend_and_resume_create_no_group_folder_until_the_first_save() {
             "--revision",
             "1",
             "--suspend",
-            "--json",
+            "--reason",
+            reason,
         ],
         b"",
     );
+    assert!(suspended.status.success(), "{suspended:?}");
+    let suspended = String::from_utf8(suspended.stdout).unwrap();
+    assert!(suspended.contains(&format!(" ({reason});")), "{suspended}");
+    let shown = home.run(&["group", "show", "g-23"], b"");
+    assert!(shown.status.success(), "{shown:?}");
+    let shown = String::from_utf8(shown.stdout).unwrap();
+    assert!(shown.contains(&format!(" ({reason})")), "{shown}");
+    assert_eq!(home.show("g-23")["suspended_reason"], reason);
     home.ok(
         &[
             "group",
@@ -3365,7 +3378,8 @@ fn schema_9_pending_replacement_preserves_incumbent_and_recovers_conservatively(
         .unwrap();
 
     home.sql(
-        "DROP TABLE group_predecessor;
+        "ALTER TABLE group_seat_history DROP COLUMN prior_seen;
+         DROP TABLE group_predecessor;
          DROP TABLE group_handoff_archive;
          DROP TABLE group_handoff_draft;
          DROP TABLE group_import;
@@ -3409,7 +3423,7 @@ fn schema_9_pending_replacement_preserves_incumbent_and_recovers_conservatively(
     assert!(action.contains("--replace --generation 1"), "{action}");
     {
         let snapshot = HomeStore::open(&home.path()).unwrap().read().unwrap();
-        assert_eq!(snapshot.info().unwrap().schema_version, 16);
+        assert_eq!(snapshot.info().unwrap().schema_version, 17);
         let start = snapshot
             .group(&id)
             .unwrap()
@@ -3518,7 +3532,8 @@ fn schema_9_pending_replacement_preserves_incumbent_and_recovers_conservatively(
         "uncertain"
     );
     home2.sql(
-        "DROP TABLE group_predecessor;
+        "ALTER TABLE group_seat_history DROP COLUMN prior_seen;
+         DROP TABLE group_predecessor;
          DROP TABLE group_handoff_archive;
          DROP TABLE group_handoff_draft;
          DROP TABLE group_import;
@@ -3574,7 +3589,8 @@ fn a_home_that_ran_the_first_schema_10_step_still_protects_a_pending_replacement
     // The first schema-10 step added `replacing` without marking orbit-lt's older request.
     // formation-lt's replacement was recorded afterwards, with explicit intent.
     home.sql(
-        "DROP TABLE group_predecessor;
+        "ALTER TABLE group_seat_history DROP COLUMN prior_seen;
+         DROP TABLE group_predecessor;
          DROP TABLE group_handoff_archive;
          DROP TABLE group_handoff_draft;
          DROP TABLE group_import;
@@ -7673,6 +7689,27 @@ fn a_group_closes_on_the_closers_confirmation_and_hands_off_to_its_successor() {
         write_inventory(&path, &inventory(wrong));
         home.refused_as(Some(OPENING), &save_args, b"", "group_close_refused");
     }
+    for (field, value, reason) in [
+        ("reconciled", None, "missing field `reconciled`"),
+        (
+            "evidence",
+            Some(json!("none")),
+            "invalid type: string \"none\"",
+        ),
+        ("notes", Some(json!([])), "unknown field `notes`"),
+    ] {
+        let mut document = inventory(confirmed.clone());
+        let fields = document.as_object_mut().unwrap();
+        match value {
+            Some(value) => fields.insert(field.to_owned(), value),
+            None => fields.remove(field),
+        };
+        write_inventory(&path, &document);
+        let out = home.run_as(Some(OPENING), &save_args, b"");
+        assert_eq!(out.status.code(), Some(1), "{field}: {out:?}");
+        let error = String::from_utf8(out.stderr).unwrap().replace("\\\"", "\"");
+        assert!(error.contains(reason), "{field}: {error}");
+    }
     let save = |document: &Value| {
         write_inventory(&path, document);
         let saved = home.ok_as(Some(OPENING), &save_args, b"");
@@ -7807,6 +7844,21 @@ fn close_with_port(
     )
 }
 
+/// Close as [`close_with_port`] does, under a live fence for a later suspended revision.
+fn close_at_revision(home: &Home, inventory: &str, revision: u64) -> Result<Value, Value> {
+    let observation = json!({
+        "id": "close-fence", "owner": "external-owner", "group": "g-23",
+        "revision": revision, "active": true, "valid_until": i64::MAX, "active_writers": []
+    });
+    run_close_port(
+        home,
+        json!({
+            "inventory": inventory, "incomplete": null, "owner": "external-owner",
+            "observation": observation, "installed": "trusted",
+        }),
+    )
+}
+
 /// Close as [`close_with_port`] does, on a host with no checker installed.
 fn close_without_checker(
     home: &Home,
@@ -7877,6 +7929,7 @@ fn close_port_fixture_entry() {
                     std::io::Error::other("checker failed"),
                 ));
             }
+            let observed: Value = serde_json::from_slice(&self.1).unwrap();
             assert_eq!(
                 args,
                 [
@@ -7884,7 +7937,7 @@ fn close_port_fixture_entry() {
                     "--group",
                     "g-23",
                     "--revision",
-                    "2",
+                    &observed["revision"].to_string(),
                     "--fence",
                     "close-fence"
                 ],
@@ -7897,7 +7950,7 @@ fn close_port_fixture_entry() {
     let fixture: Value = serde_json::from_str(&input).unwrap();
     let command = Command::CloseGroup(CloseRequest {
         group: "g-23".into(),
-        revision: 2,
+        revision: fixture["observation"]["revision"].as_u64().unwrap_or(2),
         inventory: fixture["inventory"].as_str().unwrap().into(),
         incomplete: fixture["incomplete"].as_str().map(str::to_owned),
         host: Box::new(ObservedPort(
@@ -7913,6 +7966,40 @@ fn close_port_fixture_entry() {
         Err(error) => json!({"error": {"code": error.code(), "message": error.to_string()}}),
     });
     std::fs::write(fixture["result_path"].as_str().unwrap(), value.to_string()).unwrap();
+}
+
+/// Whether this host lets the built program reach the plain close at all.
+///
+/// The program first checks the real `/etc`, and refuses every close when `/` or `/etc` is not
+/// protected and owned by root. Some sandboxes map those to other owners. A test that needs the
+/// check then says so and stops, because the program has no way to move or skip it. Hosted CI
+/// always runs these tests, so an unsuitable runner fails there.
+#[expect(
+    clippy::explicit_write,
+    reason = "the harness hides what a passing test prints through eprintln"
+)]
+fn runs_the_host_fence_check(test: &str) -> bool {
+    use std::io::Write as _;
+    use std::os::unix::fs::MetadataExt as _;
+
+    if std::env::var_os("GITHUB_ACTIONS").is_some() {
+        return true;
+    }
+    let system = Path::new("/etc").canonicalize().unwrap();
+    let unprotected = system.ancestors().find(|path| {
+        let meta = std::fs::symlink_metadata(path).unwrap();
+        meta.uid() != 0 || meta.mode() & 0o022 != 0
+    });
+    let Some(path) = unprotected else {
+        return true;
+    };
+    writeln!(
+        std::io::stderr(),
+        "SKIPPED {test}: {} is not a protected directory owned by root on this host",
+        path.display()
+    )
+    .unwrap();
+    false
 }
 
 fn plain_close(home: &Home, extra: &[&str]) -> support::OnTerminal {
@@ -7949,6 +8036,9 @@ fn assert_full_close(home: &Home, found: &str) {
 
 #[test]
 fn an_unused_group_closes_on_the_generals_plain_confirmation() {
+    if !runs_the_host_fence_check("an_unused_group_closes_on_the_generals_plain_confirmation") {
+        return;
+    }
     let home = Home::new();
     home.open("opening-1", PLAN);
     let opened = home.show("g-23");
@@ -8013,6 +8103,11 @@ fn an_unused_group_closes_on_the_generals_plain_confirmation() {
 
 #[test]
 fn a_seat_joined_or_a_message_sent_after_the_preview_stops_the_plain_close() {
+    if !runs_the_host_fence_check(
+        "a_seat_joined_or_a_message_sent_after_the_preview_stops_the_plain_close",
+    ) {
+        return;
+    }
     let home = Home::new();
     home.open("opening-1", PLAN);
     assert!(plain_close(&home, &[]).status.success());
@@ -8037,6 +8132,11 @@ fn a_seat_joined_or_a_message_sent_after_the_preview_stops_the_plain_close() {
 
 #[test]
 fn every_table_of_a_group_is_classified_and_any_work_needs_the_full_close() {
+    if !runs_the_host_fence_check(
+        "every_table_of_a_group_is_classified_and_any_work_needs_the_full_close",
+    ) {
+        return;
+    }
     let home = Home::new();
     home.open("opening-1", PLAN);
     let database = home.path().join("formation.sqlite3");
@@ -8134,6 +8234,9 @@ fn every_table_of_a_group_is_classified_and_any_work_needs_the_full_close() {
 
 #[test]
 fn each_sign_of_work_in_a_planned_row_needs_the_full_close() {
+    if !runs_the_host_fence_check("each_sign_of_work_in_a_planned_row_needs_the_full_close") {
+        return;
+    }
     let home = Home::new();
     home.open("opening-1", PLAN);
     let seat = "g-23' AND seat = 'orbit-lt";
@@ -8202,6 +8305,9 @@ fn each_sign_of_work_in_a_planned_row_needs_the_full_close() {
 
 #[test]
 fn one_failed_start_attempt_needs_the_full_close() {
+    if !runs_the_host_fence_check("one_failed_start_attempt_needs_the_full_close") {
+        return;
+    }
     let home = Home::new();
     home.install_fake_hosts();
     home.open("opening-1", PLAN);
@@ -8215,6 +8321,9 @@ fn one_failed_start_attempt_needs_the_full_close() {
 
 #[test]
 fn an_advisors_subject_is_a_task_on_any_other_seat() {
+    if !runs_the_host_fence_check("an_advisors_subject_is_a_task_on_any_other_seat") {
+        return;
+    }
     let home = Home::new();
     home.open("opening-1", PLAN);
     // The planned subject is no task on that advisor's own seat, and one on any other.
@@ -8226,6 +8335,10 @@ fn an_advisors_subject_is_a_task_on_any_other_seat() {
 
 #[test]
 fn a_unit_with_anything_a_plan_does_not_write_needs_the_full_close() {
+    if !runs_the_host_fence_check("a_unit_with_anything_a_plan_does_not_write_needs_the_full_close")
+    {
+        return;
+    }
     let home = Home::new();
     home.open("opening-1", PLAN);
     let clean = "temporary = 0, scopes = '[]', worktree = NULL, reason = NULL, \
@@ -8262,6 +8375,9 @@ fn a_unit_with_anything_a_plan_does_not_write_needs_the_full_close() {
 
 #[test]
 fn a_number_given_out_needs_the_full_close_after_its_row_is_gone() {
+    if !runs_the_host_fence_check("a_number_given_out_needs_the_full_close_after_its_row_is_gone") {
+        return;
+    }
     let home = Home::new();
     home.open("opening-1", PLAN);
     // A number that was given out shows a record whose row is gone.
@@ -8283,6 +8399,9 @@ fn a_number_given_out_needs_the_full_close_after_its_row_is_gone() {
 
 #[test]
 fn a_seat_counts_as_held_until_its_history_says_it_was_left() {
+    if !runs_the_host_fence_check("a_seat_counts_as_held_until_its_history_says_it_was_left") {
+        return;
+    }
     let home = Home::new();
     home.open("opening-1", PLAN);
     let id = GroupId::try_new("g-23").unwrap();
@@ -8308,6 +8427,11 @@ fn a_seat_counts_as_held_until_its_history_says_it_was_left() {
 /// A host that cannot start a seat releases the start. Its trace outlives the seat.
 #[test]
 fn a_released_start_needs_the_full_close_after_its_seat_left_the_plan() {
+    if !runs_the_host_fence_check(
+        "a_released_start_needs_the_full_close_after_its_seat_left_the_plan",
+    ) {
+        return;
+    }
     let home = Home::new();
     home.install_fake_hosts();
     let host = home.root.bin().join("formation-host-codex");
@@ -8344,6 +8468,11 @@ fn a_released_start_needs_the_full_close_after_its_seat_left_the_plan() {
 
 #[test]
 fn a_full_close_without_its_arguments_names_them_and_the_next_command() {
+    if !runs_the_host_fence_check(
+        "a_full_close_without_its_arguments_names_them_and_the_next_command",
+    ) {
+        return;
+    }
     let home = Home::new();
     home.open("opening-1", PLAN);
     let partial = plain_close(&home, &["--revision", "1"]);
@@ -8759,7 +8888,9 @@ fn status_reports_pending_replacements_overdue_requests_and_missing_evidence() {
         assert!(view.status.success(), "{}", view.stderr);
         serde_json::from_str(&view.stdout).unwrap()
     };
-    assert!(status(None)["gaps"].as_array().unwrap().is_empty());
+    let gaps = status(None)["gaps"].to_string();
+    assert!(gaps.contains("duty/orbit-lt/starting"));
+    assert!(!gaps.contains("required duty evidence unavailable"));
 
     let bytes = home
         .path()
@@ -8845,7 +8976,13 @@ fn status_reports_pending_replacements_overdue_requests_and_missing_evidence() {
     assert_eq!(seat["replacement_pending"], true);
     assert_eq!(
         view["gaps"],
-        json!(["orbit-lt required duty evidence unavailable"])
+        json!([
+            "duty/canon-lt/starting (canon-lt starting duty lacks current verified evidence)",
+            "duty/formation-lt/starting (formation-lt starting duty lacks current verified evidence)",
+            "duty/orbit-lt/starting (orbit-lt starting duty lacks current verified evidence)",
+            "duty/scribe-lt/starting (scribe-lt starting duty lacks current verified evidence)",
+            "orbit-lt required duty evidence unavailable",
+        ])
     );
     assert!(!view.to_string().contains(bytes.to_str().unwrap()));
     assert!(!view.to_string().contains("private evidence bytes"));
@@ -9157,4 +9294,609 @@ fn successor_opening_pins_source_and_exports_verified_evidence_within_scope() {
         b"",
     );
     assert_eq!(legacy["gaps"][0]["id"], "handoff-unavailable");
+}
+
+#[test]
+fn group_list_keeps_last_seen_after_terminal_unbind_rebind_and_mail_leave() {
+    let claude_prompt = |home: &Home, session: &str| {
+        let mut hook = home.command(None);
+        hook.env("CLAUDE_CODE_SESSION_ID", session).args([
+            "hook",
+            "--provider",
+            "claude",
+            "--event",
+            "user-prompt",
+        ]);
+        let input = json!({
+            "session_id": session,
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": "Check the build.",
+            "cwd": "/project",
+        });
+        let out =
+            support::output_with_input(&mut hook, home.root.path(), input.to_string().as_bytes());
+        assert!(out.status.success(), "{session}: {out:?}");
+    };
+    let join_claude = |home: &Home, seat: &str, session: &str| {
+        let mut command = home.command(None);
+        command
+            .env("CLAUDE_CODE_SESSION_ID", session)
+            .args(["mail", "join", seat, "--group", "g-23", "--json"]);
+        let out = support::output_with_input(&mut command, home.root.path(), b"");
+        assert!(out.status.success(), "{seat}: {out:?}");
+    };
+    let terminal_ok = |home: &Home, args: &[&str]| -> Value {
+        let mut command = home.command(None);
+        command.args(args);
+        let out = support::on_terminal(command);
+        assert!(out.status.success(), "{args:?}: {}", out.stderr);
+        serde_json::from_str(&out.stdout).unwrap()
+    };
+    let group_last_seen = |home: &Home| -> Value {
+        home.groups()
+            .into_iter()
+            .find(|group| group["id"] == "g-23")
+            .unwrap()["last_seen"]
+            .clone()
+    };
+    let group_table_last_seen = |home: &Home| -> Option<String> {
+        let mut command = home.command(None);
+        command.args(["group", "list"]);
+        let out = support::on_terminal_sized(command, 200);
+        assert!(out.status.success(), "{}", out.stderr);
+        let header = out
+            .stdout
+            .lines()
+            .find(|line| line.starts_with("GROUP"))
+            .unwrap_or_else(|| panic!("missing header in:\n{}", out.stdout));
+        let col = header.find("LAST SEEN")?;
+        let row = out
+            .stdout
+            .lines()
+            .find(|line| line.starts_with("g-23 "))
+            .unwrap_or_else(|| panic!("missing g-23 row in:\n{}", out.stdout));
+        let cell = row.get(col..).unwrap_or("").trim();
+        (!cell.is_empty() && cell != "-").then(|| cell.to_owned())
+    };
+    let assert_seat_away = |home: &Home, seat: &str, msg_id: &str| {
+        let who = terminal_ok(home, &["mail", "who", "--group", "g-23", "--json"]);
+        let row = who["seats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == seat)
+            .unwrap_or_else(|| panic!("missing {seat} in {who}"));
+        assert_eq!(row["held"], false, "{seat}: {row}");
+        assert_eq!(row["recipient_state"], "away", "{seat}: {row}");
+        assert_eq!(row["seen"], Value::Null, "{seat}: {row}");
+
+        let sent = terminal_ok(
+            home,
+            &[
+                "mail",
+                "send",
+                seat,
+                "--group",
+                "g-23",
+                "--id",
+                msg_id,
+                "--body",
+                "Status check.",
+                "--json",
+            ],
+        );
+        assert_eq!(sent["held"], false, "{seat}: {sent}");
+        assert_eq!(sent["recipient_state"], "away", "{seat}: {sent}");
+        assert_eq!(sent["recipient_seen"], Value::Null, "{seat}: {sent}");
+    };
+
+    // 1. Terminal unbind (`mail join` with no session) keeps `group list` LAST SEEN.
+    let unbind_home = Home::new();
+    unbind_home.open("last-seen-unbind", PLAN);
+    join_claude(&unbind_home, "0-colonel", "claude-unbind-1");
+    claude_prompt(&unbind_home, "claude-unbind-1");
+    let before = group_last_seen(&unbind_home);
+    assert!(before.is_string(), "{before}");
+    let before_cell = group_table_last_seen(&unbind_home);
+    assert!(before_cell.is_some());
+
+    let unbound = terminal_ok(
+        &unbind_home,
+        &["mail", "join", "0-colonel", "--group", "g-23", "--json"],
+    );
+    assert_eq!(unbound["rebound"], true, "{unbound}");
+    assert_eq!(group_last_seen(&unbind_home), before);
+    assert_eq!(group_table_last_seen(&unbind_home), before_cell);
+    assert_seat_away(&unbind_home, "0-colonel", "after-terminal-unbind");
+
+    // 2. Session replacement keeps the recent activity even when another seat was active earlier.
+    let rebind_home = Home::new();
+    rebind_home.open("last-seen-rebind", PLAN);
+    join_claude(&rebind_home, "orbit-lt", "claude-older-1");
+    claude_prompt(&rebind_home, "claude-older-1");
+    rebind_home.sql(
+        "UPDATE group_seat SET seen = seen - 7200 WHERE group_id = 'g-23' AND name = 'orbit-lt';",
+    );
+    join_claude(&rebind_home, "0-colonel", "claude-rebind-1");
+    claude_prompt(&rebind_home, "claude-rebind-1");
+    let recent = group_last_seen(&rebind_home);
+    assert!(recent.is_string(), "{recent}");
+    let recent_cell = group_table_last_seen(&rebind_home);
+    assert!(recent_cell.is_some());
+
+    join_claude(&rebind_home, "0-colonel", "claude-rebind-2");
+    assert_eq!(group_last_seen(&rebind_home), recent);
+    assert_eq!(group_table_last_seen(&rebind_home), recent_cell);
+    assert_seat_away(&rebind_home, "0-colonel", "after-session-rebind");
+
+    // Once the replacement occupant is active, per-seat presence returns.
+    claude_prompt(&rebind_home, "claude-rebind-2");
+    let who_after = terminal_ok(&rebind_home, &["mail", "who", "--group", "g-23", "--json"]);
+    let colonel = who_after["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == "0-colonel")
+        .unwrap();
+    assert_eq!(colonel["held"], true, "{colonel}");
+    assert!(colonel["seen"].is_string(), "{colonel}");
+    assert!(
+        group_last_seen(&rebind_home).as_str().unwrap() >= recent.as_str().unwrap(),
+        "expected last_seen >= {recent}"
+    );
+
+    // 3. `mail leave` on an unrostered seat keeps `group list` LAST SEEN.
+    let leave_home = Home::new();
+    leave_home.open("last-seen-leave", PLAN);
+    join_claude(&leave_home, "stray-helper", "claude-leave-1");
+    claude_prompt(&leave_home, "claude-leave-1");
+    let before_leave = group_last_seen(&leave_home);
+    assert!(before_leave.is_string(), "{before_leave}");
+    let before_leave_cell = group_table_last_seen(&leave_home);
+    assert!(before_leave_cell.is_some());
+
+    let mut leave = leave_home.command(None);
+    leave
+        .env("CLAUDE_CODE_SESSION_ID", "claude-leave-1")
+        .args(["mail", "leave", "--group", "g-23", "--json"]);
+    let left = support::output_with_input(&mut leave, leave_home.root.path(), b"");
+    assert!(left.status.success(), "{left:?}");
+    assert_eq!(group_last_seen(&leave_home), before_leave);
+    assert_eq!(group_table_last_seen(&leave_home), before_leave_cell);
+    assert_seat_away(&leave_home, "stray-helper", "after-mail-leave");
+
+    // 4. Leaving or unbinding a seat that was never active still reports null / no LAST SEEN.
+    let quiet_home = Home::new();
+    quiet_home.open("last-seen-quiet", PLAN);
+    join_claude(&quiet_home, "stray-quiet", "claude-quiet-1");
+    let mut quiet_leave = quiet_home.command(None);
+    quiet_leave
+        .env("CLAUDE_CODE_SESSION_ID", "claude-quiet-1")
+        .args(["mail", "leave", "--group", "g-23", "--json"]);
+    let quiet_left = support::output_with_input(&mut quiet_leave, quiet_home.root.path(), b"");
+    assert!(quiet_left.status.success(), "{quiet_left:?}");
+    assert_eq!(group_last_seen(&quiet_home), Value::Null);
+    assert_eq!(group_table_last_seen(&quiet_home), None);
+}
+
+#[test]
+fn closing_duties_follow_seats_that_joined_and_skip_a_planned_retirement() {
+    for verified_before_release in [false, true] {
+        let home = Home::new();
+        home.write_duty(b"[duty.global]\n[duty.major]\nclosing=\"Finish work\"\n");
+        let plan = edited(|plan| {
+            plan["units"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|unit| matches!(unit["id"].as_str(), Some("hq" | "orbit")));
+            plan["advisors"] = json!(
+                ["never", "unbound", "retired"]
+                    .map(|id| json!({"id": id, "rank": "major", "subject": id}))
+            );
+        });
+        home.open("closing-participation", &plan);
+        home.join("0-colonel", OPENING);
+        home.join("orbit-lt", LIEUTENANT);
+        let evidence = home.root.path().join("closing-evidence.txt");
+        std::fs::write(&evidence, b"finished").unwrap();
+        for seat in ["0-maj-unbound", "0-maj-retired"] {
+            let session = format!("{seat}-session");
+            home.join(seat, &session);
+            if !verified_before_release {
+                continue;
+            }
+            let mut duty = vec![
+                "duty",
+                "report",
+                seat,
+                "--group",
+                "g-23",
+                "--phase",
+                "closing",
+                "--generation",
+                "1",
+                "--reason",
+                "finished",
+                "--json",
+            ];
+            duty.extend(["--evidence-file", evidence.to_str().unwrap()]);
+            home.ok_as(Some(&session), &duty, b"");
+            duty[1] = "verify";
+            duty.truncate(duty.len() - 2);
+            home.ok_as(Some(OPENING), &duty, b"");
+        }
+        let mut unbind = home.command(None);
+        unbind.args(["mail", "join", "0-maj-unbound", "--group", "g-23", "--json"]);
+        let unbound = support::on_terminal(unbind);
+        assert!(unbound.status.success(), "{}", unbound.stderr);
+        for seat in ["0-maj-never", "0-maj-retired"] {
+            home.ok(
+                &[
+                    "roster",
+                    "retire",
+                    seat,
+                    "--group",
+                    "g-23",
+                    "--confirm",
+                    "--json",
+                ],
+                b"",
+            );
+        }
+        write_report(&home, "orbit", LIEUTENANT, "0", None);
+        write_summary(&home, "0", &["orbit=1"]);
+
+        let revision = home.show("g-23")["revision"].as_u64().unwrap();
+        let suspended = home.ok(
+            &[
+                "group",
+                "update",
+                "g-23",
+                "--revision",
+                &revision.to_string(),
+                "--suspend",
+                "--json",
+            ],
+            b"",
+        );
+        let owed = ["0-maj-retired", "0-maj-unbound"];
+        let gaps = suspended["closing_duty_gaps"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let mut gaps = gaps
+            .iter()
+            .map(|gap| gap.as_str().unwrap().split(' ').next().unwrap())
+            .collect::<Vec<_>>();
+        gaps.sort_unstable();
+        let expected = owed.map(|seat| format!("duty/{seat}/closing"));
+        if verified_before_release {
+            assert!(gaps.is_empty(), "{suspended}");
+        } else {
+            assert_eq!(gaps, expected, "{suspended}");
+        }
+
+        let revision = revision + 1;
+        let receipt = json!({
+            "admission_fence": {"id": "close-fence", "owner": "external-owner"},
+            "reconciled": true, "active_writers": [], "evidence": [], "outstanding": [],
+        })
+        .to_string();
+        let inventory = save_close_fixture(
+            &home,
+            "participation-inventory",
+            OPENING,
+            revision,
+            receipt.as_bytes(),
+        );
+        let closed = close_at_revision(&home, inventory["artifact_id"].as_str().unwrap(), revision);
+        if verified_before_release {
+            assert_eq!(closed.unwrap()["closure"]["kind"], "verified");
+        } else {
+            let error = closed.unwrap_err();
+            let message = error["message"].as_str().unwrap();
+            for gap in &expected {
+                assert!(message.contains(gap), "{error}");
+            }
+            assert!(!message.contains("duty/0-maj-never"), "{error}");
+        }
+    }
+}
+
+#[test]
+fn duty_gaps_are_visible_before_and_during_close() {
+    let home = Home::new();
+    home.write_duty(
+        b"[duty.global]\n[duty.lieutenant]\nstarting=\"Start work\"\nclosing=\"Finish work\"\n",
+    );
+    home.open("duty-gap-visibility", PLAN);
+    home.join("0-colonel", OPENING);
+    home.join("orbit-lt", LIEUTENANT);
+    let status = home.ok_as(Some(OPENING), &["status", "--group", "g-23", "--json"], b"");
+    assert!(
+        status["gaps"]
+            .to_string()
+            .contains("duty/orbit-lt/starting"),
+        "{status}"
+    );
+    let text = home.run_as(Some(OPENING), &["status", "--group", "g-23"], b"");
+    assert!(String::from_utf8_lossy(&text.stdout).contains("duty/orbit-lt/starting"));
+    let evidence = home.root.path().join("start-evidence.txt");
+    std::fs::write(&evidence, b"started").unwrap();
+    let mut duty = vec![
+        "duty",
+        "report",
+        "orbit-lt",
+        "--group",
+        "g-23",
+        "--phase",
+        "starting",
+        "--generation",
+        "1",
+        "--reason",
+        "started",
+        "--json",
+    ];
+    duty.extend(["--evidence-file", evidence.to_str().unwrap()]);
+    home.ok_as(Some(LIEUTENANT), &duty, b"");
+    let unverified = home.ok_as(Some(OPENING), &["status", "--group", "g-23", "--json"], b"");
+    assert!(
+        unverified["gaps"]
+            .to_string()
+            .contains("duty/orbit-lt/starting")
+    );
+    duty[1] = "verify";
+    duty.truncate(duty.len() - 2);
+    home.ok_as(Some(OPENING), &duty, b"");
+    let verified = home.ok_as(Some(OPENING), &["status", "--group", "g-23", "--json"], b"");
+    assert!(
+        !verified["gaps"]
+            .to_string()
+            .contains("duty/orbit-lt/starting")
+    );
+    let suspend = home.ok(
+        &[
+            "group",
+            "update",
+            "g-23",
+            "--revision",
+            "1",
+            "--suspend",
+            "--json",
+        ],
+        b"",
+    );
+    assert!(
+        suspend["closing_duty_gaps"]
+            .to_string()
+            .contains("duty/orbit-lt/closing"),
+        "{suspend}"
+    );
+    let receipt = json!({
+        "admission_fence": {"id": "f", "owner": "o"}, "reconciled": true,
+        "active_writers": [], "evidence": [], "outstanding": [],
+    })
+    .to_string();
+    let inventory = save_close_fixture(&home, "gap-inventory", OPENING, 2, receipt.as_bytes());
+    let store = HomeStore::open(&home.path()).unwrap();
+    let id = GroupId::try_new("g-23").unwrap();
+    let (reader, _) = store
+        .write_group(&id, |tx| {
+            tx.watch_reader().register("orbit-lt", 1234, 1, i64::MAX)
+        })
+        .unwrap();
+    let close = [
+        "group",
+        "close",
+        "g-23",
+        "--revision",
+        "2",
+        "--inventory",
+        inventory["artifact_id"].as_str().unwrap(),
+        "--confirm",
+        "--json",
+    ];
+    let output = home.run_as(Some(OPENING), &close, b"");
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(!output.status.success());
+    assert!(
+        error.contains("leases are still live") && error.contains("duty/orbit-lt/closing"),
+        "{error}"
+    );
+    home.sql("DROP TRIGGER group_duty_snapshot_no_update;");
+    let unreadable = concat!(
+        "UPDATE group_duty_snapshot SET text = '[broken', ",
+        "digest = 'sha256:af035063bb96e3848cd647faef081c579c0648bae24a80f9ae2a633935da83c2' ",
+        "WHERE group_id = 'g-23';",
+    );
+    let cases = [
+        (
+            "UPDATE group_duty_snapshot SET digest = 'corrupt' WHERE group_id = 'g-23';",
+            "pinned duties failed integrity verification",
+        ),
+        (unreadable, "pinned duties are unreadable"),
+    ];
+    for (statement, _) in cases {
+        home.sql(statement);
+        let output = home.run_as(Some(OPENING), &close, b"");
+        assert!(!output.status.success(), "{statement}: {output:?}");
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], "group_close_refused", "{error}");
+        let message = error["error"].as_str().unwrap();
+        assert!(
+            message.contains("leases are still live") && message.contains("duty gaps unavailable"),
+            "{message}"
+        );
+    }
+    store
+        .write_group(&id, |tx| tx.watch_reader().leave(reader, 1))
+        .unwrap();
+    for (statement, expected) in cases {
+        home.sql(statement);
+        let output = home.run_as(Some(OPENING), &close, b"");
+        assert!(!output.status.success(), "{statement}: {output:?}");
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], "group_close_refused", "{error}");
+        assert!(
+            error["error"].as_str().unwrap().contains(expected),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn starting_duty_reminders_skip_retired_and_keep_current_seats() {
+    let home = Home::new();
+    home.write_duty(
+        concat!(
+            "[duty.global]\n[duty.lieutenant]\nstarting=\"Start work\"\n",
+            "closing=\"Finish work\"\n[duty.sergeant]\nstarting=\"Start work\"\n",
+            "closing=\"Finish work\"\n"
+        )
+        .as_bytes(),
+    );
+    home.open("starting-duty-current-seats", PLAN);
+    home.join("0-colonel", OPENING);
+    // Unverified incumbent: joined, with no verified starting evidence.
+    home.join("orbit-lt", LIEUTENANT);
+    // Active unjoined: its session moved to another seat in the group, so a seat row
+    // remains without a session.
+    home.join("formation-lt", "formation-lt-session");
+    home.join("0-maj-architecture", "formation-lt-session");
+    // Retired after joining.
+    home.join("orbit-sgt-1", "orbit-sgt-session");
+    home.ok(
+        &[
+            "roster",
+            "retire",
+            "orbit-sgt-1",
+            "--group",
+            "g-23",
+            "--confirm",
+            "--json",
+        ],
+        b"",
+    );
+    // Retired while still planned, with no session.
+    home.ok(
+        &[
+            "roster",
+            "retire",
+            "scribe-lt",
+            "--group",
+            "g-23",
+            "--confirm",
+            "--json",
+        ],
+        b"",
+    );
+    // `canon-lt` stays planned and assignable, with no seat row.
+
+    let status = home.ok_as(Some(OPENING), &["status", "--group", "g-23", "--json"], b"");
+    let gaps = status["gaps"].to_string();
+    for kept in [
+        "duty/orbit-lt/starting",
+        "duty/formation-lt/starting",
+        "duty/canon-lt/starting",
+    ] {
+        assert!(gaps.contains(kept), "missing {kept}: {status}");
+    }
+    for retired in ["duty/orbit-sgt-1/starting", "duty/scribe-lt/starting"] {
+        assert!(!gaps.contains(retired), "retired {retired}: {status}");
+    }
+    let text = home.run_as(Some(OPENING), &["status", "--group", "g-23"], b"");
+    assert!(text.status.success(), "{text:?}");
+    let stdout = String::from_utf8_lossy(&text.stdout);
+    assert!(stdout.contains("duty/orbit-lt/starting"), "{stdout}");
+    assert!(!stdout.contains("duty/scribe-lt/starting"), "{stdout}");
+    assert!(!stdout.contains("duty/orbit-sgt-1/starting"), "{stdout}");
+}
+
+#[test]
+fn suspend_checks_retained_closing_duty_bytes() {
+    let home = Home::new();
+    home.write_duty(b"[duty.global]\n[duty.lieutenant]\nclosing=\"Finish work\"\n");
+    home.open("duty-closing-bytes", PLAN);
+    home.join("0-colonel", OPENING);
+    home.join("orbit-lt", LIEUTENANT);
+    let proof = home.root.path().join("closing-evidence.txt");
+    std::fs::write(&proof, b"finished").unwrap();
+    let mut duty = vec![
+        "duty",
+        "report",
+        "orbit-lt",
+        "--group",
+        "g-23",
+        "--phase",
+        "closing",
+        "--generation",
+        "1",
+        "--reason",
+        "finished",
+        "--json",
+    ];
+    duty.extend(["--evidence-file", proof.to_str().unwrap()]);
+    let report = home.ok_as(Some(LIEUTENANT), &duty, b"");
+    duty[1] = "verify";
+    duty.truncate(duty.len() - 2);
+    home.ok_as(Some(OPENING), &duty, b"");
+
+    let artifact = report["artifact"].as_str().unwrap();
+    let stored = home
+        .path()
+        .join("groups/g-23/artifacts")
+        .join(artifact)
+        .join("closing-evidence.txt");
+    let gap = format!(
+        "duty/orbit-lt/closing (orbit-lt closing duty evidence g-23/{artifact} is unavailable \
+         or failed integrity checks)"
+    );
+    let suspend = |session, revision: &str, json: bool| {
+        let mut args = vec![
+            "group",
+            "update",
+            "g-23",
+            "--revision",
+            revision,
+            "--suspend",
+        ];
+        if json {
+            args.push("--json");
+        }
+        let out = home.run_as(session, &args, b"");
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let resume = |revision: &str| {
+        home.ok(
+            &[
+                "group",
+                "update",
+                "g-23",
+                "--revision",
+                revision,
+                "--resume",
+                "--json",
+            ],
+            b"",
+        );
+    };
+
+    let intact: Value = serde_json::from_str(&suspend(Some(OPENING), "1", true)).unwrap();
+    assert!(intact.get("closing_duty_gaps").is_none(), "{intact}");
+    resume("2");
+
+    std::fs::remove_file(&stored).unwrap();
+    let missing: Value = serde_json::from_str(&suspend(Some(OPENING), "3", true)).unwrap();
+    assert_eq!(missing["closing_duty_gaps"], json!([gap]));
+    assert_eq!(missing["status"], "suspended");
+    resume("4");
+    let text = suspend(None, "5", false);
+    assert!(text.contains(&format!("closing gap  {gap}\n")), "{text}");
+    resume("6");
+
+    std::fs::write(&stored, b"tampered").unwrap();
+    std::fs::set_permissions(&stored, std::fs::Permissions::from_mode(0o400)).unwrap();
+    let tampered: Value = serde_json::from_str(&suspend(None, "7", true)).unwrap();
+    assert_eq!(tampered["closing_duty_gaps"], json!([gap]));
 }

@@ -274,13 +274,207 @@ fn check_dependency_direction_catches_grouped_std_net_import() {
 
     let core = root.join("crates/formation-core/src");
     fs::create_dir_all(&core).unwrap();
-    fs::write(core.join("lib.rs"), "use std::{fmt, net};\n").unwrap();
+    let cases = [
+        ("lib.rs", "use std::{fmt, net};\n"),
+        ("glob.rs", "use std::{net::{*}};\n"),
+        (
+            "block_comment.rs",
+            "use std::{/* ok */ net::TcpListener};\n",
+        ),
+        (
+            "multiline_block_comment.rs",
+            "use std::{\n    /* multi\n       line */ net::TcpListener\n};\n",
+        ),
+    ];
+    for (name, body) in cases {
+        fs::write(core.join(name), body).unwrap();
+    }
 
     let out = run_script(&script);
     assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
+        stderr.contains("no crate of Formation opens a network socket"),
+        "{stderr}"
+    );
+    for (name, _) in cases {
+        assert!(
+            stderr.contains(&format!("crates/formation-core/src/{name}:")),
+            "{name} was accepted: {stderr}"
+        );
+    }
+}
+
+/// Runs `scripts/check-dependency-direction.sh` over a throwaway workspace that passes the whole
+/// gate, with `grant` written beside the grant app's entry module.
+fn dependency_direction_over_grant(grant: &[(&str, &str)]) -> std::process::Output {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let script = copy_script("check-dependency-direction.sh", root);
+    let write = |name: &str, text: &str| {
+        let path = root.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+
+    write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"crates/*\"]\nresolver = \"2\"\n",
+    );
+    let mut lock = String::from("version = 4\n");
+    for name in ["formation", "formation-core", "formation-store"] {
+        lock.push_str(&format!(
+            "\n[[package]]\nname = \"{name}\"\nversion = \"0.1.0\"\n"
+        ));
+        write(
+            &format!("crates/{name}/Cargo.toml"),
+            &format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"),
+        );
+        write(&format!("crates/{name}/src/lib.rs"), "");
+    }
+    write("Cargo.lock", &lock);
+
+    for module in [
+        "formation-core/src/composition.rs",
+        "formation-core/src/runtime/exec.rs",
+        "formation/src/cli.rs",
+        "formation/src/command/mod.rs",
+        "formation-store/src/store.rs",
+        "formation-store/src/repository/mod.rs",
+        "formation-store/src/contract/mod.rs",
+        "formation-store/src/driver/sqlite/schema/mod.rs",
+    ] {
+        write(&format!("crates/{module}"), "");
+    }
+    for app in ["grant", "mail", "roster"] {
+        write(
+            &format!("crates/formation-core/src/app/{app}/mod.rs"),
+            "fn exec() { crate::runtime::exec::<App>() }\n",
+        );
+    }
+    for (name, text) in grant {
+        write(&format!("crates/formation-core/src/app/grant/{name}"), text);
+    }
+    run_script(&script)
+}
+
+#[test]
+fn check_dependency_direction_catches_each_form_of_a_grant_to_mail_import() {
+    let forms = [
+        ("direct.rs", "use crate::app::mail::read_only;\n"),
+        ("grouped.rs", "use crate::app::{mail::SeatStatus};\n"),
+        ("nested.rs", "use crate::{app::{mail::SeatStatus}};\n"),
+        (
+            "multiline.rs",
+            "pub(crate) use crate::{\n    app::{\n        duty, mail as post,\n    },\n};\n",
+        ),
+        ("relative.rs", "use super::{super::{mail::{self}}};\n"),
+        ("grouped_glob.rs", "use crate::app::{mail::{*}};\n"),
+        ("nested_glob.rs", "use crate::{app::{mail::{*}}};\n"),
+        ("relative_glob.rs", "use super::{mail::{*}};\n"),
+        ("block_comment.rs", "use crate::app::{/* note */ mail};\n"),
+        (
+            "nested_block_comment.rs",
+            "use crate::{/* note */ app::{mail}};\n",
+        ),
+        (
+            "multiline_block_comment.rs",
+            "use crate::app::{\n    /* multi\n       line */\n    mail\n};\n",
+        ),
+        (
+            "nested_block_comment_in_comment.rs",
+            "use crate::app::{/* outer /* inner */ still */ mail};\n",
+        ),
+        (
+            "line_comment_in_block_comment.rs",
+            "use crate::app::{/* // */ mail};\n",
+        ),
+        (
+            "block_comment_before_glob.rs",
+            "use crate::app::{mail::{/* note */ *}};\n",
+        ),
+        (
+            "after_string_comment_marker.rs",
+            "const S: &str = \"/*\";\nuse crate::app::{mail};\n",
+        ),
+        (
+            "after_raw_string_comment_marker.rs",
+            "const S: &str = r#\"/*\"#;\nuse crate::app::{mail};\n",
+        ),
+        (
+            "after_char_quote.rs",
+            "const C: char = '\"';\nconst S: &str = \"/*\";\nuse crate::app::{mail};\n",
+        ),
+        (
+            "after_escaped_char_quote_block_marker.rs",
+            "const C: char = '\\\"';\nconst S: &str = \"/*\";\nuse crate::app::{mail};\n",
+        ),
+        (
+            "after_escaped_byte_quote_block_marker.rs",
+            "const B: u8 = b'\\\"';\nconst S: &str = \"/*\";\nuse crate::app::{mail};\n",
+        ),
+        (
+            "after_escaped_char_quote_slashes.rs",
+            "const C: char = '\\\"';\nconst URL: &str = \"https://example.com\"; use crate::app::{mail};\n",
+        ),
+        (
+            "after_escaped_byte_quote_slashes.rs",
+            "const B: u8 = b'\\\"';\nconst URL: &str = \"https://example.com\"; use crate::app::{mail};\n",
+        ),
+        (
+            "after_escaped_char_quote_block_comment.rs",
+            "const C: char = '\\\"';\nuse crate::app::{/* note */ mail};\n",
+        ),
+        (
+            "after_escaped_byte_quote_block_comment.rs",
+            "const B: u8 = b'\\\"';\nuse crate::app::{/* note */ mail};\n",
+        ),
+    ];
+
+    let out = dependency_direction_over_grant(&forms);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("grant must not import mail"), "{stderr}");
+    for (name, _) in forms {
+        assert!(
+            stderr.contains(&format!("app/grant/{name}:")),
+            "{name} was accepted: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn check_dependency_direction_accepts_the_grant_runtime_legacy_refusal() {
+    let out = dependency_direction_over_grant(&[
+        ("plain.rs", "use crate::runtime::legacy_read_only;\n"),
+        // Neither a longer module name nor a rename to `mail` is the mail app.
+        (
+            "nested.rs",
+            "use crate::{\n    app::mail_log,\n    runtime::{legacy_read_only as mail},\n};\n",
+        ),
+        (
+            "glob_and_comment.rs",
+            "use crate::{\n    /* note */\n    runtime::{*},\n};\n\
+             /* use crate::app::{mail}; */\n\
+             use crate::runtime::{legacy_read_only /* as mail */};\n",
+        ),
+        (
+            "escaped_char_quote_allowed.rs",
+            "const C: char = '\\\"';\nconst S: &str = \"/*\";\nuse crate::runtime::{legacy_read_only};\n",
+        ),
+        (
+            "escaped_byte_quote_allowed.rs",
+            "const B: u8 = b'\\\"';\nconst URL: &str = \"https://example.com\"; use crate::runtime::{legacy_read_only};\n",
+        ),
+        (
+            "escaped_char_quote_import_text.rs",
+            "const C: char = '\\\"';\nconst S: &str = \"use crate::app::{mail};\";\n",
+        ),
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
         String::from_utf8_lossy(&out.stderr)
-            .contains("no crate of Formation opens a network socket")
     );
 }
 
@@ -642,6 +836,53 @@ fn check_architecture_map_rejects_a_comment_that_differs_from_its_sentence() {
 }
 
 #[test]
+fn check_architecture_map_rejects_a_unit_that_imports_a_unit_its_sentence_omits() {
+    let map = "## `demo` - demo crate\n\n\
+               | Unit | Ownership and allowed imports |\n| --- | --- |\n\
+               | `driver/` | Owns the driver and may import nothing. |\n\
+               | `store.rs` | Owns the store and may import `driver`. |\n";
+    // Each row is what `driver/` adds below its comment, and whether that reaches `store`.
+    for (body, rejected) in [
+        ("use crate::store::Store;\n", true),
+        (
+            "use crate::{\n    store::{self, Store as Other},\n};\n",
+            true,
+        ),
+        ("fn open(_: crate::store::Store) {}\n", true),
+        ("fn open(_: super::store::Store) {}\n", true),
+        // The crate root takes `Store` from `store`.
+        ("use crate::Store;\n", true),
+        ("#[cfg(test)]\nuse crate::store::Store;\n", false),
+        ("// crate::store::Store is only mentioned here.\n", false),
+    ] {
+        let driver = format!("//! Owns the driver and may import nothing.\n{body}");
+        let out = architecture_map_over(
+            "",
+            &[
+                (
+                    "crates/demo/src/lib.rs",
+                    "//! The demo crate.\nmod driver;\nmod store;\npub use store::Store;\n",
+                ),
+                ("crates/demo/src/driver/mod.rs", &driver),
+                (
+                    "crates/demo/src/store.rs",
+                    "//! Owns the store and may import driver.\nuse crate::driver;\n\
+                     pub struct Store;\n",
+                ),
+            ],
+            map,
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.success(), !rejected, "{body}: {stderr}");
+        assert_eq!(
+            stderr.contains("unit 'driver' imports unit `store` in"),
+            rejected,
+            "{body}: {stderr}"
+        );
+    }
+}
+
+#[test]
 fn check_architecture_map_ignores_std_time_comments_and_test_only_imports() {
     let files = [
         (
@@ -923,6 +1164,7 @@ import sys
 from pathlib import Path
 
 mode = Path("{mode_display}").read_text().strip()
+flipped = mode == "flipped"
 if mode == "fail":
     sys.stderr.write("owner unreachable\nsecond diagnostic line\n")
     sys.exit(1)
@@ -948,18 +1190,18 @@ else:
     items = [
         {{
             "id": "att_warn_1",
-            "fingerprint": "fp_med_1",
+            "fingerprint": "fp_med_2" if flipped else "fp_med_1",
             "kind": "pilot_warning",
             "severity": "medium",
             "refs": {{"task_id": "TASK-12"}},
-            "reason": "criterion lacks an observable check",
+            "reason": "another reason" if flipped else "criterion lacks an observable check",
             "next": {{"command": "orbit --workspace ws_demo task repilot TASK-12"}},
         }},
         {{
             "id": "att_ci_1",
-            "fingerprint": "fp_high_1",
+            "fingerprint": "fp_high_2" if flipped else "fp_high_1",
             "kind": "ci_red",
-            "severity": "high",
+            "severity": "critical" if flipped else "high",
             "refs": {{"run_id": "98765"}},
             "reason": "ci failure with a very long reason " + ("x" * 120),
             "next": {{"command": "orbit tool run github.run.view --input '{{\"run\":\"98765\"}}'"}},
@@ -983,11 +1225,15 @@ print(json.dumps({{"items": items}}))
     };
     let script = repo_root().join("plugin/skills/formation/scripts/attention-read.sh");
 
-    let ok_out = Command::new(&script)
-        .arg("hm_host/ws_demo")
-        .env("PATH", &path_env)
-        .output()
-        .unwrap();
+    let read = || {
+        Command::new(&script)
+            .arg("hm_host/ws_demo")
+            .env("PATH", &path_env)
+            .output()
+            .unwrap()
+    };
+
+    let ok_out = read();
     assert!(
         ok_out.status.success(),
         "{}",
@@ -1012,18 +1258,21 @@ print(json.dumps({{"items": items}}))
     }
     assert_eq!(
         lines[0],
-        "fp_crit_1\treview_waiting | critical | TASK-7 | critical review waiting \
+        "att_review_1:critical\treview_waiting | critical | TASK-7 | critical review waiting \
          | orbit task show TASK-7"
     );
-    assert!(lines[1].starts_with("fp_high_1\tci_red | high | 98765 | "));
-    assert!(lines[2].starts_with("fp_med_1\tpilot_warning | medium | TASK-12 | "));
+    assert!(lines[1].starts_with("att_ci_1:high\tci_red | high | 98765 | "));
+    assert!(lines[2].starts_with("att_warn_1:medium\tpilot_warning | medium | TASK-12 | "));
+
+    // Another reason keeps an item's fingerprint; another severity changes it.
+    fs::write(&mode_file, "flipped").unwrap();
+    let flipped_out = read();
+    let flipped = String::from_utf8(flipped_out.stdout).unwrap();
+    assert!(flipped.contains("att_warn_1:medium\tpilot_warning | medium | TASK-12 | another"));
+    assert!(flipped.contains("att_ci_1:critical\tci_red | critical | "));
 
     fs::write(&mode_file, "fail").unwrap();
-    let fail_out = Command::new(&script)
-        .arg("hm_host/ws_demo")
-        .env("PATH", &path_env)
-        .output()
-        .unwrap();
+    let fail_out = read();
     assert!(!fail_out.status.success());
     assert!(fail_out.stdout.is_empty());
     let fail_err = String::from_utf8(fail_out.stderr).unwrap();
@@ -1089,12 +1338,12 @@ if query.get("severity") == "critical":
             "next": {{"command": "orbit task show TASK-99"}},
         }},
         {{
-            "id": "att_dup",
-            "fingerprint": "fp_item_01",
+            "id": "att_03",
+            "fingerprint": "fp_item_03",
             "kind": "notice_open",
             "severity": "critical",
             "refs": {{"notice_id": "N-1"}},
-            "reason": "duplicate fingerprint should be deduplicated",
+            "reason": "duplicate item should be deduplicated",
             "next": {{"command": "orbit notice list"}},
         }},
     ]
@@ -1437,7 +1686,7 @@ else:
         lines.next(),
         Some("!formation-watch-partial incomplete CI read: Orbit CI source unavailable")
     );
-    assert!(lines.next().unwrap().starts_with("fp_item_26\tblocked | "));
+    assert!(lines.next().unwrap().starts_with("att_26:high\tblocked | "));
     assert_eq!(lines.next(), None);
 
     let mut check = formation();
@@ -1448,7 +1697,7 @@ else:
     let checked = support::output_with_input(&mut check, temp.path(), b"");
     assert!(checked.status.success(), "{checked:?}");
     let checked: serde_json::Value = serde_json::from_slice(&checked.stdout).unwrap();
-    assert_eq!(checked["items"][0]["fingerprint"], "fp_item_26");
+    assert_eq!(checked["items"][0]["fingerprint"], "att_26:high");
     assert_eq!(
         checked["warning"],
         "incomplete CI read: Orbit CI source unavailable"
@@ -1513,7 +1762,7 @@ else:
     assert_eq!(returned["expired"], false);
     let items = returned["items"].as_array().unwrap();
     assert_eq!(items.len(), 1);
-    assert_eq!(items[0]["fingerprint"], "fp_item_25");
+    assert_eq!(items[0]["fingerprint"], "att_25:high");
 
     fs::write(&mode_file, "complete_seed_ci").unwrap();
     let seed = wait_once();
@@ -1539,7 +1788,7 @@ else:
     fs::write(&mode_file, "partial_ci").unwrap();
     let partial = wait_once();
     assert_eq!(partial["items"].as_array().unwrap().len(), 1);
-    assert_eq!(partial["items"][0]["fingerprint"], "fp_item_26");
+    assert_eq!(partial["items"][0]["fingerprint"], "att_26:high");
     assert_eq!(partial["failed"].as_array().unwrap().len(), 1);
     assert_eq!(partial["failed"][0]["error"], checked["warning"]);
     for _ in 0..2 {
@@ -1651,8 +1900,8 @@ print(json.dumps({{
     let stdout = String::from_utf8(out.stdout).unwrap();
     let lines: Vec<&str> = stdout.lines().collect();
     assert_eq!(lines.len(), 2, "expected the owner's two items: {stdout}");
-    assert!(lines[0].starts_with("fp_review_1\treview_waiting | critical | TASK-7 | "));
-    assert!(lines[1].starts_with("fp_blocked_1\tblocked | high | TASK-3 | "));
+    assert!(lines[0].starts_with("att_review_1:critical\treview_waiting | critical | TASK-7 | "));
+    assert!(lines[1].starts_with("att_blocked_1:high\tblocked | high | TASK-3 | "));
 
     let queries = read_queries(&queries_file);
     assert_eq!(queries.len(), 2);
@@ -1762,7 +2011,7 @@ print(json.dumps({{
     let lines: Vec<&str> = stdout.lines().collect();
     assert_eq!(lines.len(), 1, "expected the owner's finding: {stdout}");
     assert!(
-        lines[0].starts_with("fp_blocked_1\tblocked | high | TASK-3 | "),
+        lines[0].starts_with("att_blocked_1:high\tblocked | high | TASK-3 | "),
         "{stdout}"
     );
 

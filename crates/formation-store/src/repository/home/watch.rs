@@ -1,18 +1,18 @@
 //! Group-scoped watch definitions, handovers, probe failures and reader leases.
 
 use cw_base::Error;
-use cw_sqlite::rusqlite::types::Type;
-use cw_sqlite::rusqlite::{Connection, OptionalExtension, Row, params};
+use cw_sqlite::rusqlite::{Connection, OptionalExtension, params};
 
 use crate::contract::{
-    GroupId, NewWatch, WatchEntry, WatchHandover, WatchLeaseStatus, WatchParticipant, WatchRole,
-    WatchState,
+    GroupId, NewWatch, WatchEntry, WatchHandover, WatchLeaseStatus, WatchRole, WatchState,
 };
 use crate::error;
+use crate::repository::watch::entry;
+use crate::repository::watch_reader::participant;
 
-/// SQL: an enabled watch in group `?1` names seat `?2`, and no stop or live lease blocks a notice
-/// at `?3`.
-macro_rules! group_seat_can_be_noticed {
+/// SQL: an enabled watch in group `?1` names seat `?2`, and nobody reads the group's watches at
+/// `?3`: there is no stop mark and no live reader lease.
+macro_rules! group_seat_lacks_reader {
     () => {
         "EXISTS (
             SELECT 1
@@ -56,12 +56,12 @@ impl GroupWatchRead<'_> {
         holds_lease(self.conn, self.group_id, id, now)
     }
 
-    /// Whether an unclaimed stopped-reader notice is waiting for `seat` in this group at `now`.
-    pub fn has_stopped_notice(&self, seat: &str, now: i64) -> Result<bool, Error> {
+    /// Whether `seat` receives or added an enabled watch that nobody reads at `now`.
+    pub fn lacks_reader(&self, seat: &str, now: i64) -> Result<bool, Error> {
         if !self.available {
             return Ok(false);
         }
-        has_stopped_notice(self.conn, self.group_id, seat, now)
+        lacks_reader(self.conn, self.group_id, seat, now)
     }
 
     /// Every watch in this group, ordered by name and then recipient.
@@ -382,6 +382,26 @@ impl GroupWatchLease<'_> {
         Ok((id, self.claim(id, now)?))
     }
 
+    /// Claim the reader lease for a seat whose watches nobody reads, and return the participant ID.
+    ///
+    /// Unlike [`Self::register`] it keeps a stop mark, and it never becomes or passes a standby:
+    /// with a live registration of either role it registers nothing.
+    pub fn register_vacant(
+        &self,
+        seat: &str,
+        pid: u32,
+        now: i64,
+        expires_at: i64,
+    ) -> Result<Option<i64>, Error> {
+        if !lacks_reader(self.conn, self.group_id, seat, now)?
+            || !readers(self.conn, self.group_id, now)?.standbys.is_empty()
+        {
+            return Ok(None);
+        }
+        let (id, _) = self.register(seat, pid, now, expires_at)?;
+        Ok(Some(id))
+    }
+
     /// Observe or claim this group's reader lease, optionally renewing the live registration.
     pub fn pulse(
         &self,
@@ -466,7 +486,7 @@ impl GroupWatchLease<'_> {
                        FROM group_watch_set AS w
                        JOIN group_watch_reader AS r ON r.group_id = w.group_id
                       WHERE w.group_id = ?1 AND w.state = 'on' AND ",
-                    group_seat_can_be_noticed!(),
+                    group_seat_lacks_reader!(),
                     " HAVING count(*) > 0"
                 ),
                 params![self.group_id.as_str(), seat, now],
@@ -601,20 +621,14 @@ fn holds_lease(conn: &Connection, group_id: &GroupId, id: i64, now: i64) -> Resu
     .map_err(error::sql)
 }
 
-fn has_stopped_notice(
+fn lacks_reader(
     conn: &Connection,
     group_id: &GroupId,
     seat: &str,
     now: i64,
 ) -> Result<bool, Error> {
     conn.query_row(
-        concat!(
-            "SELECT ",
-            group_seat_can_be_noticed!(),
-            " AND NOT EXISTS (
-                SELECT 1 FROM group_watch_notice WHERE group_id = ?1 AND seat = ?2
-              )"
-        ),
+        concat!("SELECT ", group_seat_lacks_reader!()),
         params![group_id.as_str(), seat, now],
         |row| row.get(0),
     )
@@ -660,16 +674,6 @@ fn readers(conn: &Connection, group_id: &GroupId, now: i64) -> Result<WatchLease
     Ok(status)
 }
 
-fn participant(row: &Row<'_>) -> cw_sqlite::rusqlite::Result<WatchParticipant> {
-    Ok(WatchParticipant {
-        id: row.get(0)?,
-        seat: row.get(1)?,
-        pid: row.get(2)?,
-        heartbeat: row.get(3)?,
-        expires_at: row.get(4)?,
-    })
-}
-
 fn list(conn: &Connection, group_id: &GroupId) -> Result<Vec<WatchEntry>, Error> {
     let mut stmt = conn
         .prepare(
@@ -689,29 +693,4 @@ fn list(conn: &Connection, group_id: &GroupId) -> Result<Vec<WatchEntry>, Error>
         .map_err(error::sql)?
         .collect::<Result<_, _>>()
         .map_err(error::sql)
-}
-
-fn entry(row: &Row<'_>) -> cw_sqlite::rusqlite::Result<WatchEntry> {
-    let token: String = row.get(5)?;
-    let state = WatchState::parse(&token).ok_or_else(|| {
-        cw_sqlite::rusqlite::Error::FromSqlConversionFailure(
-            5,
-            Type::Text,
-            format!("unknown watch state `{token}`").into(),
-        )
-    })?;
-    Ok(WatchEntry {
-        recipient: row.get(0)?,
-        name: row.get(1)?,
-        command: row.get(2)?,
-        cwd: row.get(3)?,
-        every: row.get(4)?,
-        state,
-        added_by: row.get(6)?,
-        added_at: row.get(7)?,
-        last_read: row.get(8)?,
-        last_result: row.get(9)?,
-        remembered: row.get(10)?,
-        revision: row.get(11)?,
-    })
 }

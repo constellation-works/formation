@@ -12,7 +12,7 @@ use super::{
     guard_start_in_flight, occupied_obligations, plan, retired_set_tx, seed_units_from_plan_tx,
 };
 use crate::app::redact::persisted;
-use crate::runtime;
+use crate::runtime::{self, holds_session};
 
 /// A structural request, an owner inventory or a receiver acknowledgement.
 pub struct ModeRequest {
@@ -225,7 +225,7 @@ fn generation(group: &GroupTx<'_>, seat: &str) -> Result<Option<u64>, Error> {
     Ok(group
         .seats()
         .get(seat)?
-        .filter(|current| current.retired_at.is_none() && current.session_id.is_some())
+        .filter(holds_session)
         .map(|current| current.generation))
 }
 

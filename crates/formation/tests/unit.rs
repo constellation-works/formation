@@ -9,6 +9,8 @@
 
 #[path = "support/evidence.rs"]
 mod evidence;
+#[path = "support/legacy_room.rs"]
+mod legacy_room;
 #[allow(dead_code, reason = "shared test support helpers")]
 mod support;
 
@@ -21,6 +23,9 @@ use std::process::{Command, Output};
 const PLAN: &[u8] = include_bytes!("../../../examples/plan.json");
 
 const DUTY: &[u8] = include_bytes!("../../../examples/duty.toml");
+
+/// A command line, and its `outcome` or the code and text of its refusal.
+type GateRow = (String, Result<&'static str, (&'static str, &'static str)>);
 
 struct Home {
     root: TempRoot,
@@ -79,7 +84,7 @@ impl Home {
     fn ok(&self, session: Option<&str>, args: &[&str], input: &[u8]) -> Value {
         let out = self.run(session, args, input);
         assert!(out.status.success(), "{args:?}: {out:?}");
-        assert!(out.stderr.is_empty(), "{args:?}: {out:?}");
+        support::hook::assert_diagnostics(&out, args, session.is_some());
         serde_json::from_slice(&out.stdout).unwrap()
     }
 
@@ -136,6 +141,21 @@ impl Home {
                 command.starts_with("roster ") || command.starts_with("unit ")
             })
             .collect()
+    }
+
+    /// Writes to the home database, for a stored state that no command produces.
+    fn seed(&self, sql: &str) {
+        let mut python = self.root.command("python3");
+        python
+            .args([
+                "-c",
+                "import sqlite3 as s,sys; c=s.connect(sys.argv[1]); c.executescript(sys.argv[2]); \
+                 c.commit()",
+            ])
+            .arg(self.path().join("formation.sqlite3"))
+            .arg(sql);
+        let out = support::output_with_input(&mut python, self.root.path(), b"");
+        assert!(out.status.success(), "{out:?}");
     }
 
     fn assert_no_seat_folders(&self) {
@@ -1876,6 +1896,8 @@ fn reinforce_and_retire_preserve_artifact_original_author_and_touch_no_seat_fold
 fn human_unit_output_escapes_stored_text() {
     let home = Home::new();
     home.open_plan("g-42", "unit-text", PLAN);
+    let scope = "docs/a\u{2028}b\u{202e}";
+    let reason = r#"host isn't up at "work\stage""#;
     let added = home.run_v2_human(
         None,
         &[
@@ -1886,9 +1908,9 @@ fn human_unit_output_escapes_stored_text() {
             "--parent",
             "scribe",
             "--scope",
-            "docs/a\u{2028}b\u{202e}",
+            scope,
             "--reason",
-            "backlog",
+            reason,
             "--exit-condition",
             "merged",
             "--group",
@@ -1900,6 +1922,20 @@ fn human_unit_output_escapes_stored_text() {
         added.contains("scope         docs/a\\u{2028}b\\u{202e}\n"),
         "{added}"
     );
+    let show = ["unit", "show", "docs", "--group", "g-42"];
+    let shown = home.run_v2_human(None, &show, b"");
+    assert!(
+        shown.contains("scope         docs/a\\u{2028}b\\u{202e}\n"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains(&format!("reason        {reason}\n")),
+        "{shown}"
+    );
+    assert!(!shown.contains(['\u{2028}', '\u{202e}']), "{shown:?}");
+    let stored = home.ok(None, &[&show[..], &["--json"]].concat(), b"");
+    assert_eq!(stored["scopes"], json!([scope]));
+    assert_eq!(stored["reason"], reason);
 
     let update = [
         "unit", "update", "scribe", "--mode", "attack", "--group", "g-42",
@@ -1982,6 +2018,18 @@ fn human_unit_output_escapes_stored_text() {
             "{line}: {retired}"
         );
     }
+    let show = ["unit", "show", "extra", "--group", "g-42"];
+    let shown = home.run_v2_human(None, &show, b"");
+    assert!(
+        shown.contains("evidence      review\\u{202e} log, second\\u{2029}log\n"),
+        "{shown}"
+    );
+    assert!(!shown.contains(['\u{202e}', '\u{2029}']), "{shown:?}");
+    let stored = home.ok(None, &[&show[..], &["--json"]].concat(), b"");
+    assert_eq!(
+        stored["pickup"]["evidence"],
+        json!(["review\u{202e} log", "second\u{2029}log"])
+    );
 }
 
 #[test]
@@ -2358,10 +2406,7 @@ fn home_group_targets_resolve_or_refuse_in_each_command_familys_words() {
     }
 
     home.open_plan("g-23", "open-first", PLAN);
-    formation_store::Store::create(&home.path().join("rooms/old"))
-        .unwrap()
-        .write(|_| Ok(()))
-        .unwrap();
+    let _ = legacy_room::seed_sql(&home.path().join("rooms/old"), "");
     for (args, path) in families {
         for (target, code, message) in [
             ("./g-23", "invalid_group_id", path),
@@ -2518,4 +2563,241 @@ fn seat_and_unit_changes_record_who_made_them() {
         assert!(event["error_code"].is_null(), "{event}");
         assert!(event["duration_ms"].is_u64(), "{event}");
     }
+}
+
+/// A replayed `unit add` words the instruction for a commander with no start row from that seat's
+/// rank and provider. Commands give a commander a lieutenant or sergeant rank and a provider, so
+/// the other two values are written to the store.
+#[test]
+fn replayed_unit_add_words_a_missing_start_from_the_seat_rank_and_provider() {
+    let home = Home::new();
+    home.open_plan("g-35", "att-open-35", PLAN);
+
+    let platoon = [
+        "unit",
+        "add",
+        "platoon",
+        "dashboard",
+        "--provider",
+        "codex",
+        "--mode",
+        "defend",
+        "--group",
+        "g-35",
+        "--json",
+    ];
+    home.ok(None, &platoon, b"");
+    home.seed(
+        "UPDATE group_roster_seat SET role = 'colonel' WHERE name = 'dashboard-lt';
+         DELETE FROM group_seat_start WHERE seat = 'dashboard-lt';",
+    );
+    let replay = home.ok(None, &platoon, b"");
+    assert_eq!(replay["outcome"], "replayed");
+    assert_eq!(
+        replay["seats"][0]["action"],
+        "join from the opening chat: formation mail join dashboard-lt --group g-35"
+    );
+
+    let squad = [
+        "unit",
+        "add",
+        "squad",
+        "ci-fix",
+        "--parent",
+        "scribe",
+        "--reason",
+        "red base CI",
+        "--scope",
+        "scripts/ci",
+        "--exit-condition",
+        "base CI green",
+        "--group",
+        "g-35",
+        "--json",
+    ];
+    home.ok(None, &squad, b"");
+    home.seed(
+        "UPDATE group_unit SET provider = '' WHERE unit_id IN ('scribe', 'ci-fix');
+         DELETE FROM group_seat_start WHERE seat = 'scribe-sgt-1';",
+    );
+    let replay = home.ok(None, &squad, b"");
+    assert_eq!(replay["outcome"], "replayed");
+    assert_eq!(
+        replay["seats"][0]["action"],
+        "join in an agent session: formation mail join scribe-sgt-1 --group g-35"
+    );
+}
+
+#[test]
+fn unit_show_calls_a_joined_seat_without_activity_never_seen() {
+    let home = Home::new();
+    home.open_plan("g-84", "att-open-84", &minimal_battalion_plan());
+
+    let member = |shown: &Value| shown["members"][0].clone();
+    let human =
+        |home: &Home| home.run_v2_human(None, &["unit", "show", "hq", "--group", "g-84"], b"");
+    let shown_json = |home: &Home| {
+        home.ok(
+            None,
+            &["unit", "show", "hq", "--group", "g-84", "--json"],
+            b"",
+        )
+    };
+
+    // Never joined: `not joined`, with no generation recorded.
+    let before = human(&home);
+    assert!(before.contains("(colonel, not joined)"), "{before}");
+    assert_eq!(member(&shown_json(&home))["generation"], Value::Null);
+
+    // Freshly joined, no activity yet: `never seen`, as `group show` prints,
+    // even though the member carries no `seen` timestamp.
+    home.join("g-84", "0-colonel", "sess-colonel-1");
+    let fresh = human(&home);
+    assert!(fresh.contains("(colonel, never seen)"), "{fresh}");
+    assert!(!fresh.contains("(colonel, not joined)"), "{fresh}");
+    let fresh_member = member(&shown_json(&home));
+    assert_eq!(fresh_member["generation"], 1);
+    assert_eq!(fresh_member["seen"], Value::Null);
+    let group = home.run_v2_human(None, &["group", "show", "--group", "g-84"], b"");
+    assert!(group.contains("never seen"), "{group}");
+
+    // Record activity, then rebind to a new session: the rebind resets
+    // `seen`, so the bound seat is again `never seen`, never `not joined`.
+    home.ok(
+        Some("sess-colonel-1"),
+        &["mail", "who", "--group", "g-84", "--json"],
+        b"",
+    );
+    assert!(member(&shown_json(&home))["seen"].is_string());
+    home.join("g-84", "0-colonel", "sess-colonel-2");
+    let rebound = human(&home);
+    assert!(rebound.contains("(colonel, never seen)"), "{rebound}");
+    assert!(!rebound.contains("(colonel, not joined)"), "{rebound}");
+    let rebound_member = member(&shown_json(&home));
+    assert_eq!(rebound_member["generation"], 2);
+    assert_eq!(rebound_member["seen"], Value::Null);
+}
+
+// One gate answers both unit kinds; the codes, texts and their order are the surface.
+#[test]
+fn unit_add_replay_and_conflict_gate_words_each_answer_for_both_kinds() {
+    let home = Home::new();
+    home.open_plan("g-36", "att-open-36", PLAN);
+    home.join("g-36", "0-colonel", "sess-colonel");
+
+    let platoon = "unit add platoon alpha --provider codex --mode defend --group g-36 --json";
+    let squad = "unit add squad beta --parent scribe --reason r --scope beta --exit-condition done \
+                 --group g-36 --json";
+    let platoon_keyed = format!("{platoon} --request-id req-alpha");
+    let squad_keyed = format!("{squad} --private helper-x --request-id req-beta");
+    let run = |command: &str| {
+        let args: Vec<&str> = command.split_whitespace().collect();
+        home.run(Some("sess-colonel"), &args, b"")
+    };
+    let check = |rows: &[GateRow]| {
+        for (command, expected) in rows {
+            let out = run(command);
+            match expected {
+                Ok(outcome) => {
+                    assert!(out.status.success(), "{command}: {out:?}");
+                    let added: Value = serde_json::from_slice(&out.stdout).unwrap();
+                    assert_eq!(added["outcome"], *outcome, "{command}");
+                }
+                Err((code, message)) => {
+                    assert!(!out.status.success(), "{command}: {out:?}");
+                    let error: Value = serde_json::from_slice(&out.stderr).unwrap();
+                    assert_eq!(error["code"], *code, "{command}: {error}");
+                    assert_eq!(error["error"], *message, "{command}: {error}");
+                }
+            }
+        }
+    };
+
+    let bound_platoon =
+        "request `req-alpha` is already bound to unit `alpha` with a different assignment";
+    let bound_squad =
+        "request `req-beta` is already bound to unit `beta` with a different assignment";
+    let private_id = "identifier `helper-x` is already used by a private helper";
+    let advisor_id = "identifier `architecture` is already used by an advisor";
+    check(&[
+        (platoon_keyed.clone(), Ok("created")),
+        (squad_keyed.clone(), Ok("created")),
+        (platoon_keyed.clone(), Ok("replayed")),
+        (
+            format!("{platoon_keyed} --reason changed"),
+            Err(("unit_conflict", bound_platoon)),
+        ),
+        (
+            platoon_keyed.replace("alpha --provider", "other --provider"),
+            Err(("unit_conflict", bound_platoon)),
+        ),
+        (
+            platoon.to_owned(),
+            Err((
+                "unit_conflict",
+                "unit `alpha` already exists in group `g-36` with a different assignment",
+            )),
+        ),
+        (
+            format!("{squad} --request-id req-beta"),
+            Err(("unit_conflict", bound_squad)),
+        ),
+        (
+            format!("{squad} --private helper-x"),
+            Err((
+                "unit_conflict",
+                "unit `beta` already exists in group `g-36` with a different assignment",
+            )),
+        ),
+        (
+            platoon.replace("alpha", "helper-x"),
+            Err(("duplicate_id", private_id)),
+        ),
+        (
+            squad.replace("squad beta", "squad helper-x"),
+            Err(("duplicate_id", private_id)),
+        ),
+        (
+            platoon.replace("alpha", "architecture"),
+            Err(("duplicate_id", advisor_id)),
+        ),
+        (
+            squad.replace("squad beta", "squad architecture"),
+            Err(("duplicate_id", advisor_id)),
+        ),
+    ]);
+
+    for unit in ["squad beta", "platoon alpha"] {
+        let retire = format!(
+            "unit retire {unit} --confirm --claims none --evidence log-1 --worktree none \
+             --helper-results merged --group g-36 --json"
+        );
+        let out = run(&retire);
+        assert!(out.status.success(), "{retire}: {out:?}");
+    }
+
+    // Retirement answers before the assignment is compared.
+    check(&[
+        (
+            format!("{platoon_keyed} --reason changed"),
+            Err((
+                "unit_retired",
+                "request `req-alpha` belongs to retired unit `alpha` and cannot reactivate it",
+            )),
+        ),
+        (
+            platoon.to_owned(),
+            Err((
+                "unit_retired",
+                "unit `alpha` is retired in group `g-36` and cannot be reactivated",
+            )),
+        ),
+        (
+            squad.to_owned(),
+            Err((
+                "unit_retired",
+                "unit `beta` is retired in group `g-36` and cannot be reactivated",
+            )),
+        ),
+    ]);
 }

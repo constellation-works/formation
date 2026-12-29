@@ -25,10 +25,10 @@ pub(crate) fn open_home(root: &Path, lock_wait: Duration) -> cw_sqlite::Db {
 /// Open the database at `path` as one that never changes, inside a read transaction.
 ///
 /// SQLite then opens the main file alone, read-only and without a lock: it creates no `-wal` or
-/// `-shm` and ignores one that exists. Use it only where no process writes the database.
+/// `-shm` and ignores one that exists. Use it only where no process writes the database. `path`
+/// must already be resolved, because SQLite is told to follow no symbolic link.
 pub(crate) fn open_immutable(path: &Path) -> Result<Connection, Error> {
-    let real = crate::repository::scaffold::canonical(path)?;
-    let path = real.to_str().ok_or(Failure::DatabasePath)?;
+    let path = path.to_str().ok_or(Failure::DatabasePath)?;
     let mut uri = String::from("file:");
     for byte in path.bytes() {
         if byte.is_ascii_alphanumeric() || b"/._-".contains(&byte) {
@@ -168,10 +168,10 @@ fn verify_wal_mode(conn: &Connection, path: &Path) -> Result<(), Error> {
     if mode.eq_ignore_ascii_case("wal") {
         return Ok(());
     }
-    Err(Failure::from(cw_sqlite::Error::NotWal {
+    Err(Failure::NotWal {
         path: path.to_path_buf(),
         mode,
-    })
+    }
     .into())
 }
 
@@ -195,16 +195,8 @@ pub(crate) fn has_watch_reader(version: u32) -> bool {
     version >= schema::WATCH_READER_SCHEMA_VERSION
 }
 
-pub(crate) fn has_hook_state(version: u32) -> bool {
-    version >= schema::HOOK_STATE_SCHEMA_VERSION
-}
-
 pub(crate) fn has_watch_mail(version: u32) -> bool {
     version >= schema::WATCH_MAIL_SCHEMA_VERSION
-}
-
-pub(crate) fn has_hook_waiter(version: u32) -> bool {
-    version >= schema::HOOK_WAITER_SCHEMA_VERSION
 }
 
 pub(crate) fn has_grant(version: u32) -> bool {
@@ -313,4 +305,8 @@ pub(crate) fn has_home_predecessor(version: u32) -> bool {
 
 pub(crate) fn has_home_pickup_intent(version: u32) -> bool {
     version >= schema::HOME_PICKUP_INTENT_SCHEMA_VERSION
+}
+
+pub(crate) fn has_home_seat_prior_seen(version: u32) -> bool {
+    version >= schema::HOME_SEAT_PRIOR_SEEN_SCHEMA_VERSION
 }

@@ -17,22 +17,23 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt::Write as _;
 use std::time::Instant;
 
+use super::Authority;
 use super::brief;
 use super::brief::rule::OwnedEdit;
 use super::catalog;
 use super::group::GroupStatus;
 use super::legacy;
 use super::plan::{self, ExpandedPlan};
+use super::staffing::start_action;
 use super::{
-    AssignableKind, authorize_structural, check_assignable, occupied_obligations, retired_set_tx,
-    validate_optional_text, validate_seat_id, validate_unit_id,
+    AssignableKind, authorize_structural, check_assignable, check_not_closed, occupied_obligations,
+    retired_set_tx, validate_optional_text, validate_seat_id, validate_unit_id,
 };
-use crate::app::grant;
 use crate::composition;
 use crate::runtime::{self, Ctx, held};
 
 /// How these commands name themselves when they refuse a group target.
-const HOME_GROUP: &str = "roster commands";
+pub(in crate::app) const HOME_GROUP: &str = "roster commands";
 
 /// Suggested in place of a reserved seat ID.
 const SEAT_ID_EXAMPLE: &str = "orbit-sgt-1";
@@ -79,6 +80,16 @@ pub enum FieldChange<T> {
     Set(T),
     /// Clear the stored value.
     Clear,
+}
+
+impl<T: Clone> FieldChange<T> {
+    fn apply(&self, current: Option<&T>) -> Option<T> {
+        match self {
+            Self::Keep => current.cloned(),
+            Self::Set(value) => Some(value.clone()),
+            Self::Clear => None,
+        }
+    }
 }
 
 /// Request to add one individual seat to a versioned group.
@@ -427,8 +438,36 @@ struct PresenceSummary {
     retired_at: Option<String>,
 }
 
+/// A committed write and its strict post-write snapshot for the live view.
+pub(in crate::app) struct Change {
+    pub snapshot: formation_store::HomeSnapshot,
+    pub group_id: GroupId,
+    pub seat: String,
+    pub at: i64,
+    action: &'static str,
+    revision: u64,
+    set: Vec<String>,
+    removed: Vec<String>,
+    unchanged: Vec<String>,
+    notified: bool,
+}
+
+impl Change {
+    pub(in crate::app) fn finish(self, detail: SeatDetail) -> SeatMutation {
+        SeatMutation {
+            action: self.action,
+            revision: self.revision,
+            set: self.set,
+            removed: self.removed,
+            unchanged: self.unchanged,
+            notified: self.notified,
+            detail,
+        }
+    }
+}
+
 /// Add one individual seat with a stable seat ID to an active versioned group.
-pub(super) fn add(ctx: &Ctx<'_>, request: AddSeatRequest) -> Result<SeatMutation, Error> {
+pub(super) fn add(ctx: &Ctx<'_>, request: AddSeatRequest) -> Result<Change, Error> {
     validate_seat_id(&request.seat, SEAT_ID_EXAMPLE)?;
     let rank = validate_seated_rank(&request.rank)?;
     if let Some(unit) = request.unit.as_deref() {
@@ -552,7 +591,7 @@ pub(super) fn add(ctx: &Ctx<'_>, request: AddSeatRequest) -> Result<SeatMutation
         if group.roster().application()?.is_none() {
             group.roster().stamp(at, Some(&actor))?;
         }
-        let action = start_action(&group_id, &request.seat, rank);
+        let action = start_action(&group_id, &request.seat, rank, None);
         let starts = [NewSeatStart {
             seat: &request.seat,
             action: &action,
@@ -597,16 +636,17 @@ pub(super) fn add(ctx: &Ctx<'_>, request: AddSeatRequest) -> Result<SeatMutation
     })?;
 
     let snapshot = store.read()?;
-    let group = snapshot.group(&group_id)?;
-    let detail = build_seat_detail(&group, &request.seat, at)?;
-    Ok(SeatMutation {
+    Ok(Change {
+        snapshot,
+        group_id,
+        seat: request.seat,
+        at,
         action: "added",
         revision,
         set: set_labels,
         removed: removed_labels,
         unchanged: unchanged_labels,
         notified: false,
-        detail,
     })
 }
 
@@ -706,21 +746,8 @@ pub(super) fn list(ctx: &Ctx<'_>, filter: SeatListFilter) -> Result<SeatListing,
     })
 }
 
-/// Show one seat and its single live brief by exact seat ID.
-pub(super) fn show(ctx: &Ctx<'_>, seat_id: &str) -> Result<SeatDetail, Error> {
-    if let Some(room) = legacy::find(ctx.env)? {
-        return room.show(seat_id, (ctx.clock)().unix_timestamp());
-    }
-    reject_non_seat_lookup(seat_id)?;
-    let (store, group_id) = composition::resolve_home_group(ctx.env, HOME_GROUP)?;
-    let snapshot = store.read_compat()?;
-    let group = snapshot.group(&group_id)?;
-    let now = (ctx.clock)().unix_timestamp();
-    build_seat_detail(&group, seat_id, now)
-}
-
 /// Partially update one active seat's assignment fields and/or filed brief.
-pub(super) fn update(ctx: &Ctx<'_>, request: UpdateSeatRequest) -> Result<SeatMutation, Error> {
+pub(super) fn update(ctx: &Ctx<'_>, request: UpdateSeatRequest) -> Result<Change, Error> {
     reject_non_seat_lookup(&request.seat)?;
     if let FieldChange::Set(unit) = &request.unit {
         validate_unit_id(unit, UNIT_ID_RESERVED)?;
@@ -729,17 +756,15 @@ pub(super) fn update(ctx: &Ctx<'_>, request: UpdateSeatRequest) -> Result<SeatMu
         FieldChange::Set(list) => Some(validate_workspaces(list)?),
         FieldChange::Keep | FieldChange::Clear => None,
     };
-    if let FieldChange::Set(model) = &request.model {
-        validate_optional_text(Some(model.as_str()), "model")?;
-    }
-    if let FieldChange::Set(effort) = &request.effort {
-        validate_optional_text(Some(effort.as_str()), "effort")?;
-    }
-    if let FieldChange::Set(record) = &request.record {
-        validate_optional_text(Some(record.as_str()), "record")?;
-    }
-    if let FieldChange::Set(crew) = &request.crew {
-        validate_optional_text(Some(crew.as_str()), "crew")?;
+    for (field, change) in [
+        ("model", &request.model),
+        ("effort", &request.effort),
+        ("record", &request.record),
+        ("crew", &request.crew),
+    ] {
+        if let FieldChange::Set(value) = change {
+            validate_optional_text(Some(value.as_str()), field)?;
+        }
     }
 
     let (store, group_id) = composition::resolve_home_group(ctx.env, HOME_GROUP)?;
@@ -760,11 +785,7 @@ pub(super) fn update(ctx: &Ctx<'_>, request: UpdateSeatRequest) -> Result<SeatMu
             .groups()
             .get(&group_id)?
             .ok_or_else(|| Failure::GroupNotFound(group_id.to_string()))?;
-        if matches!(record.lifecycle, GroupLifecycle::Closed(_)) {
-            return Err(
-                Failure::Refused("group_state", format!("group `{group_id}` is closed")).into(),
-            );
-        }
+        check_not_closed(&record)?;
         let group = tx.group(&group_id)?;
         let roster = group.roster().seats()?;
         let target = find_exact_seat(&roster, &request.seat, group_id.as_str())?;
@@ -795,36 +816,16 @@ pub(super) fn update(ctx: &Ctx<'_>, request: UpdateSeatRequest) -> Result<SeatMu
         let old_unit = current_units.get(&target.name).cloned();
         let old_crew = current_crews.get(&target.name).cloned();
 
-        let next_unit = match &request.unit {
-            FieldChange::Keep => old_unit.clone(),
-            FieldChange::Set(value) => Some(value.clone()),
-            FieldChange::Clear => None,
-        };
+        let next_unit = request.unit.apply(old_unit.as_ref());
         let next_workspaces = match &request.workspaces {
             FieldChange::Keep => target.assigned_workspaces(),
             FieldChange::Set(_) => new_workspaces.clone().unwrap_or_default(),
             FieldChange::Clear => Vec::new(),
         };
-        let next_model = match &request.model {
-            FieldChange::Keep => target.model.clone(),
-            FieldChange::Set(value) => Some(value.clone()),
-            FieldChange::Clear => None,
-        };
-        let next_effort = match &request.effort {
-            FieldChange::Keep => target.effort.clone(),
-            FieldChange::Set(value) => Some(value.clone()),
-            FieldChange::Clear => None,
-        };
-        let next_record = match &request.record {
-            FieldChange::Keep => target.record.clone(),
-            FieldChange::Set(value) => Some(value.clone()),
-            FieldChange::Clear => None,
-        };
-        let next_crew = match &request.crew {
-            FieldChange::Keep => old_crew.clone(),
-            FieldChange::Set(value) => Some(value.clone()),
-            FieldChange::Clear => None,
-        };
+        let next_model = request.model.apply(target.model.as_ref());
+        let next_effort = request.effort.apply(target.effort.as_ref());
+        let next_record = request.record.apply(target.record.as_ref());
+        let next_crew = request.crew.apply(old_crew.as_ref());
 
         let retired = retired_set_tx(&group)?;
         let next_reports_to = match &request.reports_to {
@@ -979,16 +980,17 @@ pub(super) fn update(ctx: &Ctx<'_>, request: UpdateSeatRequest) -> Result<SeatMu
     })?;
 
     let snapshot = store.read()?;
-    let group = snapshot.group(&group_id)?;
-    let detail = build_seat_detail(&group, &request.seat, at)?;
-    Ok(SeatMutation {
+    Ok(Change {
+        snapshot,
+        group_id,
+        seat: request.seat,
+        at,
         action: "updated",
         revision,
         set: set_labels,
         removed: removed_labels,
         unchanged: unchanged_labels,
         notified,
-        detail,
     })
 }
 
@@ -1032,11 +1034,7 @@ pub(super) fn retire(ctx: &Ctx<'_>, request: RetireSeatRequest) -> Result<SeatRe
             .groups()
             .get(&group_id)?
             .ok_or_else(|| Failure::GroupNotFound(group_id.to_string()))?;
-        if matches!(record.lifecycle, GroupLifecycle::Closed(_)) {
-            return Err(
-                Failure::Refused("group_state", format!("group `{group_id}` is closed")).into(),
-            );
-        }
+        check_not_closed(&record)?;
         let group = tx.group(&group_id)?;
         let roster = group.roster().seats()?;
         let target = find_exact_seat(&roster, &request.seat, group_id.as_str())?.clone();
@@ -1221,16 +1219,15 @@ fn collect_group_seats(
     Ok(())
 }
 
-fn build_seat_detail(
+pub(in crate::app) fn build_seat_detail(
     group: &GroupSnapshot<'_>,
-    seat_id: &str,
+    seat: &RosterSeat,
     now: i64,
+    authority: Result<Authority, Error>,
 ) -> Result<SeatDetail, Error> {
     let record = group.record();
     let group_status = GroupStatus::from_lifecycle(&record.lifecycle);
     let group_closed = group_status == GroupStatus::Closed;
-    let roster = group.roster().seats()?;
-    let seat = find_exact_seat(&roster, seat_id, record.id.as_str())?;
     let stored_units = group.roster().units()?;
     let plan = load_expanded_plan(group);
     let plan_seat = plan
@@ -1248,8 +1245,11 @@ fn build_seat_detail(
         command: format!("formation duty show {}", seat.role),
     });
 
-    let effective_grants = grant::effective_seat_group(group, seat, &roster)?;
-    let rule_count = grant::active_rule_count_group(group, seat)?;
+    // Keep roster and card read errors ahead of authority errors.
+    let Authority {
+        settles,
+        rule_count,
+    } = authority?;
     let rule_noun = if rule_count == 1 { "rule" } else { "rules" };
 
     let title = resolve_live_title(
@@ -1331,11 +1331,7 @@ fn build_seat_detail(
             Some(details.recipients.join(", ")),
         );
     }
-    push_live(
-        &mut lines,
-        "settles",
-        Some(format_settles(&effective_grants)),
-    );
+    push_live(&mut lines, "settles", Some(settles));
     push_live(
         &mut lines,
         "rules",
@@ -1527,7 +1523,7 @@ fn validate_workspaces(workspaces: &[String]) -> Result<Vec<String>, Error> {
     Ok(deduped)
 }
 
-fn reject_non_seat_lookup(seat_id: &str) -> Result<(), Error> {
+pub(in crate::app) fn reject_non_seat_lookup(seat_id: &str) -> Result<(), Error> {
     if seat_id == Rank::Private.as_str() {
         return Err(Failure::Refused(
             "private_no_seat",
@@ -1546,7 +1542,7 @@ fn reject_non_seat_lookup(seat_id: &str) -> Result<(), Error> {
     Ok(())
 }
 
-fn find_exact_seat<'a>(
+pub(in crate::app) fn find_exact_seat<'a>(
     roster: &'a [RosterSeat],
     seat_id: &str,
     group_id: &str,
@@ -2007,25 +2003,6 @@ fn push_live(lines: &mut Vec<SeatBriefLine>, label: &str, text: Option<String>) 
     }
 }
 
-fn format_settles(effective: &grant::EffectiveSeat) -> String {
-    if effective.settles.is_empty() {
-        return "nothing".to_owned();
-    }
-    effective
-        .settles
-        .iter()
-        .map(|entry| {
-            let mut clause = format!("{} ({})", entry.class, entry.workspace);
-            if let Some(limit) = &entry.limit {
-                clause.push_str(": ");
-                clause.push_str(limit);
-            }
-            clause
-        })
-        .collect::<Vec<_>>()
-        .join("; ")
-}
-
 pub(super) fn render_brief_text(
     seat: &str,
     rank: &str,
@@ -2048,15 +2025,6 @@ fn history_view(entry: SeatHistoryEntry) -> SeatHistoryView {
         replaced_session_id: entry.replaced_session_id.map(|id| id.as_str().to_owned()),
         at: (entry.at > 0).then(|| rfc3339(entry.at)).flatten(),
     }
-}
-
-fn start_action(group: &GroupId, seat: &str, rank: Rank) -> String {
-    let opener = if rank == Rank::Colonel {
-        "from the opening chat"
-    } else {
-        "in an agent session"
-    };
-    format!("join {opener}: formation mail join {seat} --group {group}")
 }
 
 #[allow(clippy::too_many_arguments)]

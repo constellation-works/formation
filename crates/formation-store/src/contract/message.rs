@@ -125,6 +125,20 @@ pub struct Mailbox {
     pub seen: i64,
 }
 
+/// Mail from one owner that waits undelivered for one seat.
+pub struct Undelivered {
+    /// The sender, or for watch mail the seat that added the watch.
+    pub owner: String,
+    /// Addressed seat.
+    pub recipient: String,
+    /// Receipt of the oldest waiting envelope.
+    pub receipt: i64,
+    /// Unix seconds when that envelope was stored.
+    pub sent: i64,
+    /// Number of waiting envelopes.
+    pub count: i64,
+}
+
 /// Format Unix seconds as RFC 3339 UTC, or `None` when out of range.
 pub fn rfc3339(unix: i64) -> Option<String> {
     time::OffsetDateTime::from_unix_timestamp(unix)

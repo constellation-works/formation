@@ -74,7 +74,8 @@ gh run list -R "$repo" --branch "$base" --limit 40 \
 # workflow instead of splitting the retry from its failure; when two or more distinct
 # known origins share the same workflow and check name, missing-URL entries stay
 # separate so they cannot hide another origin's unresolved failure. A new push changes
-# the fingerprint.
+# the fingerprint. An unfinished entry is not a result: it takes no part in the grouping,
+# so it neither supersedes a finished entry nor counts as a known origin.
 # A conflict with the base is listed at once: nothing clears it by waiting. `mergeable`
 # is UNKNOWN while the forge is still computing it, and that is not a conflict. A rollup
 # entry with no usable name/context label fails the read, and the error names only the pull
@@ -96,6 +97,15 @@ gh pr list -R "$repo" --state open --limit 100 \
       if ($preferred | usable_label) then $preferred
       elif ($fallback | usable_label) then $fallback
       else "" end;
+    # GitHub stamps the completedAt of an unfinished check with the year-0001 placeholder.
+    # Never pass it to fromdateiso8601: macOS jq rejects it ("invalid gmtime
+    # representation"), while Linux jq returns a large negative number. A placeholder
+    # reads as not finished (no result, timestamp 0), so the grouping drops the entry:
+    # it neither reports, supersedes a finished entry, nor counts as a known origin.
+    def rollup_time:
+      (((.completedAt // "") | if . == "" then null else . end) // .createdAt // "") as $ts
+      | { ts: $ts,
+          placeholder: ($ts | if type == "string" then startswith("0001-") else false end) };
     def check_identity($pr):
       (.__typename // "" | if . == "" then null else . end) as $typename
       | (if $typename == "StatusContext" then first_label(.context; .name)
@@ -119,12 +129,19 @@ gh pr list -R "$repo" --state open --limit 100 \
     | { n: $pr, h: .headRefOid[0:9], b: (.baseRefName | clean), m: .mergeable,
         f: ([ .statusCheckRollup[]?
              | check_identity($pr) as $id
+             | rollup_time as $time
              | { kind: $id.kind, workflow: $id.workflow, origin: $id.origin, raw: $id.raw,
                  check: ($id.raw | clean),
-                 result: (.conclusion // .state),
-                 timestamp: (((.completedAt // "") | if . == "" then null else . end) // .createdAt // ""
-                             | if . == "" then 0 else fromdateiso8601 end) }
+                 result: (if $time.placeholder then null
+                          else (.conclusion // .state)
+                               | if . == "PENDING" or . == "EXPECTED" or . == "" then null else . end end),
+                 timestamp: (if $time.placeholder or ($time.ts == "") then 0
+                             else $time.ts | fromdateiso8601 end) }
            ]
+           # A PENDING or EXPECTED status, an empty-string conclusion/state, or an
+           # entry with no result is unfinished: it neither supersedes a finished
+           # entry nor counts as a distinct known origin.
+           | map(select(.result != null))
            | group_by([.kind, .workflow, .raw])
            | map(
                ([.[] | .origin | select(. != "")] | unique | length) as $known

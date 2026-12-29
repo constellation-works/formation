@@ -4,7 +4,7 @@ summary: How to run a first shift, from the setup it needs to the one line you t
 reader: someone who has installed Formation and has never run a shift
 question: how do I run my first shift?
 created_date: 2026-12-10
-updated_date: 2026-12-21
+updated_date: 2026-12-27
 ---
 
 # Your first shift
@@ -74,7 +74,7 @@ formation init
 | Client | What to know |
 | --- | --- |
 | **Claude** | Use a Claude desktop Code chat that has the session tools. A headless or terminal session may lack them. |
-| **Codex** | Seats run in desktop chats. A new chat is created only when you ask for one. |
+| **Codex** | Seats can run in desktop chats. A new chat is created only when you ask for one; a headless seat needs your agreement. |
 | **Antigravity** | It can hold a seat but cannot wake when idle. It sees mail at its next turn. |
 
 If the colonel cannot open a chat, it gives you the one line to paste into a chat you open yourself. The [Claude](../plugin/skills/formation/references/provider-claude.md), [Codex](../plugin/skills/formation/references/provider-codex.md) and [Antigravity](../plugin/skills/formation/references/provider-antigravity.md) references state each client's limits.
@@ -112,7 +112,7 @@ The colonel reads the last shift's handoff, checks each repository, writes the p
 | What you see | What it means |
 | --- | --- |
 | **The colonel's report** | Who started, what carried over and what waits for you. |
-| **New chats** | One for each seat, titled with the group and seat name. |
+| **Seat chats** | Desktop seats may have their own chats, titled with the group and seat name when the client supports it. |
 
 ### How to check on it
 
@@ -134,19 +134,19 @@ formation request list --waiting general
 
 ### How to answer
 
-Answer in chat, and the colonel records your words. Or do it from a terminal:
+Answer in chat, and the colonel records your words as a relayed answer. You can [list and overturn those](usage.md#requests-and-authority). Or do it from a terminal:
 
 ```sh
 formation request settle <request> --option b --note 'Keep them separate'
 ```
 
-Only your own words count as approval. A message between seats never does. By default a lieutenant can ship and land work in its repository. Releases, designs and operator actions stay yours unless you grant them for the day. See [Usage](usage.md#requests-and-authority).
+Give approvals in your own words. By default a lieutenant can ship and land work in its repository. Releases, designs and operator actions stay yours unless you grant them for the day. See [Usage](usage.md#requests-and-authority).
 
 ### How to end the shift
 
 Say `formation-complete` in the colonel's chat. In a lieutenant's chat, the same words close only that repository's platoon.
 
-The sessions stop taking new work, stop their watches and write their handoffs. The colonel then checks that no drain still works for the group, records that it checked, and closes it. [Usage](usage.md#closing-a-version-2-group) has the details.
+The sessions stop taking new work, stop their watches and write their handoffs. The colonel then checks that no drain still works for the group, records that it checked, and closes it. [Usage](usage.md#closing-a-group) has the details.
 
 ## The house file
 

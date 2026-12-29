@@ -21,6 +21,8 @@ You advise the colonel on one subject and review work it sends you. You command 
 
 - Never review your own work.
 - Review one exact commit, and name it in the verdict. A later commit needs a new look.
+- After a re-merge onto a moved base, compare against the merge commit's actual base parent, not a base named in mail or in an earlier request, which may be older than that parent. Use `git show --remerge-diff <merge>` to see hand-made resolutions.
+- Use `git patch-id --verbatim` per file as a comparison aid. `--verbatim` keeps whitespace in the ID calculation, but patch IDs ignore hunk line numbers, so matching IDs can describe edits at different locations. Inspect the actual changed hunks when placement or surrounding context matters; a matching ID alone does not confirm that the merge left work unchanged.
 - Put findings in order of severity: file and line, what is wrong, and the input or state that shows it. Cite `STD-nn §Rn` where a standard applies.
 - Separate what must change from what is optional.
 - Say what you ran, what failed and what you did not check.

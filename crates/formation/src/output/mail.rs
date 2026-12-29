@@ -5,7 +5,9 @@ mod envelope;
 mod tests;
 
 use cw_cli::{Cell, Column, Sink, Table};
-use formation_core::app::mail::{LogMessage, Message, Outcome, SeatStatus, SentMessage, Thread};
+use formation_core::app::mail::{
+    LogMessage, Message, Outcome, Reach, ScribeStatus, SeatMailbox, SentMessage, Thread,
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::io::{self, Write};
@@ -26,6 +28,30 @@ struct ThreadView<'a> {
     state: &'static str,
     first_line: &'a str,
     messages: &'a [LogMessage],
+}
+
+/// Keep a failed lookup's warning inside its single error diagnostic.
+pub(crate) fn unnamed_join(
+    outcome: Result<Outcome, formation_core::Error>,
+    mode: Mode,
+) -> ExitCode {
+    const WARNING: &str = "warning: unnamed mail join is deprecated.";
+    const COMMAND: &str = "formation mail join <seat> --group <group>";
+    match outcome {
+        Ok(joined) => {
+            let _ = writeln!(io::stderr().lock(), "{WARNING} Use {COMMAND}.");
+            result(Ok(joined), mode)
+        }
+        Err(error) => {
+            let message = super::common::error::message(&error);
+            let diagnostic = if message.contains(COMMAND) {
+                format!("{message}. {WARNING}")
+            } else {
+                format!("{message}. {WARNING} Use {COMMAND}.")
+            };
+            super::common::error::input_failure(error.code(), &diagnostic, mode)
+        }
+    }
 }
 
 /// Render one mail result in the resolved mode.
@@ -67,26 +93,30 @@ fn payload(out: &Outcome) -> Value {
             seat,
             generation,
             replaced_session,
+            scribe,
         } => json!({
             "group": group,
             "seat": seat,
             "generation": generation,
             "rebound": replaced_session.is_some(),
             "replaced_session": replaced_session,
+            "scribe": scribe,
         }),
-        Outcome::Seats(seats) => json!({"seats": seats
-            .iter()
-            .map(|seat| json!({
-                "name": seat.name,
-                "undelivered": seat.undelivered,
-                "unacknowledged": seat.unacknowledged,
-                "held": seat.held,
-                "seen": seat.seen,
-            }))
-            .collect::<Vec<_>>()}),
-        Outcome::Sent { id, receipt, held } => {
-            json!({"id": id, "receipt": receipt, "held": held})
-        }
+        Outcome::Left { group, seat } => json!({"group": group, "seat": seat}),
+        Outcome::Seats(seats) => json!({"seats": seats}),
+        Outcome::Sent {
+            id,
+            receipt,
+            held,
+            recipient,
+            seen,
+        } => json!({
+            "id": id,
+            "receipt": receipt,
+            "held": held,
+            "recipient_state": recipient,
+            "recipient_seen": seen,
+        }),
         Outcome::Inbox { messages, .. } => json!({"messages": messages}),
         Outcome::SentHistory { messages, total } => sent_history_payload(messages, *total),
         Outcome::Log { messages, .. } => json!({"messages": messages}),
@@ -94,7 +124,13 @@ fn payload(out: &Outcome) -> Value {
         Outcome::Show { selected, thread } => {
             json!({"message": thread[*selected], "thread": thread})
         }
-        Outcome::Ack(receipt) => json!({"acknowledged": receipt}),
+        Outcome::Ack(receipts) => json!({
+            "acknowledged": match receipts.as_slice() {
+                [receipt] => Some(receipt),
+                _ => None,
+            },
+            "receipts": receipts,
+        }),
     }
 }
 
@@ -109,26 +145,63 @@ fn write_human(out: &mut impl Write, outcome: &Outcome) -> io::Result<()> {
             group,
             seat,
             replaced_session,
+            scribe,
             ..
-        } => match replaced_session {
-            Some(session) => writeln!(
-                out,
-                "Rebound seat {seat} in group {group} (replaced session {session})"
-            ),
-            None => writeln!(out, "Joined group {group} as {seat}"),
-        },
+        } => {
+            match replaced_session {
+                Some(session) => write!(
+                    out,
+                    "Rebound seat {seat} in group {group} (replaced session {session})"
+                )?,
+                None => write!(out, "Joined group {group} as {seat}")?,
+            }
+            let message = match scribe {
+                ScribeStatus::NotLinked => "No Scribe link",
+                ScribeStatus::NoSession => "No session to join Scribe",
+                ScribeStatus::Unchanged => "Scribe unchanged",
+                ScribeStatus::Joined => "Joined Scribe",
+                ScribeStatus::Unavailable => "Scribe unavailable",
+                ScribeStatus::Unconfirmed => "Scribe did not confirm membership",
+            };
+            writeln!(out, ". {message}.")
+        }
+        Outcome::Left { group, seat } => writeln!(out, "Left seat {seat} in group {group}"),
         Outcome::Seats(_) => unreachable!("rendered with the seat table"),
-        Outcome::Sent { id, receipt, held } => writeln!(
+        Outcome::Sent {
+            id,
+            receipt,
+            recipient,
+            seen,
+            ..
+        } => writeln!(
             out,
-            "Sent {id} as receipt {receipt}; recipient is {}",
-            if *held { "present" } else { "not present" },
+            "Stored {id} as receipt {receipt}{}",
+            match recipient {
+                Some(Reach::Listening) => "; the recipient is listening".to_owned(),
+                Some(Reach::Working) =>
+                    "; the recipient is working and reads it when its turn ends".to_owned(),
+                Some(Reach::Away) => match short_time(seen.as_deref(), today()) {
+                    Some(at) => format!("; the recipient is away since {at} and must be woken"),
+                    None => "; the recipient is away and must be woken".to_owned(),
+                },
+                None => String::new(),
+            },
         ),
         Outcome::Inbox { .. } => unreachable!("rendered with envelopes"),
         Outcome::SentHistory { .. } => unreachable!("rendered with sent history"),
         Outcome::Log { .. } => unreachable!("rendered with log history"),
         Outcome::Threads { .. } => unreachable!("rendered with thread history"),
         Outcome::Show { .. } => unreachable!("rendered with envelopes"),
-        Outcome::Ack(receipt) => writeln!(out, "Acknowledged receipt {receipt}"),
+        Outcome::Ack(receipts) => writeln!(
+            out,
+            "Acknowledged receipt{} {}",
+            if receipts.len() == 1 { "" } else { "s" },
+            receipts
+                .iter()
+                .map(i64::to_string)
+                .collect::<Vec<_>>()
+                .join(", "),
+        ),
     }
 }
 
@@ -230,7 +303,7 @@ fn emit_envelopes<'a>(mut sink: Sink, envelopes: impl Iterator<Item = Envelope<'
 }
 
 /// `mail who`: one row per joined seat.
-fn seats_view(seats: &[SeatStatus], mode: Mode) -> ExitCode {
+fn seats_view(seats: &[SeatMailbox], mode: Mode) -> ExitCode {
     let mut sink = Sink::stdio(terminal::decide(mode));
     if seats.is_empty() {
         sink.notice("No joined seats.");
@@ -240,22 +313,22 @@ fn seats_view(seats: &[SeatStatus], mode: Mode) -> ExitCode {
     terminal::finish(sink, written)
 }
 
-/// Names first, then the two flags of presence, then the counts right-aligned.
-fn seat_table(seats: &[SeatStatus], today: Date) -> Table {
+/// Names first, then the seat's state and last activity, then the counts right-aligned.
+fn seat_table(seats: &[SeatMailbox], today: Date) -> Table {
     let mut table = Table::new([
         Column::new("SEAT"),
-        Column::new("HELD"),
+        Column::new("STATE"),
         Column::new("SEEN"),
         Column::new("UNDELIVERED").right(),
         Column::new("UNACKNOWLEDGED").right(),
     ]);
     for seat in seats {
         table.push([
-            Cell::new(seat.name.as_str()),
-            Cell::from(seat.held.map(|held| if held { "yes" } else { "no" })),
-            Cell::from(short_time(seat.seen.as_deref(), today)),
-            Cell::new(seat.undelivered.to_string()),
-            Cell::new(seat.unacknowledged.to_string()),
+            Cell::new(seat.status.name.as_str()),
+            Cell::from(seat.recipient_state.map(Reach::as_str)),
+            Cell::from(short_time(seat.status.seen.as_deref(), today)),
+            Cell::new(seat.status.undelivered.to_string()),
+            Cell::new(seat.status.unacknowledged.to_string()),
         ]);
     }
     table

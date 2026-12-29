@@ -30,7 +30,9 @@ The lieutenant works from the bottom up:
    ```
 
    Say what was delivered and verified, what is unfinished and where, every blocker and hold, and the next action with its owner. Say what you could not check. To edit it, use the revision it now shows.
-6. **Report your duties.** Every seat reports its starting and closing duty with evidence. Another seat verifies each one:
+6. **Report your duties.** Every seat that took part reports its starting and closing duty with evidence, and another seat verifies each one.
+   A planned seat that never joined has no reporting session and owes no closing evidence, even after retirement; do not chase a report for it.
+   A seat that did join still owes its assigned duties even if since unbound or retired. Reconcile its evidence rather than dropping it.
 
    ```sh
    formation duty report <seat> --generation <n> --phase closing --evidence-file <path> --reason "<result>" --group <group>
@@ -43,18 +45,23 @@ The lieutenant works from the bottom up:
 ## The colonel
 
 1. Tell every seat to close, and stop asking for new work. Close only the drains this shift started, and allow 15 minutes for running tasks. List what is still running.
-2. Read every platoon's handoff. Then write the group summary, naming the revision you read of each:
+2. Ask every seat for a few lessons that are written nowhere yet: what happened, the rule in one sentence, and the file where it belongs. "None" is a valid answer.
+3. Search the recorded lessons ([records](records.md#lessons)) and the file each one names. Drop what is already written.
+4. Write the rest where they go. Record each lesson as [records](records.md#lessons) describes. Its rule goes in the file the seat named: in this checkout, within your authority, make the change; in another repository, file a task there after checking that the named file exists on its current base. Where the house file sets a place or a limit for lessons, follow it.
+5. Give the general the exact text of any change that needs their approval, such as a house catalog entry. Make no such change yourself.
+6. Name the results in the group summary: each lesson recorded or changed, each task filed, each text waiting for the general, and each one dropped as already written.
+7. Read every platoon's handoff. Then write the group summary, naming the revision you read of each:
 
    ```sh
    formation group handoff <group> --write --revision 0 --review <repo>=<revision> < summary.md
    ```
 
    Cover the goal, what was achieved, decisions and why, what is unfinished, and the first three actions for the next shift. If a platoon changes its report, read it again and update `--review`.
-3. Settle or pass up every open request. List what stays open with its ID and holder.
-4. Run [record-check.sh](../scripts/record-check.sh) again and fix what differs.
-5. Record the shift's measures: requests that reached the general and how many could have been settled lower, how long they waited, tasks shipped, seats and reinforcements used, and reader gaps. Write "not measured" where you have no evidence.
-6. Run `formation watch stop`, then remove the remaining watches, or pause any you leave behind. An enabled watch left on blocks a verified close; a paused one does not.
-7. Write your record's execution summary and move it to review.
+8. Settle or pass up every open request. List what stays open with its ID and holder.
+9. Run [record-check.sh](../scripts/record-check.sh) again and fix what differs.
+10. Record the shift's measures: requests that reached the general and how many could have been settled lower, how long they waited, tasks shipped, seats and reinforcements used, and reader gaps. Write "not measured" where you have no evidence.
+11. Run `formation watch stop`, then remove the remaining watches, or pause any you leave behind. An enabled watch left on blocks a verified close; a paused one does not.
+12. Write your record's execution summary and move it to review.
 
 ## Close the group
 
@@ -85,7 +92,7 @@ formation group close <group> --revision <suspended revision> --inventory <artif
 3. The first `close` saves the inventory and prints its artifact ID. The second closes the group for good. The seat that closes must save the file. If the general closes from a terminal, you save it.
 
    Some hosts have a fence checker. There the checker decides, and the confirmation is not enough. If `close` asks for an `admission_fence`, follow the [usage guide](https://github.com/constellation-works/formation/blob/agent-main/docs/usage.md#closing-a-version-2-group).
-4. Then close the Scribe group with `scribe group close <group>`, run the Scribe pass for your own session if you opted in, and retire the chats as your [host reference](start.md#host-references) says.
+4. If you opened a linked Scribe group, close it with `scribe group close <group>`. Run the Scribe pass for your own session if you opted in, then retire the chats as your [host reference](start.md#host-references) says.
 
 ## Overnight residents
 

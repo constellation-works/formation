@@ -6,6 +6,7 @@ pub mod reader;
 mod room;
 mod rule;
 pub mod set;
+mod unread;
 
 use cw_base::{Error, Kind};
 use formation_store::SessionId;

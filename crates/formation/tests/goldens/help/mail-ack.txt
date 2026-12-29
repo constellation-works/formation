@@ -1,9 +1,9 @@
-Mark a receipt in this seat's inbox as handled
+Mark receipts in this seat's inbox as handled, all or none
 
-Usage: formation mail ack [OPTIONS] <RECEIPT>
+Usage: formation mail ack [OPTIONS] <RECEIPT>...
 
 Arguments:
-  <RECEIPT>  Numeric receipt from the inbox
+  <RECEIPT>...  Numeric receipts from the inbox
 
 Options:
       --as <SEAT>          Seat to act as [default: your session's; general in a terminal]

@@ -164,11 +164,10 @@ pub(crate) fn run(env: &Env, global: &GlobalOptions, args: Duty) -> ExitCode {
     };
     let mode = output::resolve_mode(json);
     if matches!(command, Command::Assigned(_) | Command::Record(_)) {
-        let target = match contract::resolve_target(env, global, mode) {
-            Ok(target) => target,
+        let scoped = match contract::scope_env(env.clone(), global, None, mode) {
+            Ok(scoped) => scoped,
             Err(code) => return code,
         };
-        let scoped = env.clone().with_mail_options(target, None);
         return duty::exec(&scoped, command, |result| output::duty_result(result, mode));
     }
     if global.group.is_some() {

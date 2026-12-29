@@ -1,15 +1,18 @@
 //! Local seat and inbox operations.
 
 mod ack;
+pub mod codex;
 pub(crate) mod inbox;
 mod join;
+mod leave;
 mod legacy;
 pub(crate) mod log;
+pub(super) mod reach;
 mod rule;
 pub(super) mod send;
 mod sent;
 mod thread;
-pub(crate) mod who;
+mod who;
 
 use cw_base::{Error, Kind};
 use formation_store::contract::{ADMIRAL, AuditInput, GENERAL};
@@ -21,7 +24,10 @@ use crate::composition::Caller;
 use crate::runtime;
 use crate::runtime::{App, AuditAction, Ctx, RoomAccess, Target};
 
+pub use crate::runtime::presence::SeatStatus;
 pub use formation_store::contract::{LogMessage, Message, SentMessage};
+pub use join::{Scribe, ScribeJoin, ScribeStatus};
+pub use reach::Reach;
 
 pub(super) const POLL_INTERVAL: Duration = Duration::from_millis(500);
 
@@ -30,7 +36,14 @@ pub(super) const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(15);
 /// A mail operation.
 pub enum Command<'a> {
     /// Register a seat.
-    Join(String),
+    Join {
+        /// Formation seat to bind.
+        name: String,
+        /// Only named joins need to request membership. Discovery already found it.
+        scribe: Option<&'a dyn Scribe>,
+    },
+    /// Give up the calling session's own seat.
+    Leave,
     /// List every joined seat.
     Who,
     /// Submit an envelope.
@@ -54,8 +67,8 @@ pub enum Command<'a> {
     Log(LogOptions),
     /// Read one envelope and its thread.
     Show(i64),
-    /// Acknowledge a receipt.
-    Ack(i64),
+    /// Acknowledge these receipts, all or none.
+    Ack(Vec<i64>),
 }
 
 /// Filters for room history.
@@ -96,17 +109,30 @@ pub enum Outcome {
         generation: u64,
         /// Previous session id when a different session took over the seat.
         replaced_session: Option<String>,
+        /// Outcome of the optional Scribe membership.
+        scribe: ScribeStatus,
+    },
+    /// The session gave up its seat.
+    Left {
+        /// Group the session left.
+        group: String,
+        /// Seat it held.
+        seat: String,
     },
     /// Every joined seat, ordered by name.
-    Seats(Vec<SeatStatus>),
+    Seats(Vec<SeatMailbox>),
     /// A stored envelope.
     Sent {
         /// Request identifier.
         id: String,
         /// Durable receipt.
         receipt: i64,
-        /// Whether a process was waiting on the recipient's mailbox when the send ran.
+        /// Whether the recipient was active within the presence window.
         held: bool,
+        /// When the recipient will read it, or `None` for `general`, who has no presence.
+        recipient: Option<Reach>,
+        /// When the recipient was last active, as RFC 3339 UTC, if it ever was.
+        seen: Option<String>,
     },
     /// Pending envelopes.
     Inbox {
@@ -146,23 +172,20 @@ pub enum Outcome {
         thread: Vec<LogMessage>,
     },
     /// Handled receipt.
-    Ack(i64),
+    Ack(Vec<i64>),
 }
 
 /// One joined seat as `mail who` lists it.
 #[derive(serde::Serialize)]
-pub struct SeatStatus {
-    /// Seat name.
-    pub name: String,
-    /// Envelopes addressed to the seat that no hook has delivered and it has not acknowledged.
-    pub undelivered: i64,
-    /// Envelopes addressed to the seat that it has not acknowledged, delivered or not.
-    pub unacknowledged: i64,
-    /// Whether a process was waiting on the seat's mailbox within the presence window, or `None`
-    /// for the admiral's seat, which has no presence.
-    pub held: Option<bool>,
-    /// When the seat last renewed its presence, as RFC 3339 UTC, or `None` when it never has.
-    pub seen: Option<String>,
+pub struct SeatMailbox {
+    /// Local diagnostic input, separate from reach and mailbox state.
+    #[serde(skip)]
+    pub codex: bool,
+    /// Its mailbox counts and presence.
+    #[serde(flatten)]
+    pub status: SeatStatus,
+    /// When the seat will read new mail, or `None` for `general`, who has no presence.
+    pub recipient_state: Option<Reach>,
 }
 
 #[derive(Clone, Copy)]
@@ -185,7 +208,7 @@ impl<'a> App for Mail<'a> {
     type Outcome = Outcome;
 
     fn preflight(cmd: &Command<'a>) -> Result<(), Error> {
-        if let Command::Join(name) = cmd {
+        if let Command::Join { name, .. } = cmd {
             rule::name(name)?;
             rule::unreserved(name)?;
         }
@@ -194,8 +217,9 @@ impl<'a> App for Mail<'a> {
 
     fn room_access<'cmd>(cmd: &'cmd Command<'a>) -> RoomAccess<'cmd> {
         match cmd {
-            Command::Join(name) => RoomAccess::Join(name),
-            Command::Who
+            Command::Join { name, .. } => RoomAccess::Join(name),
+            Command::Leave
+            | Command::Who
             | Command::Send { .. }
             | Command::Inbox(_)
             | Command::Sent(_)
@@ -207,14 +231,23 @@ impl<'a> App for Mail<'a> {
 
     fn audit(cmd: &Command<'a>) -> Option<AuditAction> {
         match cmd {
-            Command::Join(_) => Some(AuditAction::new(
+            Command::Join { .. } => Some(AuditAction::new(
                 "mail join",
                 [("seat", AuditInput::Redacted)],
             )),
-            Command::Ack(receipt) => Some(AuditAction::new(
-                "mail ack",
-                [("receipt", AuditInput::Integer(*receipt))],
-            )),
+            Command::Leave => Some(AuditAction::new("mail leave", [])),
+            Command::Ack(receipts) => Some(match receipts.as_slice() {
+                [receipt] => {
+                    AuditAction::new("mail ack", [("receipt", AuditInput::Integer(*receipt))])
+                }
+                _ => AuditAction::new(
+                    "mail ack",
+                    [(
+                        "receipts",
+                        AuditInput::Labels(receipts.iter().map(i64::to_string).collect()),
+                    )],
+                ),
+            }),
             Command::Send { reply_to, .. } => Some(AuditAction::new(
                 "mail send",
                 [
@@ -244,7 +277,8 @@ impl<'a> App for Mail<'a> {
                 "mail inbox",
                 [("wait", AuditInput::Duration(*wait))],
             )),
-            Command::Join(_)
+            Command::Join { .. }
+            | Command::Leave
             | Command::Ack(_)
             | Command::Send { .. }
             | Command::Sent(_)
@@ -256,30 +290,25 @@ impl<'a> App for Mail<'a> {
     fn run(ctx: &Ctx<'_>, cmd: Command<'a>) -> Result<Outcome, Error> {
         let now = (ctx.clock)().unix_timestamp();
 
-        if let Command::Join(name) = cmd {
+        if let Command::Join { name, scribe } = cmd {
             if let Some(home_join) = &ctx.home_join {
-                return join::run(
-                    &home_join.home,
-                    &home_join.group,
-                    home_join.session.as_ref(),
-                    name,
-                    now,
-                );
+                return join::run(home_join, ctx.env, name, scribe, now);
             }
             return Err(missing_context());
         }
 
         match ctx.target()? {
             Target::Legacy(mail) => {
-                if matches!(cmd, Command::Send { .. } | Command::Ack(_)) {
-                    return Err(read_only());
+                if matches!(cmd, Command::Leave | Command::Send { .. } | Command::Ack(_)) {
+                    return Err(runtime::legacy_read_only());
                 }
                 let seat = caller_to_seat_ref(&mail.caller)?;
                 let snapshot = mail.store.read_compat()?;
                 match cmd {
-                    Command::Join(_) | Command::Send { .. } | Command::Ack(_) => {
-                        Err(missing_context())
-                    }
+                    Command::Join { .. }
+                    | Command::Leave
+                    | Command::Send { .. }
+                    | Command::Ack(_) => Err(missing_context()),
                     Command::Who => legacy::who(&snapshot, seat, now),
                     Command::Inbox(_) => legacy::inbox(&snapshot, seat),
                     Command::Sent(limit) => sent::run(&snapshot, seat, limit),
@@ -290,7 +319,8 @@ impl<'a> App for Mail<'a> {
             Target::Home(home_group) => {
                 let seat = caller_to_seat_ref(&home_group.caller)?;
                 match cmd {
-                    Command::Join(_) => Err(missing_context()),
+                    Command::Join { .. } => Err(missing_context()),
+                    Command::Leave => leave::run(&home_group.home, &home_group.group, seat, now),
                     Command::Who => who::run(&home_group.home, &home_group.group, seat, now),
                     Command::Send {
                         to,
@@ -324,8 +354,8 @@ impl<'a> App for Mail<'a> {
                     Command::Show(receipt) => {
                         log::show_group(&home_group.home, &home_group.group, seat, receipt)
                     }
-                    Command::Ack(receipt) => {
-                        ack::run(&home_group.home, &home_group.group, seat, now, receipt)
+                    Command::Ack(receipts) => {
+                        ack::run(&home_group.home, &home_group.group, seat, now, receipts)
                     }
                 }
             }
@@ -334,7 +364,12 @@ impl<'a> App for Mail<'a> {
 
     fn target(out: &Outcome) -> Option<String> {
         match out {
-            Outcome::Sent { receipt, .. } | Outcome::Ack(receipt) => Some(receipt.to_string()),
+            Outcome::Sent { receipt, .. } => Some(receipt.to_string()),
+            Outcome::Left { seat, .. } => Some(seat.clone()),
+            Outcome::Ack(receipts) => match receipts.as_slice() {
+                [receipt] => Some(receipt.to_string()),
+                _ => None,
+            },
             Outcome::Joined { .. }
             | Outcome::Seats(_)
             | Outcome::Inbox { .. }
@@ -349,14 +384,6 @@ impl<'a> App for Mail<'a> {
 /// Run one mail operation and hand its typed outcome to the surface.
 pub fn exec<R>(env: &Env, cmd: Command<'_>, finish: impl FnOnce(Result<Outcome, Error>) -> R) -> R {
     runtime::exec::<Mail<'_>, R>(env, cmd, finish)
-}
-
-/// A write to a legacy room, which is only read.
-pub(in crate::app) fn read_only() -> Error {
-    refused(
-        "legacy_read_only",
-        "this is a legacy group and read-only; `group show`, `roster show` and `mail log` read it",
-    )
 }
 
 fn missing_context() -> Error {
@@ -414,10 +441,24 @@ fn touch_group_with_generation(
         SeatRef::Name(name) => {
             if tx.seats().touch(name, now)? {
                 Ok((name.to_owned(), None))
+            } else if tx
+                .seats()
+                .get(name)?
+                .is_some_and(|state| state.retired_at.is_some())
+            {
+                Err(refused(
+                    "unknown_seat",
+                    runtime::retired_seat_refusal(name, tx.group_id()),
+                ))
             } else {
                 Err(refused(
                     "unknown_seat",
-                    "seat is not an active seat in this group; run `formation mail join` first",
+                    format!(
+                        "seat `{name}` is not an active seat in group `{group}`; \
+                         run `formation mail join {name} --group {group}` \
+                         from the seat's session first",
+                        group = tx.group_id(),
+                    ),
                 ))
             }
         }

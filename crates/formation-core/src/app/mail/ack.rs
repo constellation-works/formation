@@ -7,24 +7,25 @@ pub(super) fn run(
     group: &GroupId,
     caller: SeatRef<'_>,
     now: i64,
-    receipt: i64,
+    receipts: Vec<i64>,
 ) -> Result<Outcome, Error> {
     home.write_group(group, |tx| {
         let (seat, generation) = touch_group_with_generation(tx, caller, now)?;
-        let acked = match generation {
-            Some(expected_generation) => {
-                tx.messages()
-                    .ack_for_generation(&seat, expected_generation, receipt)?
+        for &receipt in &receipts {
+            let acked = match generation {
+                Some(expected_generation) => {
+                    tx.messages()
+                        .ack_for_generation(&seat, expected_generation, receipt)?
+                }
+                None => tx.messages().ack(&seat, receipt)?,
+            };
+            if !acked {
+                return Err(refused(
+                    "unknown_receipt",
+                    format!("receipt {receipt} not found in this inbox; nothing was acknowledged"),
+                ));
             }
-            None => tx.messages().ack(&seat, receipt)?,
-        };
-        if acked {
-            Ok(Outcome::Ack(receipt))
-        } else {
-            Err(refused(
-                "unknown_receipt",
-                "receipt not found in this inbox",
-            ))
         }
+        Ok(Outcome::Ack(receipts))
     })
 }

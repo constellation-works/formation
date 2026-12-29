@@ -25,7 +25,9 @@ enum Action {
     Move(Move),
     /// Request, inspect or accept a platoon mode handoff.
     Update(Update),
-    /// List unit kind definitions, or deployed unit instances with --deployed.
+    /// List unit kind definitions offline.
+    Kinds(Kinds),
+    /// List definitions with a warning, or deployed units with --deployed.
     List(List),
     /// Explain a unit kind definition, or show a deployed unit instance.
     Show(Show),
@@ -164,11 +166,25 @@ struct Add {
 
 #[derive(Args)]
 #[command(after_help = "\
-Unit kind names (army-group, battalion, company, platoon, squad) are reserved for definitions.
-Pass --deployed to list deployed unit instances in the selected group.
+Unit kind names (army-group, battalion, company, platoon, squad) are reserved. Omit --group.
 
 Example:
-  formation unit list --json")]
+  formation unit kinds --json")]
+struct Kinds {
+    /// Print a JSON document.
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args)]
+#[command(after_help = "\
+Use unit kinds for offline definitions. Bare unit list still prints definitions but warns
+on stderr. Only after this warning ships in a published release can the general separately
+approve a default cutover. --group applies only to unit list --deployed; bare unit list
+rejects it.
+
+Example:
+  formation unit list --deployed --group g-23 --json")]
 struct List {
     /// List deployed unit instances in the selected group.
     #[arg(long)]
@@ -269,6 +285,15 @@ pub(crate) fn run(env: &Env, global: &GlobalOptions, args: Unit) -> ExitCode {
         Action::Update(args) => run_update(env, global, args),
         Action::Move(args) => run_move(env, global, args),
         Action::Add(args) => run_add(env, global, *args),
+        Action::Kinds(args) => {
+            let mode = output::resolve_mode(args.json);
+            if global.group.is_some() {
+                return contract::reject_group_for_command("unit kinds", mode);
+            }
+            roster::exec(env, Command::ListUnits, |result| {
+                output::roster_result(result, mode)
+            })
+        }
         Action::List(args) => run_list(env, global, args),
         Action::Show(args) => run_show(env, global, args),
         Action::Retire(args) => run_retire(env, global, args),
@@ -283,11 +308,10 @@ fn run_add(env: &Env, global: &GlobalOptions, args: Add) -> ExitCode {
             return output::contract_usage_error("invalid_private", &message, mode);
         }
     };
-    let target = match contract::resolve_target(env, global, mode) {
-        Ok(target) => target,
+    let env = match contract::scope_env(env.clone(), global, None, mode) {
+        Ok(env) => env,
         Err(code) => return code,
     };
-    let env = env.clone().with_mail_options(target, None);
     let kind = match args.kind {
         UnitKindArg::Squad => UnitManageKind::Squad,
         UnitKindArg::Platoon => UnitManageKind::Platoon,
@@ -374,11 +398,10 @@ fn run_add(env: &Env, global: &GlobalOptions, args: Add) -> ExitCode {
 
 fn run_retire(env: &Env, global: &GlobalOptions, args: Retire) -> ExitCode {
     let mode = output::resolve_mode(args.json);
-    let target = match contract::resolve_target(env, global, mode) {
-        Ok(target) => target,
+    let env = match contract::scope_env(env.clone(), global, None, mode) {
+        Ok(env) => env,
         Err(code) => return code,
     };
-    let env = env.clone().with_mail_options(target, None);
     let kind = match args.kind {
         UnitKindArg::Squad => UnitManageKind::Squad,
         UnitKindArg::Platoon => UnitManageKind::Platoon,
@@ -451,14 +474,13 @@ fn run_list(env: &Env, global: &GlobalOptions, args: List) -> ExitCode {
             return contract::reject_group_for_command("unit list", mode);
         }
         return roster::exec(env, Command::ListUnits, |result| {
-            output::roster_result(result, mode)
+            output::legacy_unit_list(result, mode)
         });
     }
-    let target = match contract::resolve_target(env, global, mode) {
-        Ok(target) => target,
+    let env = match contract::scope_env(env.clone(), global, None, mode) {
+        Ok(env) => env,
         Err(code) => return code,
     };
-    let env = env.clone().with_mail_options(target, None);
     roster::exec(&env, Command::ListDeployedUnits, |result| {
         output::roster_result(result, mode)
     })
@@ -474,11 +496,10 @@ fn run_show(env: &Env, global: &GlobalOptions, args: Show) -> ExitCode {
             output::roster_result(result, mode)
         });
     }
-    let target = match contract::resolve_target(env, global, mode) {
-        Ok(target) => target,
+    let env = match contract::scope_env(env.clone(), global, None, mode) {
+        Ok(env) => env,
         Err(code) => return code,
     };
-    let env = env.clone().with_mail_options(target, None);
     roster::exec(&env, Command::ShowDeployedUnit(args.unit), |result| {
         output::roster_result(result, mode)
     })
@@ -512,11 +533,10 @@ fn parse_privates(raw: &[String]) -> Result<Vec<PrivateHelperSpec>, String> {
 
 fn run_move(env: &Env, global: &GlobalOptions, args: Move) -> ExitCode {
     let mode = output::resolve_mode(args.json);
-    let target = match contract::resolve_target(env, global, mode) {
-        Ok(target) => target,
+    let env = match contract::scope_env(env.clone(), global, None, mode) {
+        Ok(env) => env,
         Err(code) => return code,
     };
-    let env = env.clone().with_mail_options(target, None);
 
     let action = match (args.platoon, args.parent) {
         (Some(platoon), Some(parent)) => CompanyAction::Move { platoon, parent },
@@ -536,25 +556,25 @@ fn run_move(env: &Env, global: &GlobalOptions, args: Move) -> ExitCode {
 
 fn run_update(env: &Env, global: &GlobalOptions, args: Update) -> ExitCode {
     let mode = output::resolve_mode(args.json);
-    let target = match contract::resolve_target(env, global, mode) {
-        Ok(target) => target,
+    let env = match contract::scope_env(env.clone(), global, None, mode) {
+        Ok(env) => env,
         Err(code) => return code,
     };
-    let env = env.clone().with_mail_options(target, None);
 
-    let command = |receipt| {
-        Command::UpdateUnit(roster::ModeRequest {
-            id: args.id,
-            mode: args.mode.into(),
-            receipt_revision: args.receipt,
-            accept: args.accept,
-            receipt,
-        })
+    let receipt = if args.receipt.is_some() {
+        match super::input::read_input(256 * 1024, "roster", mode) {
+            Ok(bytes) => bytes,
+            Err(code) => return code,
+        }
+    } else {
+        Vec::new()
     };
-    if args.receipt.is_some() {
-        return super::input::run(&env, command, mode);
-    }
-    roster::exec(&env, command(Vec::new()), |result| {
-        output::roster_result(result, mode)
-    })
+    let command = Command::UpdateUnit(roster::ModeRequest {
+        id: args.id,
+        mode: args.mode.into(),
+        receipt_revision: args.receipt,
+        receipt,
+        accept: args.accept,
+    });
+    roster::exec(&env, command, |result| output::roster_result(result, mode))
 }
