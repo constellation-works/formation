@@ -405,6 +405,30 @@ fn check_dependency_direction_catches_each_form_of_a_grant_to_mail_import() {
             "after_char_quote.rs",
             "const C: char = '\"';\nconst S: &str = \"/*\";\nuse crate::app::{mail};\n",
         ),
+        (
+            "after_escaped_char_quote_block_marker.rs",
+            "const C: char = '\\\"';\nconst S: &str = \"/*\";\nuse crate::app::{mail};\n",
+        ),
+        (
+            "after_escaped_byte_quote_block_marker.rs",
+            "const B: u8 = b'\\\"';\nconst S: &str = \"/*\";\nuse crate::app::{mail};\n",
+        ),
+        (
+            "after_escaped_char_quote_slashes.rs",
+            "const C: char = '\\\"';\nconst URL: &str = \"https://example.com\"; use crate::app::{mail};\n",
+        ),
+        (
+            "after_escaped_byte_quote_slashes.rs",
+            "const B: u8 = b'\\\"';\nconst URL: &str = \"https://example.com\"; use crate::app::{mail};\n",
+        ),
+        (
+            "after_escaped_char_quote_block_comment.rs",
+            "const C: char = '\\\"';\nuse crate::app::{/* note */ mail};\n",
+        ),
+        (
+            "after_escaped_byte_quote_block_comment.rs",
+            "const B: u8 = b'\\\"';\nuse crate::app::{/* note */ mail};\n",
+        ),
     ];
 
     let out = dependency_direction_over_grant(&forms);
@@ -433,6 +457,18 @@ fn check_dependency_direction_accepts_the_grant_runtime_legacy_refusal() {
             "use crate::{\n    /* note */\n    runtime::{*},\n};\n\
              /* use crate::app::{mail}; */\n\
              use crate::runtime::{legacy_read_only /* as mail */};\n",
+        ),
+        (
+            "escaped_char_quote_allowed.rs",
+            "const C: char = '\\\"';\nconst S: &str = \"/*\";\nuse crate::runtime::{legacy_read_only};\n",
+        ),
+        (
+            "escaped_byte_quote_allowed.rs",
+            "const B: u8 = b'\\\"';\nconst URL: &str = \"https://example.com\"; use crate::runtime::{legacy_read_only};\n",
+        ),
+        (
+            "escaped_char_quote_import_text.rs",
+            "const C: char = '\\\"';\nconst S: &str = \"use crate::app::{mail};\";\n",
         ),
     ]);
     assert!(
