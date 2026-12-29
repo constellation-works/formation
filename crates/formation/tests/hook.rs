@@ -940,27 +940,31 @@ echo
 #[cfg(unix)]
 #[test]
 fn codex_hook_listing_timeout_terminates_the_group_and_preserves_the_read() {
-    use std::fs;
-    use std::os::unix::fs::PermissionsExt;
-    use std::time::SystemTime;
+    use support::process_guard::{ProcessGuard, ProcessState};
 
     let group = Group::new();
     let cwd = group.root.path().canonicalize().unwrap();
     let server = group.root.bin().join("codex");
-    fs::write(
-        &server,
-        r##"#!/usr/bin/env python3
-import os, signal, sys
-
-def on_term(signum, frame):
+    let leader = ProcessGuard::new(cwd.join("leader.pid"));
+    let descendant = ProcessGuard::new(cwd.join("descendant.pid"));
+    // Both the leader and its forked descendant record their PID and start token and bound
+    // their own life with an alarm, so a failure here cannot leave either running inside the
+    // server's process group, which the test's child handle cannot signal.
+    let body = format!(
+        "import os, signal, sys\n{}\n{}",
+        support::process_guard::RECORD_IDENTITY_PY,
+        r##"def on_term(signum, frame):
     with open('term-' + str(os.getpid()), 'w') as marker:
         marker.write('term')
 
 signal.signal(signal.SIGTERM, on_term)
+signal.alarm(10)
 read_fd, write_fd = os.pipe()
 pid = os.fork()
 if pid == 0:
     os.close(read_fd)
+    signal.alarm(10)
+    record_identity(sys.argv[2])
     os.write(write_fd, b'1')
     os.close(write_fd)
     while True:
@@ -968,10 +972,7 @@ if pid == 0:
 os.close(write_fd)
 os.read(read_fd, 1)
 os.close(read_fd)
-with open('leader', 'w') as marker:
-    marker.write(str(os.getpid()))
-with open('descendant', 'w') as marker:
-    marker.write(str(pid))
+record_identity(sys.argv[1])
 sys.stdin.readline()
 print('{"id":1,"result":{"userAgent":"codex/test"}}', flush=True)
 sys.stdin.readline()
@@ -979,15 +980,47 @@ sys.stdin.readline()
 while True:
     signal.pause()
 "##,
-    )
-    .unwrap();
-    fs::set_permissions(server, fs::Permissions::from_mode(0o700)).unwrap();
+    );
+    support::process_guard::write_python_fixture(
+        &server,
+        &support::process_guard::python3(),
+        &[leader.path(), descendant.path()],
+        &body,
+    );
     let mut command = group.command();
     command
         .env("CODEX_HOME", &cwd)
         .env("CODEX_THREAD_ID", "sender")
         .args(["status", "--json"]);
-    let out = SpawnedChild::spawn(&mut command).wait_within(Duration::from_secs(10));
+    let mut child = SpawnedChild::spawn(&mut command);
+    // Watch for both SIGTERM markers while the read runs, so the grace interval is measured
+    // monotonically from the signals instead of from a wall-clock file time.
+    let termed = |guard: &ProcessGuard| {
+        guard
+            .pid()
+            .is_some_and(|pid| cwd.join(format!("term-{pid}")).exists())
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let termed_at = loop {
+        if termed(&leader) && termed(&descendant) {
+            break Instant::now();
+        }
+        assert!(
+            child.is_running(),
+            "formation exited before both fixture processes received SIGTERM"
+        );
+        assert!(
+            Instant::now() < deadline,
+            "fixture processes did not receive SIGTERM within 10s"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let out = child.wait_within(Duration::from_secs(10));
+    assert!(
+        termed_at.elapsed() >= Duration::from_millis(180),
+        "the SIGKILL sweep did not wait out the grace interval: {:?}",
+        termed_at.elapsed()
+    );
     assert!(out.status.success(), "{out:?}");
     let _: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert!(
@@ -995,22 +1028,24 @@ while True:
             .unwrap()
             .contains("unverified")
     );
-    let leader: libc::pid_t = fs::read_to_string(cwd.join("leader"))
-        .unwrap()
-        .parse()
-        .unwrap();
-    let descendant: libc::pid_t = fs::read_to_string(cwd.join("descendant"))
-        .unwrap()
-        .parse()
-        .unwrap();
-    let leader_term = cwd.join(format!("term-{leader}"));
-    assert!(cwd.join(format!("term-{descendant}")).exists());
-    let signaled = fs::metadata(leader_term).unwrap().modified().unwrap();
-    assert!(SystemTime::now().duration_since(signaled).unwrap() >= Duration::from_millis(180));
-    // SAFETY: signal zero only checks whether the recorded process still exists.
-    assert_eq!(unsafe { libc::kill(leader, 0) }, -1);
-    assert_eq!(
-        std::io::Error::last_os_error().raw_os_error(),
-        Some(libc::ESRCH)
+    assert!(
+        leader.pid().is_some(),
+        "the leader never recorded its identity"
     );
+    assert!(
+        leader.exited_within(Duration::from_secs(5)),
+        "the leader did not exit after the SIGKILL sweep: {:?}",
+        leader.state()
+    );
+    assert_eq!(leader.state(), ProcessState::Exited);
+    assert!(
+        descendant.pid().is_some(),
+        "the descendant never recorded its identity"
+    );
+    assert!(
+        descendant.exited_within(Duration::from_secs(5)),
+        "the descendant did not exit after the SIGKILL sweep: {:?}",
+        descendant.state()
+    );
+    assert_eq!(descendant.state(), ProcessState::Exited);
 }
