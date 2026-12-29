@@ -158,7 +158,77 @@ use_leaves() {
     [[ -n "$f" ]] && files+=("$f")
   done < <(find "$1" -name '*.rs' -not -path '*/tests/*' 2>/dev/null | sort)
   [[ ${#files[@]} -eq 0 ]] && return 0
-  awk '
+  awk -v apos="'" '
+    # Return the number of `#` delimiters if `quote_pos` opens a raw string
+    # literal (`r"..."`, `br#"..."#`, `cr#"..."#`), else -1.
+    function raw_prefix(src, quote_pos,    j, k, prev) {
+      j = quote_pos - 1
+      k = 0
+      while (j >= 1 && substr(src, j, 1) == "#") {
+        k++
+        j--
+      }
+      if (j < 1 || substr(src, j, 1) != "r") return -1
+      prev = (j > 1) ? substr(src, j - 1, 1) : ""
+      if (prev == "" || prev !~ /[A-Za-z0-9_]/) return k
+      if ((prev == "b" || prev == "c") && (j == 2 || substr(src, j - 2, 1) !~ /[A-Za-z0-9_]/)) return k
+      return -1
+    }
+    # Strip line (`//`) and nested block (`/* ... */`) comments while leaving
+    # comment-like markers inside string literals intact.
+    function strip_comments(src,    out, i, n, c, nextc, hashes) {
+      out = ""
+      n = length(src)
+      for (i = 1; i <= n; i++) {
+        c = substr(src, i, 1)
+        nextc = (i < n) ? substr(src, i + 1, 1) : ""
+        if (comment_depth > 0) {
+          if (c == "/" && nextc == "*") {
+            comment_depth++
+            i++
+          } else if (c == "*" && nextc == "/") {
+            comment_depth--
+            i++
+            if (comment_depth == 0) out = out " "
+          }
+        } else if (in_raw) {
+          if (c == "\"" && substr(src, i + 1, raw_hashes) == raw_end) {
+            out = out "\"" raw_end
+            i += raw_hashes
+            in_raw = 0
+          } else {
+            out = out c
+          }
+        } else if (in_str) {
+          out = out c
+          if (c == "\\" && i < n) {
+            i++
+            out = out substr(src, i, 1)
+          } else if (c == "\"") {
+            in_str = 0
+          }
+        } else if (c == "/" && nextc == "/") {
+          break
+        } else if (c == "/" && nextc == "*") {
+          comment_depth = 1
+          i++
+        } else if (c == "\"") {
+          hashes = raw_prefix(src, i)
+          if (hashes >= 0) {
+            in_raw = 1
+            raw_hashes = hashes
+            raw_end = ""
+            while (hashes-- > 0) raw_end = raw_end "#"
+          } else if (!(i > 1 && substr(src, i - 1, 1) == apos && nextc == apos)) {
+            in_str = 1
+          }
+          out = out c
+        } else {
+          out = out c
+        }
+      }
+      return out
+    }
     # Add the word just read to the path, unless it renames it (`as x`).
     function take() {
       if (word == "as") {
@@ -178,11 +248,9 @@ use_leaves() {
       pending = renamed = 0
       alias = ""
     }
-    FNR == 1 { in_use = 0 }
+    FNR == 1 { in_use = comment_depth = in_str = in_raw = raw_hashes = 0; raw_end = "" }
     {
-      line = $0
-      sub(/\/\/.*/, "", line)
-      line = line " "
+      line = strip_comments($0) " "
       # One pass per statement: a line may hold several.
       while (line != "") {
         if (!in_use) {
@@ -214,7 +282,12 @@ use_leaves() {
             break
           } else {
             take()
-            if (c == ":") path = path c
+            if (c == ":") {
+              path = path c
+            } else if (c == "*") {
+              path = path c
+              pending = 1
+            }
           }
         }
         # Keep the `;`: the next `use` is anchored on it.

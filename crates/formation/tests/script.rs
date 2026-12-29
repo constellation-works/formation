@@ -274,14 +274,35 @@ fn check_dependency_direction_catches_grouped_std_net_import() {
 
     let core = root.join("crates/formation-core/src");
     fs::create_dir_all(&core).unwrap();
-    fs::write(core.join("lib.rs"), "use std::{fmt, net};\n").unwrap();
+    let cases = [
+        ("lib.rs", "use std::{fmt, net};\n"),
+        ("glob.rs", "use std::{net::{*}};\n"),
+        (
+            "block_comment.rs",
+            "use std::{/* ok */ net::TcpListener};\n",
+        ),
+        (
+            "multiline_block_comment.rs",
+            "use std::{\n    /* multi\n       line */ net::TcpListener\n};\n",
+        ),
+    ];
+    for (name, body) in cases {
+        fs::write(core.join(name), body).unwrap();
+    }
 
     let out = run_script(&script);
     assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        String::from_utf8_lossy(&out.stderr)
-            .contains("no crate of Formation opens a network socket")
+        stderr.contains("no crate of Formation opens a network socket"),
+        "{stderr}"
     );
+    for (name, _) in cases {
+        assert!(
+            stderr.contains(&format!("crates/formation-core/src/{name}:")),
+            "{name} was accepted: {stderr}"
+        );
+    }
 }
 
 /// Runs `scripts/check-dependency-direction.sh` over a throwaway workspace that passes the whole
@@ -348,6 +369,42 @@ fn check_dependency_direction_catches_each_form_of_a_grant_to_mail_import() {
             "pub(crate) use crate::{\n    app::{\n        duty, mail as post,\n    },\n};\n",
         ),
         ("relative.rs", "use super::{super::{mail::{self}}};\n"),
+        ("grouped_glob.rs", "use crate::app::{mail::{*}};\n"),
+        ("nested_glob.rs", "use crate::{app::{mail::{*}}};\n"),
+        ("relative_glob.rs", "use super::{mail::{*}};\n"),
+        ("block_comment.rs", "use crate::app::{/* note */ mail};\n"),
+        (
+            "nested_block_comment.rs",
+            "use crate::{/* note */ app::{mail}};\n",
+        ),
+        (
+            "multiline_block_comment.rs",
+            "use crate::app::{\n    /* multi\n       line */\n    mail\n};\n",
+        ),
+        (
+            "nested_block_comment_in_comment.rs",
+            "use crate::app::{/* outer /* inner */ still */ mail};\n",
+        ),
+        (
+            "line_comment_in_block_comment.rs",
+            "use crate::app::{/* // */ mail};\n",
+        ),
+        (
+            "block_comment_before_glob.rs",
+            "use crate::app::{mail::{/* note */ *}};\n",
+        ),
+        (
+            "after_string_comment_marker.rs",
+            "const S: &str = \"/*\";\nuse crate::app::{mail};\n",
+        ),
+        (
+            "after_raw_string_comment_marker.rs",
+            "const S: &str = r#\"/*\"#;\nuse crate::app::{mail};\n",
+        ),
+        (
+            "after_char_quote.rs",
+            "const C: char = '\"';\nconst S: &str = \"/*\";\nuse crate::app::{mail};\n",
+        ),
     ];
 
     let out = dependency_direction_over_grant(&forms);
@@ -370,6 +427,12 @@ fn check_dependency_direction_accepts_the_grant_runtime_legacy_refusal() {
         (
             "nested.rs",
             "use crate::{\n    app::mail_log,\n    runtime::{legacy_read_only as mail},\n};\n",
+        ),
+        (
+            "glob_and_comment.rs",
+            "use crate::{\n    /* note */\n    runtime::{*},\n};\n\
+             /* use crate::app::{mail}; */\n\
+             use crate::runtime::{legacy_read_only /* as mail */};\n",
         ),
     ]);
     assert!(
