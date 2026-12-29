@@ -43,7 +43,6 @@ docs/usage.md paragraph 170
 docs/usage.md paragraph 168
 docs/usage.md paragraph 160
 docs/usage.md paragraph 150
-docs/usage.md paragraph 122
 docs/usage.md paragraph 119
 docs/usage.md paragraph 117
 docs/usage.md paragraph 113

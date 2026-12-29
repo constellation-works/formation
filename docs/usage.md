@@ -782,7 +782,9 @@ In Codex, `formation status` and `formation mail who` check the local CLI profil
 
 If hooks changed, are disabled or cannot be verified, a warning on stderr points to **Settings → Hooks** or `/hooks`. Review each hook before you enable or trust it. JSON output and delivery routes stay unchanged.
 
-Codex skips a plugin hook until you trust it, and a successful install does not show that mail will arrive. After `make update-plugins` refreshes the Codex plugin, Formation uses the `codex` CLI on your `PATH` to start `codex app-server` and request its `hooks/list` for the current directory. The report describes the CLI's `CODEX_HOME`, which can differ from what a desktop app uses. It evaluates only listing entries for the installed plugin `formation@formation-local`, and only its `UserPromptSubmit` and `Stop` hooks:
+Codex skips a plugin hook until you trust it, and a successful install does not show that mail will arrive. After `make update-plugins` refreshes the Codex plugin, Formation uses the `codex` CLI on your `PATH` to start `codex app-server` and request its `hooks/list` for the script's checkout root, not for your current directory, even when launched from a subdirectory. The report describes the CLI's `CODEX_HOME`, which can differ from what a desktop app uses:
+
+It identifies the installed plugin `formation@formation-local` across all listing entries. Only its `UserPromptSubmit` and `Stop` mail hooks — the two events in the plugin bundle — get per-event verdicts, which decide `trusted`, `NEEDS REVIEW`, or `UNVERIFIED`. Printed source paths cover every entry for that plugin, whatever the event, so an extra same-plugin source such as `SessionStart` appears but does not by itself change the mail verdicts:
 
 | Report | What to do |
 | --- | --- |
