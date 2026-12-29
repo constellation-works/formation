@@ -118,8 +118,9 @@ skill manifest have separate checks.
 
 The checker compares the working tree with the merge base of `HEAD` and
 `origin/agent-main`, `agent-main` or `HEAD~1`, in that order. It rejects a changed
-creation date or a body edit with an unchanged update date, unless that update
-date is already today in UTC. Without history it checks fields only. To choose
+creation date or a content edit (body, title, summary or other frontmatter) with an
+unchanged update date, unless that update date is already today in UTC. Without
+history it checks fields only. To choose
 a base, run `FORMATION_DOC_BASE=<commit> make docs-check` or pass `--base <commit>`
 to the checker. An explicit base must resolve.
 

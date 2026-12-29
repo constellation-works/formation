@@ -16,8 +16,15 @@ CREATED = "2020-01-01"
 OLD = "2020-02-02"
 
 
-def page(updated=OLD, body="original", created=CREATED):
-    return f"---\ncreated_date: {created}\nupdated_date: {updated}\n---\n{body}\n"
+def page(updated=OLD, body="original", created=CREATED, title=None, summary=None, validated=None):
+    fields = ""
+    if title is not None:
+        fields += f"title: {title}\n"
+    if summary is not None:
+        fields += f"summary: {summary}\n"
+    if validated is not None:
+        fields += f"last_validated: {validated}\n"
+    return f"---\n{fields}created_date: {created}\nupdated_date: {updated}\n---\n{body}\n"
 
 
 class DocumentDates(unittest.TestCase):
@@ -57,6 +64,7 @@ class DocumentDates(unittest.TestCase):
 
     def test_dates_without_history(self):
         self.write(page("2020-02-29"))
+        self.write(page(title="Guide", summary="A summary."), "docs/titled.md")
         self.write("plain Markdown\n", "README.md")
         self.write("---\nname: formation\n---\n", "plugin/skills/formation/SKILL.md")
         for path in ("CHANGELOG.md", "docs/standards/example.md"):
@@ -81,8 +89,9 @@ class DocumentDates(unittest.TestCase):
     def test_explicit_base_and_unchanged_body(self):
         self.write(page())
         self.commit()
-        self.write(page().replace("created_date", "title: Guide\ncreated_date"))
-        self.check("--base", "HEAD", FORMATION_DOC_BASE="invalid")
+        self.write(page(title="Guide"))
+        self.check("--base", "HEAD", FORMATION_DOC_BASE="invalid",
+                   error="title changed without refreshing")
         self.write(page(created="2019-12-31"))
         self.check(error="created_date must stay", FORMATION_DOC_BASE="HEAD")
         self.write(page(body="edited"))
@@ -93,6 +102,23 @@ class DocumentDates(unittest.TestCase):
         self.git("mv", "docs/a page.md", "docs/renamed page.md")
         self.write(page(body="edited"), "docs/renamed page.md")
         self.check("--base", "HEAD", error="renamed page.md: body changed")
+
+    def test_metadata_edits_need_refreshed_date(self):
+        self.write(page(title="Guide", summary="Original.", validated="2020-02-02"))
+        self.commit()
+        self.write(page(title="Guide", summary="Edited.", validated="2020-02-02"))
+        self.check("--base", "HEAD", error="summary changed without refreshing")
+        self.write(page(title="Handbook", summary="Original.", validated="2020-02-02"))
+        self.check("--base", "HEAD", error="title changed without refreshing")
+        self.write(page("2020-02-03", title="Handbook", summary="Edited.", validated="2020-02-02"))
+        self.check("--base", "HEAD")
+        self.write(page(validated="2020-02-03", title="Guide", summary="Original."))
+        self.check("--base", "HEAD")
+        today = datetime.now(timezone.utc).date().isoformat()
+        self.write(page(today, title="Guide", summary="Original."))
+        self.commit()
+        self.write(page(today, title="Guide", summary="Edited today."))
+        self.check("--base", "HEAD")
 
     def test_two_edits_today(self):
         today = datetime.now(timezone.utc).date().isoformat()
