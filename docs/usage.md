@@ -4,7 +4,7 @@ summary: How an operator runs a shift in practice — what to say to the colonel
 reader: an operator who has never run a Formation shift
 question: how do I run a shift in practice?
 created_date: 2026-11-24
-updated_date: 2026-12-28
+updated_date: 2026-12-29
 last_validated: 2026-12-20
 ---
 
@@ -765,11 +765,11 @@ A rerun updates or retires unchanged files and hook groups that `init` wrote, an
 
 ### Check Codex mail after a refresh
 
-In Codex, `formation status` and `formation mail who` check the local CLI profile and current directory. A terminal checks when the group shows a Codex seat. Check other hosts separately.
+In Codex, `formation status` and `formation mail who` check the local CLI profile and current directory. From a terminal, the check runs when the group shows a Codex seat. `status` runs it only after a successful read of a versioned group; when you inspect an archived room, it does not run the hook check. Check other hosts separately.
 
 If hooks changed, are disabled or cannot be verified, a warning on stderr points to **Settings → Hooks** or `/hooks`. Review each hook before you enable or trust it. JSON output and delivery routes stay unchanged.
 
-Codex skips a plugin hook until you trust it, and a successful install does not show that mail will arrive. After `make update-plugins` refreshes the Codex plugin, it prints what Codex's app server reports for the Formation hooks, `UserPromptSubmit` and `Stop`:
+Codex skips a plugin hook until you trust it, and a successful install does not show that mail will arrive. After `make update-plugins` refreshes the Codex plugin, Formation uses the `codex` CLI on your `PATH` to start `codex app-server` and request its `hooks/list` for the current directory. The report describes the CLI's `CODEX_HOME`, which can differ from what a desktop app uses. It evaluates only listing entries for the installed plugin `formation@formation-local`, and only its `UserPromptSubmit` and `Stop` hooks:
 
 | Report | What to do |
 | --- | --- |
@@ -777,7 +777,7 @@ Codex skips a plugin hook until you trust it, and a successful install does not 
 | `trusted` | Do not approve again. Run the smoke check |
 | `UNVERIFIED` | Codex gave no usable status, so trust and delivery are unverified. Check both hooks in **Settings → Hooks** or `/hooks`, then run the smoke check |
 
-Only you approve hooks: Formation never writes Codex trust. With `codex-cli` 0.179.0, a change to any file in the installed plugin, including the skill alone, can turn a trusted hook into `modified`. The report describes the `codex` on your `PATH` and its `CODEX_HOME`, which can differ from what a desktop app uses. To print the report again, run `python3 -I scripts/report-codex-hook-trust.py` from the checkout.
+Only you approve hooks: Formation never writes Codex trust. With `codex-cli` 0.179.0, a change to any file in the installed plugin, including the skill alone, can turn a trusted hook into `modified`. To print the report again, run `python3 -I scripts/report-codex-hook-trust.py` from the checkout.
 
 Run the smoke check after each plugin refresh or Codex upgrade, and again after you approve hooks. It opens a small test group with one seat, so run it between shifts: a second group that is not closed makes other terminal commands ask for `--group`. Use a new token each time, such as `smoke-20261222a`, in place of `<token>`:
 
