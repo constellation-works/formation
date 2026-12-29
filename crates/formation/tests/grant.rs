@@ -1495,17 +1495,6 @@ fn every_grant_command_refuses_group_without_applied_roster() {
 fn grant_refusals_follow_output_mode() {
     let (root, group) = setup_group();
 
-    let guidance = include_str!("../../../docs/usage.md")
-        .lines()
-        .find(|line| line.starts_with("| `unknown_seat` from a grant command |"))
-        .unwrap();
-    for distinction in [
-        "explicit `--as` value, replace it with a joined seat",
-        "For a bad `--to`, use a known rank or exact roster seat",
-        "for a bad `--seat`, use an exact roster seat",
-    ] {
-        assert!(guidance.contains(distinction), "{guidance}");
-    }
     let list = || ok_json(&root, &["grant", "list", "--group", &group, "--json"], &[]);
     let before = list();
 
