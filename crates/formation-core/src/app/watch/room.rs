@@ -13,7 +13,7 @@ use formation_store::{GroupId, GroupSnapshot, GroupTx, HomeStore, Snapshot, Stor
 use super::{Ctx, Error, SeatRef, caller_ref, refused};
 use crate::app::mail::Reach;
 use crate::app::mail::send::{only_the_colonel, unknown_recipient};
-use crate::runtime::{Target, legacy_read_only, reserve_envelope_id};
+use crate::runtime::{Target, legacy_read_only, reserve_envelope_id, retired_seat_refusal};
 
 /// Run one expression against whichever store is behind the view.
 macro_rules! each {
@@ -469,21 +469,20 @@ fn legacy_session(seat: Option<String>) -> Result<Occupant, Error> {
 }
 
 fn occupied(group: &GroupId, name: &str, state: Option<GroupSeatState>) -> Result<Occupant, Error> {
-    state
-        .filter(|state| state.retired_at.is_none())
-        .map(|state| Occupant {
+    match state {
+        Some(state) if state.retired_at.is_none() => Ok(Occupant {
             seat: state.name,
             generation: Some(state.generation),
-        })
-        .ok_or_else(|| {
-            refused(
-                "unknown_seat",
-                format!(
-                    "seat `{name}` is not an active seat in group `{group}`; \
-                     run `formation mail join {name} --group {group}` from the seat's session first"
-                ),
-            )
-        })
+        }),
+        Some(_) => Err(refused("unknown_seat", retired_seat_refusal(name, group))),
+        None => Err(refused(
+            "unknown_seat",
+            format!(
+                "seat `{name}` is not an active seat in group `{group}`; \
+                 run `formation mail join {name} --group {group}` from the seat's session first"
+            ),
+        )),
+    }
 }
 
 fn holds(state: Option<GroupSeatState>, occupant: &Occupant) -> bool {

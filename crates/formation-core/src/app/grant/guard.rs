@@ -10,6 +10,7 @@ use super::{ClassSpec, GrantEffect, rule};
 use crate::app::roster::catalog::GroupVersion;
 use crate::app::roster::keeper;
 use crate::composition::Caller;
+use crate::runtime::retired_seat_refusal;
 
 /// One side of an authority change, including that side's house class definitions.
 pub(super) struct Authority<'a> {
@@ -160,9 +161,24 @@ pub(super) fn require_joined_caller_group_tx(
             {
                 return Err(rule::private_no_seat());
             }
+            let rostered = roster.iter().any(|seat| seat.name == *name);
             if tx.seats().active_seen(name)?.is_some() {
                 Ok(name.clone())
-            } else if roster.iter().any(|seat| seat.name == *name) {
+            } else if tx
+                .seats()
+                .get(name)?
+                .is_some_and(|state| state.retired_at.is_some())
+            {
+                let code = if rostered {
+                    "seat_required"
+                } else {
+                    "unknown_seat"
+                };
+                Err(rule::refused(
+                    code,
+                    retired_seat_refusal(name, tx.group_id()),
+                ))
+            } else if rostered {
                 Err(rule::refused(
                     "seat_required",
                     format!(

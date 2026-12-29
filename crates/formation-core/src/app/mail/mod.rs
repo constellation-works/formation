@@ -441,6 +441,15 @@ fn touch_group_with_generation(
         SeatRef::Name(name) => {
             if tx.seats().touch(name, now)? {
                 Ok((name.to_owned(), None))
+            } else if tx
+                .seats()
+                .get(name)?
+                .is_some_and(|state| state.retired_at.is_some())
+            {
+                Err(refused(
+                    "unknown_seat",
+                    runtime::retired_seat_refusal(name, tx.group_id()),
+                ))
             } else {
                 Err(refused(
                     "unknown_seat",
