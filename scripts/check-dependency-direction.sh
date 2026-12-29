@@ -354,7 +354,7 @@ ban_import() {
 app_order_violations() {
   LC_ALL=C use_leaves "$1" 1 | LC_ALL=C awk -F'\t' '
     BEGIN {
-      level["artifact"] = level["redact"] = level["wake"] = 1
+      level["artifact"] = level["platoon"] = level["redact"] = level["wake"] = 1
       level["duty"] = 2
       level["roster"] = 3
       level["grant"] = level["mail"] = 4
@@ -429,8 +429,11 @@ app_order_violations() {
           if (!is_app(root, scope[i]) || !sub(/^[^:]+::/, "", prefix)) continue
         }
         sub(/::.*/, "", prefix)
-        if (prefix in level && prefix != from &&
-            (level[from] <= level[prefix] || (from == "update" && prefix == "hook")))
+        # Pure platoon policy cannot depend on another app, including
+        # command subjects that have not yet been split out of roster.
+        if (prefix != from && (from == "platoon" ||
+            (prefix in level && level[from] <= level[prefix]) ||
+            (from == "update" && prefix == "hook")))
           print loc[i] ": " from " must not import " prefix ": " line[i]
       }
     }
@@ -515,6 +518,8 @@ ban_import "$CORE/app/grant" 'super(::super)*' 'mail'                      "gran
 ban "$CORE/app"     'AuditGuard|Runtime::start'                           "an app runs through runtime::exec; it must not start the runtime or the audit guard"
 for app in "$CORE"/app/*/mod.rs; do
   [[ -e "$app" ]] || continue
+  # Platoon is a pure policy module, checked with the other rules below.
+  [[ "$app" == "$CORE/app/platoon/mod.rs" ]] && continue
   grep -q 'runtime::exec::<' "$app" || err "${app#"$CORE"/}: exec must forward to runtime::exec"
 done
 # There is no shared app: code two apps need goes to the lower app or the runtime.
@@ -522,7 +527,7 @@ for shared in common shared util; do
   [[ -e "$CORE/app/$shared" || -e "$CORE/app/$shared.rs" ]] && err "core/app/$shared: put shared code in the lower app or in runtime/"
 done
 # An app's rules are pure: no store, no runtime, no composition (R5).
-for rules in "$CORE"/app/*/rule.rs "$CORE"/app/*/rules; do
+for rules in "$CORE/app/platoon" "$CORE"/app/*/rule.rs "$CORE"/app/*/rules; do
   [[ -e "$rules" ]] || continue
   ban "$rules" 'crate::(runtime|composition)|Store\b|Snapshot|Tx\b'      "${rules#"$CORE"/}: rules are pure functions over record shapes"
   ban_import "$rules" 'crate' 'runtime|composition'                       "${rules#"$CORE"/}: rules are pure functions over record shapes"

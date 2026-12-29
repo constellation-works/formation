@@ -1,4 +1,4 @@
-//! Platoon plan validation, rank/unit catalog, group and seat operations and legacy room views.
+//! Roster command dispatch, group and seat operations and legacy room views.
 
 mod brief;
 pub mod catalog;
