@@ -570,7 +570,11 @@ fn antigravity_session_binds_mail_watch_grant_and_request_without_as() {
     // Naming another seat does not lend it to a joined session.
     let mut named = session_cmd(&root, &home, "ANTIGRAVITY_CONVERSATION_ID", captain);
     named.args(["mail", "inbox", "--as", "chief"]);
-    expect_refusal(&named.output().unwrap(), "unauthorized_session", None);
+    expect_refusal(
+        &named.output().unwrap(),
+        "unauthorized_session",
+        Some("session is bound to seat `captain`"),
+    );
 
     for (winner_var, winner, loser) in [
         ("CLAUDE_CODE_SESSION_ID", "claude-wins", "agy-loses-claude"),
@@ -585,7 +589,11 @@ fn antigravity_session_binds_mail_watch_grant_and_request_without_as() {
         assert!(winner_inbox["messages"].as_array().unwrap().is_empty());
         let mut lost = session_cmd(&root, &home, "ANTIGRAVITY_CONVERSATION_ID", loser);
         lost.args(["mail", "inbox", "--group", "trial"]);
-        expect_refusal(&lost.output().unwrap(), "unauthorized_session", None);
+        expect_refusal(
+            &lost.output().unwrap(),
+            "unauthorized_session",
+            Some("session is not bound to an active seat"),
+        );
     }
 }
 
@@ -1949,6 +1957,12 @@ fn a_join_returns_its_group_and_seat_and_writes_only_the_database() {
     bare_group::open(&home, "g-24");
     let cross = run(Some("sess-2"), &["join", "captain", "--group", "g-24"]);
     expect_refusal(&cross, "cross_group_conflict", None);
+    let wrong_group = run(Some("sess-2"), &["inbox", "--group", "g-24"]);
+    expect_refusal(
+        &wrong_group,
+        "unauthorized_session",
+        Some("session is bound to group `g-23`"),
+    );
     let snap = HomeStore::open(&home).unwrap().read().unwrap();
     assert!(snap.group(&g24).unwrap().seats().list().unwrap().is_empty());
     drop(snap);
