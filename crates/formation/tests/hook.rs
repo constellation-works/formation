@@ -856,3 +856,81 @@ echo
         }
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn codex_hook_listing_timeout_terminates_the_group_and_preserves_the_read() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::SystemTime;
+
+    let group = Group::new();
+    let cwd = group.root.path().canonicalize().unwrap();
+    let server = group.root.bin().join("codex");
+    fs::write(
+        &server,
+        r##"#!/usr/bin/env python3
+import os, signal, sys
+
+def on_term(signum, frame):
+    with open('term-' + str(os.getpid()), 'w') as marker:
+        marker.write('term')
+
+signal.signal(signal.SIGTERM, on_term)
+read_fd, write_fd = os.pipe()
+pid = os.fork()
+if pid == 0:
+    os.close(read_fd)
+    os.write(write_fd, b'1')
+    os.close(write_fd)
+    while True:
+        signal.pause()
+os.close(write_fd)
+os.read(read_fd, 1)
+os.close(read_fd)
+with open('leader', 'w') as marker:
+    marker.write(str(os.getpid()))
+with open('descendant', 'w') as marker:
+    marker.write(str(pid))
+sys.stdin.readline()
+print('{"id":1,"result":{"userAgent":"codex/test"}}', flush=True)
+sys.stdin.readline()
+sys.stdin.readline()
+while True:
+    signal.pause()
+"##,
+    )
+    .unwrap();
+    fs::set_permissions(server, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut command = group.command();
+    command
+        .env("CODEX_HOME", &cwd)
+        .env("CODEX_THREAD_ID", "sender")
+        .args(["status", "--json"]);
+    let out = SpawnedChild::spawn(&mut command).wait_within(Duration::from_secs(10));
+    assert!(out.status.success(), "{out:?}");
+    let _: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(
+        String::from_utf8(out.stderr)
+            .unwrap()
+            .contains("unverified")
+    );
+    let leader: libc::pid_t = fs::read_to_string(cwd.join("leader"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let descendant: libc::pid_t = fs::read_to_string(cwd.join("descendant"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let leader_term = cwd.join(format!("term-{leader}"));
+    assert!(cwd.join(format!("term-{descendant}")).exists());
+    let signaled = fs::metadata(leader_term).unwrap().modified().unwrap();
+    assert!(SystemTime::now().duration_since(signaled).unwrap() >= Duration::from_millis(180));
+    // SAFETY: signal zero only checks whether the recorded process still exists.
+    assert_eq!(unsafe { libc::kill(leader, 0) }, -1);
+    assert_eq!(
+        std::io::Error::last_os_error().raw_os_error(),
+        Some(libc::ESRCH)
+    );
+}
