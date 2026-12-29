@@ -858,6 +858,18 @@ fn general_changes_refuse_a_caller_without_a_joined_seat_and_change_nothing() {
         assert_eq!(out.status.code(), Some(1), "{out:?}");
         let error: Value = serde_json::from_slice(&out.stderr).unwrap();
         assert_eq!(error["code"], "unauthorized_session");
+
+        let mut stranger = args.to_vec();
+        stranger.extend(["--as", "nobody", "--json"]);
+        let out = group.request(None, &stranger);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let error: Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(error["code"], "unknown_seat");
+        assert_eq!(
+            error["error"],
+            "seat `nobody` has not joined group `trial`; \
+             run `formation mail join nobody --group trial` from the seat's session first"
+        );
     }
 
     assert_eq!(group.json(None, &["list"]), before);

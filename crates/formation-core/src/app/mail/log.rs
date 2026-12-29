@@ -39,9 +39,13 @@ pub(in crate::app) fn group_caller(
         SeatRef::Admiral => Ok(None),
         SeatRef::Name(name) if name == GENERAL => Ok(None),
         SeatRef::Name(name) if snapshot.seats().contains(name)? => Ok(Some(name.to_owned())),
-        SeatRef::Name(_) => Err(refused(
+        SeatRef::Name(name) => Err(refused(
             "unknown_seat",
-            "seat has not joined this group; run `formation mail join` first",
+            format!(
+                "seat `{name}` has not joined group `{group}`; \
+                 run `formation mail join {name} --group {group}` from the seat's session first",
+                group = snapshot.group_id(),
+            ),
         )),
         SeatRef::Session(session) => {
             snapshot

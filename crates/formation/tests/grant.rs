@@ -621,22 +621,30 @@ fn grant_writes_refuse_a_caller_without_a_joined_seat_and_change_nothing() {
         }
     }
 
-    // A seat on the roster that never joined the group is not a joined seat.
+    // A seat on the roster that never joined the group is not a joined seat, and the refusal
+    // names the join that binds it.
+    let stranger = run_bin(
+        &root,
+        &[
+            "grant",
+            "revoke",
+            &id,
+            "--group",
+            &group,
+            "--as",
+            "orbit-sgt",
+        ],
+        &[],
+    );
+    assert_eq!(stranger.status.code(), Some(1));
+    let diagnostic: Value = serde_json::from_slice(&stranger.stderr).unwrap();
+    assert_eq!(diagnostic["code"], "seat_required");
     assert_eq!(
-        err_code(
-            &root,
-            &[
-                "grant",
-                "revoke",
-                &id,
-                "--group",
-                &group,
-                "--as",
-                "orbit-sgt",
-            ],
-            &[]
-        ),
-        "seat_required"
+        diagnostic["error"],
+        format!(
+            "seat `orbit-sgt` is not an active seat in group `{group}`; \
+             run `formation mail join orbit-sgt --group {group}` from the seat's session first"
+        )
     );
 
     assert_eq!(

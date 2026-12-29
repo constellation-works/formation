@@ -35,7 +35,11 @@ pub(super) fn run_group(
             if !snapshot.seats().contains_active(name)? {
                 return Err(refused(
                     "unknown_seat",
-                    "seat is not an active seat in this group; run `formation mail join` first",
+                    format!(
+                        "seat `{name}` is not an active seat in group `{group}`; \
+                         run `formation mail join {name} --group {group}` \
+                         from the seat's session first"
+                    ),
                 ));
             }
             name.to_owned()
