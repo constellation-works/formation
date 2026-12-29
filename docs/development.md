@@ -4,7 +4,7 @@ summary: The one command to run before handoff, and what to run after a change t
 reader: a contributor who is about to hand off a change to Formation
 question: what must I run before handoff, and what else does my kind of change need?
 created_date: 2026-11-24
-updated_date: 2026-12-28
+updated_date: 2026-12-29
 last_validated: 2026-12-12
 ---
 
@@ -122,6 +122,13 @@ creation date or a body edit with an unchanged update date, unless that update
 date is already today in UTC. Without history it checks fields only. To choose
 a base, run `FORMATION_DOC_BASE=<commit> make docs-check` or pass `--base <commit>`
 to the checker. An explicit base must resolve.
+
+The Linux (docs-only and full) and macOS jobs fetch full history. For a pull
+request merge, CI verifies that the second parent is the submitted head and
+sets `FORMATION_DOC_BASE` to the first parent. This excludes changes already
+on the base branch even if the event names an earlier commit. A direct head
+checkout uses the event base. A push uses the preceding push commit when
+available, including when the pushed commit is a merge.
 
 `make docs-check` also runs `scripts/check-doc-prose.py`, a ratchet on the STD-09 word caps (§R39) and contents lists (§R36), with its fixtures. The vendored checker only warns; the ratchet fails on a new or longer block over its cap, and on a new or larger gap in a long page's contents list.
 

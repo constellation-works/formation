@@ -109,7 +109,20 @@ jobs:
     # every download against the SHA-256 recorded in its manifest.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: Set document date base
+        env:
+          EVENT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # The merge ref can include base changes made after the event's base SHA.
+          if [[ -n "$PR_HEAD" && "$(git rev-parse HEAD)" != "$PR_HEAD" ]]; then
+            test "$(git rev-parse --verify HEAD^2)" = "$PR_HEAD"
+            EVENT_BASE=$(git rev-parse --verify HEAD^1)
+          fi
+          if [[ "$EVENT_BASE" =~ ^[0-9a-f]{40}$ && "$EVENT_BASE" != 0000000000000000000000000000000000000000 ]]; then
+            echo "FORMATION_DOC_BASE=$EVENT_BASE" >> "$GITHUB_ENV"
+          fi
       - name: Check documentation and policies (skip compilation and tests)
         if: env.DOCS_ONLY == 'true'
         run: |
@@ -148,7 +161,20 @@ jobs:
     # every download against the SHA-256 recorded in its manifest.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: Set document date base
+        env:
+          EVENT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # The merge ref can include base changes made after the event's base SHA.
+          if [[ -n "$PR_HEAD" && "$(git rev-parse HEAD)" != "$PR_HEAD" ]]; then
+            test "$(git rev-parse --verify HEAD^2)" = "$PR_HEAD"
+            EVENT_BASE=$(git rev-parse --verify HEAD^1)
+          fi
+          if [[ "$EVENT_BASE" =~ ^[0-9a-f]{40}$ && "$EVENT_BASE" != 0000000000000000000000000000000000000000 ]]; then
+            echo "FORMATION_DOC_BASE=$EVENT_BASE" >> "$GITHUB_ENV"
+          fi
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with: { toolchain: "1.96.0", components: "rustfmt, clippy" }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
