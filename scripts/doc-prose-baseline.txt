@@ -9,7 +9,6 @@
 # shorten the block or complete the list. A renamed page takes its rows along.
 docs/architecture/formation-core.md contents 4
 docs/architecture/formation-core.md paragraph 100
-docs/architecture/formation-core.md table-cell 67
 docs/architecture/formation-core.md table-cell 53
 docs/architecture/formation-store.md paragraph 170
 docs/architecture/formation-store.md table-cell 87
