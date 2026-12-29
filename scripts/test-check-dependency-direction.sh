@@ -150,5 +150,24 @@ cp "$file" "$original"
 message='update must not import hook'
 check reject 'use super::{hook::hidden};'
 check accept 'use super::init::HookProvider; use crate::runtime::hidden;'
+cp "$original" "$file"
+mkdir -p "$app/platoon"
+file="$app/platoon/plan.rs"
+touch "$file" "$app/platoon/mod.rs"
+cp "$file" "$original"
+for subject in rank roster unit group; do
+  message="platoon must not import $subject"
+  check reject "use crate::app::{$subject as command};"
+done
+message='platoon must not import roster'
+check reject 'use super::super::{roster::Command};'
+check reject 'use crate::app as a; fn example() { a::roster::exec(); }'
+message='rules are pure functions over record shapes'
+check reject 'use crate::{runtime::Ctx};'
+check accept 'use super::catalog; use formation_store::contract::roster::Rank;'
+cp "$original" "$file"
+file="$app/roster/mod.rs"
+cp "$file" "$original"
+check accept 'pub use crate::app::platoon::plan::{decode_plan, validate_plan};'
 [[ "$failures" -eq 0 ]] || exit 1
 printf '%s\n' 'dependency-direction self-test: passed'

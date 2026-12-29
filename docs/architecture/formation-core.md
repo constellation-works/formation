@@ -39,13 +39,14 @@ Each subject under `app/` keeps its command and outcome types beside its workflo
 | --- | --- |
 | `app/artifact.rs` | Internal publication of shift evidence for `duty report`, `duty handoff`, `group handoff` and `group close`: checks local source paths, derives operation ids, and saves or stages bytes at a group revision under the verified seat's attribution |
 | `app/duty/` | Offline reading and validation of the operator's duty file in the Formation home (`file.rs`: the global and rank tables, three phases, additive composition, reading `formation_store::contract::roster::Rank` directly) and the exact text and SHA-256 digest a group pins. `assigned.rs` checks occupant generations via `runtime::holds_session`, independent verification and stored evidence for phase events, without importing `app/roster/` |
-| `app/grant/` | Authority grants, withholds, house catalogs (`house` commands) and group rules (`rule` commands), with pure rules in `rule.rs`. Reach collects the store's borrowed `RosterSeat` workspace view into sorted sets |
+| `app/grant/` | Grants, withholds and reach over borrowed roster workspaces. House catalogs (`house.rs`) and rule evaluation (`rule.rs`) share this owner because both determine effective grant authority |
 | `app/hook.rs` | Mail delivery into client **hooks** (Claude Code, Codex and Antigravity callbacks), including generation-fenced Claude waiter leases across indexed `formation.sqlite3` session routes |
 | `app/init/` | Offline installation and reconciliation of the embedded skill, provider hooks and the init receipt |
 | `app/mail/` | Group join (including optional linked Scribe membership after commit) and leave for each **seat** (participant), the `who` workflow and recipient reach lookup, send, inbox polling, sent history, log, threads and acknowledgements |
+| `app/platoon/` | Offline plan decoding, validation and expansion (`plan.rs`) and the shared rank and unit definitions (`catalog.rs`). Roster re-exports their public items so existing Rust paths use the same definitions |
 | `app/redact.rs` | Applies the shared durability redactor (`formation_store::contract::redaction::RedactedText`) with the secret values captured in `Env` to descriptive fields before persistence |
 | `app/request/` | Opening, advising, passing, settling, reopening, carrying and listing delegated-authority requests. Known workspaces and settlement membership read the store's borrowed `RosterSeat` workspace view; routing policy stays here |
-| `app/roster/` | Pure platoon-plan tree validation and expansion (`plan.rs`), the shared platoon-command rank and unit definition catalog (`catalog.rs`), group opening, change, staffing and close, seats and briefs, the reader of closed legacy rooms (`legacy.rs`), the limits and parsing of the lines filed on a brief (`brief/`), and **group authority** (`keeper.rs`: the general or the group's opening colonel), which `app/grant/` and `app/request/` call for house loads, grant revocation and carry-over |
+| `app/roster/` | Rank and unit commands, group lifecycle and staffing, seat operations, briefs and legacy reads. Grant and request use `keeper.rs` to check the general or opening colonel for house loads, grant revocation and carry-over |
 | `app/seat_view.rs` | Completes roster add, show and update from one snapshot. Combines roster data with effective grants and active rule counts for group and legacy briefs. Keeps one runtime dispatch and audit path. |
 | `app/status/` | Read-only single-snapshot overview combining roster, inbox, requests, watch state and recent mail |
 | `app/update/` | Release version selection, executable ownership checks, in-process SHA-256 verification and post-update `init` |
@@ -56,7 +57,7 @@ Each subject under `app/` keeps its command and outcome types beside its workflo
 
 Each level may import earlier levels. Subjects on the same level stay independent.
 
-1. `artifact`, `redact` and `wake`
+1. `artifact`, `platoon`, `redact` and `wake`
 2. `duty`
 3. `roster`
 4. `grant` and `mail`
@@ -97,6 +98,7 @@ and must not import the hook app directly.
 | Boundary | Rule |
 | --- | --- |
 | Runtime direction | `runtime/` never imports `app/` |
+| Platoon policy | Plan and catalog use only pure policy and record shapes. They have no command entry point and cannot import rank, roster, unit or group commands |
 | Duty direction | `app/duty/` never imports `app/roster/` |
 | Roster direction | Roster never imports mail, grant or seat_view. The [application import order](#application-import-order) keeps the view above both readers |
 | Grant direction | Grant may read roster and never imports mail or hook |
