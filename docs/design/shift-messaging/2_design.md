@@ -69,6 +69,12 @@ or fall back to a named call after failure. Failure leaves the Formation binding
 intact and child diagnostics private. Unnamed discovery ignores groups advertising
 seatless joins because their session labels can be placeholders.
 
+Omitting the seat now warns callers to use
+`formation mail join <seat> --group <group>`. Legacy discovery still runs.
+The warning goes to stderr on success and into the existing diagnostic on
+failure, preserving exit codes and the single JSON error object. Removal
+requires the warning to ship in a published release and separate approval.
+
 - **Checked on 2026-11-25:** in the chief's Claude desktop session, `CLAUDE_CODE_SESSION_ID` held the id that scribe lists for the `0-chief` seat. Hook input carries a `session_id` on both providers; trials 1 and 2 confirm it is the same id.
 - **The name is a label, not proof.** Any process under the account can pass `--as`. A message stays a request and never approval ([session network](../_archived/0-formation/references/network.md#rules), rules 1 and 2).
 

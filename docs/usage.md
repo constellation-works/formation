@@ -338,7 +338,7 @@ The joined owner files a report or duty handoff with `--evidence-file PATH` or a
 
 The same seat ID in two groups names two separate seats.
 
-`formation mail join [<seat>] --group <group>` binds this session to a seat of an existing group. It returns `group`, `seat`, `generation`, `rebound`, `replaced_session` and `scribe`. An unknown group refuses with `group_not_found`, because only `group add` opens one, and a directory path refuses with `invalid_group_id`. A session holds a seat in one group at a time.
+`formation mail join <seat> --group <group>` binds this session to a seat of an existing group. It returns `group`, `seat`, `generation`, `rebound`, `replaced_session` and `scribe`. An unknown group refuses with `group_not_found`, because only `group add` opens one, and a directory path refuses with `invalid_group_id`. A session holds a seat in one group at a time.
 
 Opening a group with `--scribe-id` links it to Scribe, which can save typed
 messages from member chats. Pass the full ID from Scribe. For a local group,
@@ -352,8 +352,14 @@ the Formation binding in place.
 
 An ordinary repeat by the same session returns `unchanged` without contacting
 Scribe when the host start is absent or planned. A host-started join can check
-for active membership first. Unnamed discovery works only with linked groups
-using named seats. Give the Formation seat name when Scribe uses session labels.
+for active membership first.
+
+Omitting the seat is deprecated. Replace bare `formation mail join` in scripts
+and seat instructions with `formation mail join <seat> --group <group>`.
+Legacy discovery still works for linked Scribe groups with named seats.
+Success prints a warning on stderr. On failure the warning appears in the
+existing diagnostic. Removal requires a published release with the warning
+and separate approval.
 
 The join line or JSON `scribe` field reports `joined`, `unchanged` (no new membership request, either because a repeat skipped Scribe or because Scribe already had the session), `not_linked` (local group), `no_session` (headless), `unavailable` (could not read Scribe) or `unconfirmed` (unexpected group or unconfirmed membership). A failed Scribe request leaves the Formation seat joined. Check the Scribe group before treating a chat as recorded.
 

@@ -748,7 +748,11 @@ fn linked_join_is_optional_and_uses_only_the_bound_session() {
         cmd
     };
     let run = |cmd: &mut Command| SpawnedChild::spawn(cmd).wait_within(support::CHILD_DEADLINE);
-    let join = |group: &str, session: &str| ok(&run(command(group, session).arg("captain")));
+    let join = |group: &str, session: &str| {
+        let output = run(command(group, session).arg("captain"));
+        assert!(output.stderr.is_empty(), "{output:?}");
+        ok(&output)
+    };
     bare_group::open(&home, "g-4");
     bare_group::linked(&home, "g-5");
     let scribe = |exit: u8, id: &str| {
@@ -774,6 +778,12 @@ esac
     assert_eq!(local["scribe"], "not_linked");
     let unnamed = run(&mut command("g-4", "local"));
     expect_refusal(&unnamed, "no_scribe_seat", Some("pass the seat"));
+    let message = refusal_message(&unnamed, "no_scribe_seat");
+    assert!(
+        message.contains("unnamed mail join is deprecated"),
+        "{message}"
+    );
+    assert!(message.contains("formation mail join <seat> --group <group>"));
     let absent = run(&mut command("g-absent", "local"));
     let absent_message = refusal_message(&absent, "group_not_found");
     assert!(absent_message.contains("`g-absent`"), "{absent_message}");
@@ -1024,6 +1034,8 @@ fn join_resolves_scribe_seats_and_refuses_missing_or_ambiguous_results() {
             .args(["mail", "join"]);
         SpawnedChild::spawn(&mut cmd).wait_within(support::CHILD_DEADLINE)
     };
+    let warning = "warning: unnamed mail join is deprecated. \
+                   Use formation mail join <seat> --group <group>.";
     let placeholder = r#"{"id":"trial","closed":null,"seatless_join":true,
         "memberships":[{"label":"chief","session":"session-one","active":true}],
         "seats":[{"name":"placeholder","transcripts":["session-one"]}]}"#;
@@ -1041,7 +1053,9 @@ fn join_resolves_scribe_seats_and_refuses_missing_or_ambiguous_results() {
     let named = r#"{"id":"shift","closed":null,"seatless_join":false,
         "seats":[{"name":"captain","transcripts":["session-one"]}]}"#;
     fixture(&format!(r#"{{"items":[{placeholder},{named}]}}"#));
-    assert_eq!(ok(&join())["seat"], "captain");
+    let joined = join();
+    assert_eq!(ok(&joined)["seat"], "captain");
+    assert_eq!(joined.stderr, format!("{warning}\n").as_bytes());
     fixture(
         r#"{"items":[{"id":"trial","closed":"yesterday","seats":[{"name":"old","transcripts":["session-one"]}]},{"id":"shift","closed":null,"seats":[{"name":"captain","transcripts":["session-one"]}]}]}"#,
     );
@@ -1075,6 +1089,16 @@ fn join_resolves_scribe_seats_and_refuses_missing_or_ambiguous_results() {
         Some("formation mail join <seat> --group <group>"),
     );
     let message = refusal_message(&missing, "scribe_unavailable");
+    assert!(
+        message.contains("warning: unnamed mail join is deprecated."),
+        "{message}"
+    );
+    assert_eq!(
+        message
+            .matches("formation mail join <seat> --group <group>")
+            .count(),
+        1
+    );
     assert!(
         message.contains("failed to start scribe lookup"),
         "{message}"
