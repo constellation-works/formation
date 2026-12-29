@@ -17,27 +17,34 @@ pub(crate) fn check(env: &Env, observed: bool, paths: &[(&str, OsString)]) {
 
 fn list(cwd: &Path, paths: &[(&str, OsString)]) -> Option<Trust> {
     let (_, path) = paths.iter().find(|(key, _)| *key == "PATH")?;
-    let executable = std::env::split_paths(path)
+    for executable in std::env::split_paths(path)
         .filter(|dir| dir.is_absolute())
         .map(|dir| dir.join(format!("codex{}", std::env::consts::EXE_SUFFIX)))
-        .find(|file| file.is_file())?;
-    let mut command = Command::new(executable);
-    command
-        .arg("app-server")
-        .env_clear()
-        .envs(paths.iter().map(|(key, value)| (*key, value)));
-    let cwd = cwd.to_owned();
-    super::probe::exchange(command, move |mut input, output| {
-        let mut reader = BufReader::new(output);
-        let client = json!({"name":"formation-hook-check","version":"1"});
-        let init = json!({"id":1,"method":"initialize","params":{"clientInfo":client}});
-        writeln!(input, "{init}").ok()?;
-        reply(&mut reader, 1)?["userAgent"].as_str()?;
-        writeln!(input, "{}", json!({"method":"initialized"})).ok()?;
-        let query = json!({"id":2,"method":"hooks/list","params":{"cwds":[cwd.to_str()?]}});
-        writeln!(input, "{query}").ok()?;
-        codex::assess(&reply(&mut reader, 2)?, &cwd)
-    })
+        .filter(|file| file.is_file())
+    {
+        let mut command = Command::new(executable);
+        command
+            .arg("app-server")
+            .env_clear()
+            .envs(paths.iter().map(|(key, value)| (*key, value)));
+        let cwd = cwd.to_owned();
+        // A candidate that started decides the result, even when it fails;
+        // only one that could not start falls through to the next entry.
+        if let Some(trust) = super::probe::exchange(command, move |mut input, output| {
+            let mut reader = BufReader::new(output);
+            let client = json!({"name":"formation-hook-check","version":"1"});
+            let init = json!({"id":1,"method":"initialize","params":{"clientInfo":client}});
+            writeln!(input, "{init}").ok()?;
+            reply(&mut reader, 1)?["userAgent"].as_str()?;
+            writeln!(input, "{}", json!({"method":"initialized"})).ok()?;
+            let query = json!({"id":2,"method":"hooks/list","params":{"cwds":[cwd.to_str()?]}});
+            writeln!(input, "{query}").ok()?;
+            codex::assess(&reply(&mut reader, 2)?, &cwd)
+        }) {
+            return trust;
+        }
+    }
+    None
 }
 
 fn reply(reader: &mut impl BufRead, id: u8) -> Option<Value> {
