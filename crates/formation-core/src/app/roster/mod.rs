@@ -6,13 +6,13 @@ mod close;
 mod group;
 mod handoff;
 pub(crate) mod keeper;
-mod legacy;
+pub(super) mod legacy;
 mod lifecycle;
 mod pickup;
 pub mod plan;
 mod predecessor;
 mod rule;
-mod seat;
+pub(super) mod seat;
 mod staffing;
 #[cfg(test)]
 mod tests;
@@ -26,7 +26,6 @@ use std::collections::{BTreeSet, HashSet};
 
 use crate::Env;
 use crate::runtime;
-use crate::runtime::App;
 use crate::runtime::AuditAction;
 use crate::runtime::Ctx;
 use crate::runtime::RoomAccess;
@@ -256,14 +255,23 @@ impl From<GuardFailure> for cw_base::Error {
     }
 }
 
-struct Roster;
+/// Values still needing the live authority lines are completed above both readers.
+pub(super) enum Dispatch {
+    Ready(Outcome),
+    Show(String),
+    Changed(Box<seat::Change>),
+}
 
-impl App for Roster {
-    type Command = Command;
+/// Live lines supplied by the caller from the same snapshot as the brief.
+pub(super) struct Authority {
+    pub settles: String,
+    pub rule_count: usize,
+}
 
-    type Outcome = Outcome;
+pub(super) struct Roster;
 
-    fn room_access(cmd: &Command) -> RoomAccess<'_> {
+impl Roster {
+    pub(super) fn room_access(cmd: &Command) -> RoomAccess<'_> {
         match cmd {
             Command::CheckPlan(_)
             | Command::ListRanks
@@ -294,7 +302,7 @@ impl App for Roster {
         }
     }
 
-    fn audit(cmd: &Command) -> Option<AuditAction> {
+    pub(super) fn audit(cmd: &Command) -> Option<AuditAction> {
         match cmd {
             Command::CheckPlan(_)
             | Command::ListRanks
@@ -325,7 +333,7 @@ impl App for Roster {
         }
     }
 
-    fn run(ctx: &Ctx<'_>, cmd: Command) -> Result<Outcome, cw_base::Error> {
+    pub(super) fn dispatch(ctx: &Ctx<'_>, cmd: Command) -> Result<Dispatch, cw_base::Error> {
         match cmd {
             Command::CheckPlan(bytes) => check_plan(&bytes).map(Outcome::Plan),
             Command::ListRanks => Ok(Outcome::Ranks(catalog::ranks())),
@@ -369,17 +377,20 @@ impl App for Roster {
                 pickup::start(ctx, request).map(|report| Outcome::Started(Box::new(report)))
             }
             Command::AddSeat(request) => {
-                seat::add(ctx, request).map(|mutation| Outcome::SeatMutated(Box::new(mutation)))
+                return seat::add(ctx, request).map(Box::new).map(Dispatch::Changed);
             }
             Command::ListSeats(filter) => seat::list(ctx, filter).map(Outcome::SeatListed),
             Command::ShowSeat(id) => {
-                seat::show(ctx, &id).map(|detail| Outcome::SeatShown(Box::new(detail)))
+                return Ok(Dispatch::Show(id));
             }
             Command::UpdateSeat(request) => {
-                seat::update(ctx, request).map(|mutation| Outcome::SeatMutated(Box::new(mutation)))
+                return seat::update(ctx, request)
+                    .map(Box::new)
+                    .map(Dispatch::Changed);
             }
             Command::RetireSeat(request) => seat::retire(ctx, request).map(Outcome::SeatRetired),
         }
+        .map(Dispatch::Ready)
     }
 }
 

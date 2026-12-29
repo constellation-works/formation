@@ -19,9 +19,9 @@ use formation_store::scaffold;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
-use super::hook::hidden;
 use crate::Env;
 use crate::composition;
+use crate::runtime::hidden;
 use crate::runtime::{self, App, AuditAction, Ctx, RoomAccess};
 use version::Version;
 

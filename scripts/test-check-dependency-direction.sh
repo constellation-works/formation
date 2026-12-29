@@ -26,6 +26,14 @@ fi
 git -C "$root" archive HEAD | tar -x -C "$scratch"
 cp "$root/scripts/check-dependency-direction.sh" "$scratch/scripts/check-dependency-direction.sh"
 app="$scratch/crates/formation-core/src/app"
+# Exercise one import at a time in a minimal app tree. Keep the archived
+# crate graph and the other layers, independent of the current HEAD imports.
+mv "$app" "$scratch/archived-app"
+mkdir -p "$app"/{duty,mail,roster,grant,update}
+for subject in duty mail roster grant update; do
+  printf '%s\n' 'fn exec() { runtime::exec::<App, _>(); }' > "$app/$subject/mod.rs"
+done
+touch "$app/duty/file.rs" "$app/roster/close.rs"
 file="$app/duty/file.rs"
 original="$scratch/original.rs"
 message='duty must not import roster'
@@ -115,5 +123,32 @@ check accept 'mod first { use crate::app as a; } mod second { use super::local::
 printf '%s\n' 'use crate::app as a;' > "$app/roster/scope_fixture.rs"
 check accept 'use super::local::message as a; use a as b; use b::mail;'
 rm "$app/roster/scope_fixture.rs"
+message='roster must not import grant'
+check reject 'use crate::app::grant;'
+check reject 'use super::super::{artifact, grant as permissions};'
+check reject 'use crate::{app as a}; use a::{grant::EffectiveSeat as Seat};'
+check reject 'use super::super as a; use a::{grant};'
+check reject 'use crate::app as a; use a as b; use b::grant;'
+check reject 'use crate::app as a; fn example() { a::grant::read(); }'
+check accept 'use crate::app as a; mod nested { use super::local::a; use a::grant; }'
+check reject 'fn example() { crate::app::grant::read(); }'
+check reject 'use crate::app as a; fn example() { self::a :: grant::read(); }'
+check accept 'use crate::app as a; mod nested { use super::local::a; fn example() { a::grant::read(); } }'
+check accept 'use formation_store::contract::{grant as local};'
+message='roster must not import seat_view'
+check reject 'use crate::app::{seat_view as view};'
+
+cp "$original" "$file"
+file="$app/grant/mod.rs"
+cp "$file" "$original"
+message='grant must not import hook'
+check reject 'use crate::app as a; use a::{hook::hidden};'
+check accept 'use crate::app::roster::{catalog, keeper}; use crate::runtime::hidden;'
+cp "$original" "$file"
+file="$app/update/mod.rs"
+cp "$file" "$original"
+message='update must not import hook'
+check reject 'use super::{hook::hidden};'
+check accept 'use super::init::HookProvider; use crate::runtime::hidden;'
 [[ "$failures" -eq 0 ]] || exit 1
 printf '%s\n' 'dependency-direction self-test: passed'
