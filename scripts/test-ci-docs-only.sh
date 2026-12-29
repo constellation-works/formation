@@ -589,6 +589,8 @@ def doc_base_failures(job_name, block, gate_needles):
         failures.append(f"{job_name}: {DOC_BASE_STEP!r} must run after checkout")
     if step_env_value(steps[db], "EVENT_BASE") != DOC_BASE_EXPR:
         failures.append(f"{job_name}: {DOC_BASE_STEP!r} must read EVENT_BASE from {DOC_BASE_EXPR}")
+    if step_env_value(steps[db], "PR_HEAD") != "${{ github.event.pull_request.head.sha }}":
+        failures.append(f"{job_name}: {DOC_BASE_STEP!r} must identify the pull request head")
     if any(step_fields(steps[db], "if")):
         failures.append(f"{job_name}: {DOC_BASE_STEP!r} must run unconditionally")
     for needle in gate_needles:
@@ -622,6 +624,8 @@ if not date_failures:
         for name in ("check-doc-frontmatter.py", "doc_field.py"):
             shutil.copyfile(os.path.join(sys.argv[3], "scripts", name), os.path.join(work, "scripts", name))
         write(work, "docs/guide.md", "---\ncreated_date: 2020-01-01\nupdated_date: 2020-02-02\n---\noriginal\n")
+        header = "---\ncreated_date: 2020-01-01\nupdated_date: 2020-02-02\n---\n"
+        write(work, "docs/upstream.md", header + "original\n")
         commit_all(work, "base")
         base_sha = git(work, "rev-parse", "HEAD").strip()
         git(work, "remote", "add", "origin", f"file://{origin}")
@@ -631,14 +635,15 @@ if not date_failures:
         head_sha = git(work, "rev-parse", "HEAD").strip()
         git(work, "push", "-q", "origin", "agent-main:refs/heads/topic")
 
-        def run_base_step(event_base):
+        def run_base_step(event_base, cwd=work, pr_head=""):
             gh_env = os.path.join(db_scratch, f"gh-env-{abs(hash(event_base))}")
             if os.path.exists(gh_env):
                 os.remove(gh_env)
             open(gh_env, "w", encoding="utf-8").close()
             done = subprocess.run(
                 ["bash", "-euo", "pipefail", "-c", linux_script],
-                env={**GIT_ENV, "EVENT_BASE": event_base, "GITHUB_ENV": gh_env},
+                cwd=cwd,
+                env={**GIT_ENV, "EVENT_BASE": event_base, "PR_HEAD": pr_head, "GITHUB_ENV": gh_env},
                 capture_output=True, text=True,
             )
             if done.returncode != 0:
@@ -669,7 +674,7 @@ if not date_failures:
                 date_failures.append(f"{label} unexpectedly exported {exported!r}")
 
         # Full PR checkout rejects stale body edit using the extracted step's env.
-        pr_env = run_base_step(base_sha)
+        pr_env = run_base_step(base_sha, work, head_sha)
         if pr_env.get("FORMATION_DOC_BASE") != base_sha:
             date_failures.append(f"PR base step did not export {base_sha}, got {pr_env!r}")
         full_pr = os.path.join(db_scratch, "full-pr")
@@ -679,6 +684,22 @@ if not date_failures:
         pr_check = run_checker(full_pr, pr_env)
         if pr_check.returncode != 1 or "body changed" not in pr_check.stderr:
             date_failures.append(f"full PR check did not refuse stale edit: rc={pr_check.returncode} out={pr_check.stdout!r} err={pr_check.stderr!r}")
+
+        # A merge ref may include a base-branch edit newer than the event base.
+        # Reject only the topic's stale edit. A push of the same tree still checks both.
+        git(full_pr, "checkout", "-q", "--detach", base_sha)
+        write(full_pr, "docs/upstream.md", header + "already landed\n")
+        commit_all(full_pr, "advance base")
+        parent = git(full_pr, "rev-parse", "HEAD").strip()
+        git(full_pr, "merge", "-q", "--no-edit", "--no-ff", head_sha)
+        merged_env = run_base_step(base_sha, full_pr, head_sha)
+        merged = run_checker(full_pr, merged_env)
+        if (merged_env.get("FORMATION_DOC_BASE") != parent or merged.returncode != 1
+                or "docs/guide.md: body changed" not in merged.stderr or "upstream.md" in merged.stderr):
+            date_failures.append(f"PR merge compared the wrong edits: {merged_env!r} {merged.stderr!r}")
+        pushed = run_checker(full_pr, run_base_step(base_sha, full_pr))
+        if pushed.returncode != 1 or "docs/upstream.md: body changed" not in pushed.stderr:
+            date_failures.append(f"push of merge ignored preceding push: {pushed.stderr!r}")
 
         # Full push checkout where origin/agent-main == HEAD still rejects against preceding push commit.
         git(work, "push", "-q", "origin", f"{head_sha}:refs/heads/agent-main")

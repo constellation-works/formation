@@ -113,7 +113,13 @@ jobs:
       - name: Set document date base
         env:
           EVENT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
+          # The merge ref can include base changes made after the event's base SHA.
+          if [[ -n "$PR_HEAD" && "$(git rev-parse HEAD)" != "$PR_HEAD" ]]; then
+            test "$(git rev-parse --verify HEAD^2)" = "$PR_HEAD"
+            EVENT_BASE=$(git rev-parse --verify HEAD^1)
+          fi
           if [[ "$EVENT_BASE" =~ ^[0-9a-f]{40}$ && "$EVENT_BASE" != 0000000000000000000000000000000000000000 ]]; then
             echo "FORMATION_DOC_BASE=$EVENT_BASE" >> "$GITHUB_ENV"
           fi
@@ -159,7 +165,13 @@ jobs:
       - name: Set document date base
         env:
           EVENT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
+          # The merge ref can include base changes made after the event's base SHA.
+          if [[ -n "$PR_HEAD" && "$(git rev-parse HEAD)" != "$PR_HEAD" ]]; then
+            test "$(git rev-parse --verify HEAD^2)" = "$PR_HEAD"
+            EVENT_BASE=$(git rev-parse --verify HEAD^1)
+          fi
           if [[ "$EVENT_BASE" =~ ^[0-9a-f]{40}$ && "$EVENT_BASE" != 0000000000000000000000000000000000000000 ]]; then
             echo "FORMATION_DOC_BASE=$EVENT_BASE" >> "$GITHUB_ENV"
           fi
