@@ -13,6 +13,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 workflow="${1:-$root/.github/workflows/ci.yml}"
 
 python3 -I - "$workflow" "$root/.orbit/tmp" "$root" <<'PY'
+import math
 import os
 import re
 import shutil
@@ -59,9 +60,55 @@ def tokenize(expr):
     return tokens
 
 
+def to_number(v):
+    """Coerce a GitHub expression scalar to a number for cross-type equality."""
+    if v is None or v is False:
+        return 0.0
+    if v is True:
+        return 1.0
+    if isinstance(v, (int, float)):
+        return float(v)
+    if isinstance(v, str):
+        stripped = v.strip()
+        if stripped == "":
+            return 0.0
+        if "_" in stripped:
+            return math.nan
+        try:
+            return float(stripped)
+        except ValueError:
+            return math.nan
+    return math.nan
+
+
+def values_equal(left, right):
+    """Compare two values using GitHub Actions equality semantics:
+    strings compare case-insensitively, same-type scalars compare directly,
+    and different scalar types coerce to numbers (so true == 'true' is false)."""
+    if left is None and right is None:
+        return True
+    if isinstance(left, bool) and isinstance(right, bool):
+        return left == right
+    if isinstance(left, str) and isinstance(right, str):
+        return left.lower() == right.lower()
+    if (
+        isinstance(left, (int, float))
+        and not isinstance(left, bool)
+        and isinstance(right, (int, float))
+        and not isinstance(right, bool)
+    ):
+        return float(left) == float(right)
+    ln = to_number(left)
+    rn = to_number(right)
+    if math.isnan(ln) or math.isnan(rn):
+        return False
+    return ln == rn
+
+
 def evaluate(expr, ctx, raw=False):
     """Evaluate the condition subset used by the workflow: ! && || == != parentheses,
-    string literals, status functions and context lookups. An empty string is false.
+    string, boolean and null literals, status functions and context lookups.
+    An empty string, false, null or 0 is falsy.
     With raw=True, return the resulting value, as a concurrency group needs."""
     tokens = tokenize(expr)
     pos = 0
@@ -78,7 +125,11 @@ def evaluate(expr, ctx, raw=False):
         return tok
 
     def truthy(v):
-        return v not in (False, "", None)
+        if v is None or v is False or v == "":
+            return False
+        if isinstance(v, (int, float)):
+            return v != 0 and not math.isnan(v)
+        return True
 
     def primary():
         tok = take()
@@ -94,6 +145,12 @@ def evaluate(expr, ctx, raw=False):
             if tok not in STATUS_FUNCTIONS:
                 sys.exit(f"unsupported function {tok}()")
             return ctx["status"][tok]
+        if tok == "true":
+            return True
+        if tok == "false":
+            return False
+        if tok == "null":
+            return None
         if tok not in ctx["context"]:
             sys.exit(f"unsupported context {tok!r}")
         return ctx["context"][tok]
@@ -109,7 +166,7 @@ def evaluate(expr, ctx, raw=False):
         while peek() in ("==", "!="):
             op = take()
             right = unary()
-            same = str(left).lower() == str(right).lower()
+            same = values_equal(left, right)
             left = same if op == "==" else not same
         return left
 
@@ -528,6 +585,7 @@ print(f"ci docs-only detector: {len(DETECTOR_CASES)} repositories passed")
 # the gate commands (STD-09 R29).
 DOC_BASE_STEP = "Set document date base"
 DOC_BASE_EXPR = "${{ github.event.pull_request.base.sha || github.event.before }}"
+DOC_BASE_FORCED_EXPR = "${{ github.event_name == 'push' && github.event.forced == true }}"
 
 
 def step_index(steps, predicate):
@@ -591,6 +649,8 @@ def doc_base_failures(job_name, block, gate_needles):
         failures.append(f"{job_name}: {DOC_BASE_STEP!r} must read EVENT_BASE from {DOC_BASE_EXPR}")
     if step_env_value(steps[db], "PR_HEAD") != "${{ github.event.pull_request.head.sha }}":
         failures.append(f"{job_name}: {DOC_BASE_STEP!r} must identify the pull request head")
+    if step_env_value(steps[db], "FORCED") != DOC_BASE_FORCED_EXPR:
+        failures.append(f"{job_name}: {DOC_BASE_STEP!r} must identify forced pushes with {DOC_BASE_FORCED_EXPR}")
     if any(step_fields(steps[db], "if")):
         failures.append(f"{job_name}: {DOC_BASE_STEP!r} must run unconditionally")
     for needle in gate_needles:
@@ -612,6 +672,46 @@ if linux_script is None or linux_script != macos_script:
     date_failures.append("linux and macos must share the same document date base script")
 
 if not date_failures:
+    forced_expr = re.fullmatch(r"\$\{\{\s*(.*?)\s*\}\}", DOC_BASE_FORCED_EXPR).group(1)
+    quoted_forced_expr = "github.event_name == 'push' && github.event.forced == 'true'"
+
+    def eval_forced_expr(expr, event_name, forced):
+        ctx = {"status": {}, "context": {"github.event_name": event_name, "github.event.forced": forced}}
+        return "true" if evaluate(expr, ctx) else "false"
+
+    def eval_forced(event_name, forced):
+        return eval_forced_expr(forced_expr, event_name, forced)
+
+    # Negative control: GitHub evaluates JSON Boolean true == 'true' as false (1 == NaN).
+    if eval_forced_expr(quoted_forced_expr, "push", True) != "false":
+        date_failures.append("quoted comparison control failed: true == 'true' must evaluate to false")
+    if eval_forced_expr("false == 'false'", "push", False) != "false":
+        date_failures.append("quoted comparison control failed: false == 'false' must evaluate to false")
+    for event_name, forced, want in (
+        ("push", True, "true"),
+        ("push", False, "false"),
+        ("push", None, "false"),
+        ("push", "true", "false"),
+        ("pull_request", True, "false"),
+        ("pull_request", None, "false"),
+        ("workflow_dispatch", None, "false"),
+    ):
+        got = eval_forced(event_name, forced)
+        if got != want:
+            date_failures.append(f"FORCED expression for ({event_name!r}, {forced!r}): expected {want!r}, got {got!r}")
+    for label, left, right, want in (
+        ("bool true vs string '1'", True, "1", True),
+        ("bool false vs string ''", False, "", True),
+        ("null vs bool true", None, True, False),
+        ("null vs bool false", None, False, True),
+        ("null vs string 'true'", None, "true", False),
+        ("null vs empty string", None, "", True),
+        ("string case-insensitive", "Push", "push", True),
+    ):
+        got = values_equal(left, right)
+        if got != want:
+            date_failures.append(f"equality rule {label}: expected {want!r}, got {got!r}")
+
     os.makedirs(scratch_root, exist_ok=True)
     db_scratch = tempfile.mkdtemp(prefix="ci-doc-base-", dir=scratch_root)
     try:
@@ -635,7 +735,7 @@ if not date_failures:
         head_sha = git(work, "rev-parse", "HEAD").strip()
         git(work, "push", "-q", "origin", "agent-main:refs/heads/topic")
 
-        def run_base_step(event_base, cwd=work, pr_head=""):
+        def run_base_step(event_base, cwd=work, pr_head="", forced=""):
             gh_env = os.path.join(db_scratch, f"gh-env-{abs(hash(event_base))}")
             if os.path.exists(gh_env):
                 os.remove(gh_env)
@@ -643,7 +743,7 @@ if not date_failures:
             done = subprocess.run(
                 ["bash", "-euo", "pipefail", "-c", linux_script],
                 cwd=cwd,
-                env={**GIT_ENV, "EVENT_BASE": event_base, "PR_HEAD": pr_head, "GITHUB_ENV": gh_env},
+                env={**GIT_ENV, "EVENT_BASE": event_base, "PR_HEAD": pr_head, "FORCED": forced, "GITHUB_ENV": gh_env},
                 capture_output=True, text=True,
             )
             if done.returncode != 0:
@@ -677,6 +777,10 @@ if not date_failures:
         pr_env = run_base_step(base_sha, work, head_sha)
         if pr_env.get("FORMATION_DOC_BASE") != base_sha:
             date_failures.append(f"PR base step did not export {base_sha}, got {pr_env!r}")
+        # Even if FORCED is set, a pull request still exports its base.
+        pr_forced_env = run_base_step(base_sha, work, head_sha, forced="true")
+        if pr_forced_env.get("FORMATION_DOC_BASE") != base_sha:
+            date_failures.append(f"PR base step with forced=true did not export {base_sha}, got {pr_forced_env!r}")
         full_pr = os.path.join(db_scratch, "full-pr")
         git(db_scratch, "clone", "-q", f"file://{origin}", full_pr)
         git(full_pr, "fetch", "-q", "origin", "topic")
@@ -709,9 +813,57 @@ if not date_failures:
         push_without_base = run_checker(full_push, {})
         if push_without_base.returncode != 0:
             date_failures.append(f"expected push control without FORMATION_DOC_BASE to miss edit, got rc={push_without_base.returncode}")
-        push_check = run_checker(full_push, run_base_step(base_sha))
+        push_env = run_base_step(base_sha, full_push, forced=eval_forced("push", False))
+        if push_env.get("FORMATION_DOC_BASE") != base_sha:
+            date_failures.append(f"normal push base step did not export {base_sha}, got {push_env!r}")
+        push_check = run_checker(full_push, push_env)
         if push_check.returncode != 1 or "body changed" not in push_check.stderr:
             date_failures.append(f"full push check did not refuse stale edit: rc={push_check.returncode} out={push_check.stdout!r} err={push_check.stderr!r}")
+
+        # Forced push where `before` is still reachable via another ref (rewind/rebase):
+        # exporting `before` would diff backwards from the dropped commit; skipping avoids it.
+        git(work, "push", "-q", "--force", "origin", f"{base_sha}:refs/heads/agent-main")
+        forced_rewind = os.path.join(db_scratch, "forced-rewind")
+        git(db_scratch, "clone", "-q", f"file://{origin}", forced_rewind)
+        git(forced_rewind, "checkout", "-q", "--detach", base_sha)
+        rewind_unforced_env = run_base_step(head_sha, forced_rewind, forced=eval_forced("push", False))
+        rewind_unforced = run_checker(forced_rewind, rewind_unforced_env)
+        if rewind_unforced.returncode != 1 or "body changed" not in rewind_unforced.stderr:
+            date_failures.append(f"expected unforced rewind control to reject dropped edit, got rc={rewind_unforced.returncode} err={rewind_unforced.stderr!r}")
+        rewind_env = run_base_step(head_sha, forced_rewind, forced=eval_forced("push", True))
+        if "FORMATION_DOC_BASE" in rewind_env:
+            date_failures.append(f"forced push rewind unexpectedly exported {rewind_env!r}")
+        rewind_check = run_checker(forced_rewind, rewind_env)
+        if rewind_check.returncode != 0:
+            date_failures.append(f"forced push rewind check failed: rc={rewind_check.returncode} out={rewind_check.stdout!r} err={rewind_check.stderr!r}")
+
+        # Forced push where `before` was overwritten and is unreachable in the clone:
+        # exporting `before` would crash git rev-parse; skipping lets the valid tip pass.
+        git(work, "checkout", "-q", "--detach", base_sha)
+        write(work, "docs/guide.md", "---\ncreated_date: 2020-01-01\nupdated_date: 2020-02-02\n---\noverwritten\n")
+        commit_all(work, "overwritten")
+        overwritten_sha = git(work, "rev-parse", "HEAD").strip()
+        git(work, "push", "-q", "--force", "origin", f"{overwritten_sha}:refs/heads/agent-main")
+        git(work, "push", "-q", "--force", "origin", f"{base_sha}:refs/heads/agent-main")
+        forced_rewrite = os.path.join(db_scratch, "forced-rewrite")
+        git(db_scratch, "clone", "-q", f"file://{origin}", forced_rewrite)
+        git(forced_rewrite, "checkout", "-q", "--detach", base_sha)
+        has_overwritten = subprocess.run(
+            ["git", "rev-parse", "--verify", "--quiet", f"{overwritten_sha}^{{commit}}"],
+            cwd=forced_rewrite, env=GIT_ENV, capture_output=True, text=True,
+        )
+        if has_overwritten.returncode == 0:
+            date_failures.append("forced-rewrite fixture unexpectedly contains overwritten commit")
+        rewrite_unforced_env = run_base_step(overwritten_sha, forced_rewrite, forced=eval_forced("push", False))
+        rewrite_unforced = run_checker(forced_rewrite, rewrite_unforced_env)
+        if rewrite_unforced.returncode == 0 or "Needed a single revision" not in rewrite_unforced.stderr:
+            date_failures.append(f"expected unforced rewrite control to fail missing revision, got rc={rewrite_unforced.returncode} out={rewrite_unforced.stdout!r} err={rewrite_unforced.stderr!r}")
+        rewrite_env = run_base_step(overwritten_sha, forced_rewrite, forced=eval_forced("push", True))
+        if "FORMATION_DOC_BASE" in rewrite_env:
+            date_failures.append(f"forced push rewrite unexpectedly exported {rewrite_env!r}")
+        rewrite_check = run_checker(forced_rewrite, rewrite_env)
+        if rewrite_check.returncode != 0:
+            date_failures.append(f"forced push rewrite check failed: rc={rewrite_check.returncode} out={rewrite_check.stdout!r} err={rewrite_check.stderr!r}")
 
         # Shallow detached candidate: without base exits 0 ("no comparison base");
         # with the extracted step's FORMATION_DOC_BASE it fails instead of passing silently.
@@ -727,6 +879,9 @@ if not date_failures:
         shallow_with_base = run_checker(shallow, pr_env)
         if shallow_with_base.returncode == 0:
             date_failures.append(f"shallow check with event base silently exited 0: {shallow_with_base.stdout!r}")
+        shallow_with_push = run_checker(shallow, push_env)
+        if shallow_with_push.returncode == 0:
+            date_failures.append(f"shallow check with normal push base silently exited 0: {shallow_with_push.stdout!r}")
     finally:
         shutil.rmtree(db_scratch, ignore_errors=True)
 
