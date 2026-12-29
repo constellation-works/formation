@@ -174,9 +174,16 @@ use_leaves() {
       if ((prev == "b" || prev == "c") && (j == 2 || substr(src, j - 2, 1) !~ /[A-Za-z0-9_]/)) return k
       return -1
     }
-    # Strip comments and mask string literals so their braces and use-like
-    # text do not affect lexical scopes or imports.
-    function strip_comments(src,    out, i, n, c, nextc, hashes) {
+    # Return the index of the closing quote if a char or byte literal opens at
+    # `i`, else 0 (a lifetime or a loop label).
+    function char_end(src, i,    j) {
+      if (substr(src, i + 1, 1) != "\\") return substr(src, i + 2, 1) == apos ? i + 2 : 0
+      j = index(substr(src, i + 3), apos)
+      return j ? i + 2 + j : 0
+    }
+    # Strip comments and mask string and char literals so their braces, quotes
+    # and use-like text do not affect lexical scopes or imports.
+    function strip_comments(src,    out, i, n, c, nextc, hashes, last) {
       out = ""
       n = length(src)
       for (i = 1; i <= n; i++) {
@@ -219,10 +226,13 @@ use_leaves() {
             raw_hashes = hashes
             raw_end = ""
             while (hashes-- > 0) raw_end = raw_end "#"
-          } else if (!(i > 1 && substr(src, i - 1, 1) == apos && nextc == apos)) {
+          } else {
             in_str = 1
           }
           out = out " "
+        } else if (c == apos && (last = char_end(src, i))) {
+          out = out " "
+          i = last
         } else {
           out = out c
         }

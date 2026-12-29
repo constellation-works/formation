@@ -87,8 +87,20 @@ for source in \
   'use crate::app as a; use a as b; use b::mail;' \
   'use crate::app as a; use a::{self as b}; use b::{mail};' \
   'mod nested { use crate::app as a; use a as b; use b::{mail}; }' \
-  'use crate::app as a; fn example() { a::mail::send(); }'; do
+  'use crate::app as a; fn example() { a::mail::send(); }' \
+  'const EXAMPLE: u8 = 0; use crate::app::{mail};' \
+  'const EXAMPLE: &str = "{ use x; }"; use crate::app::{mail};' \
+  $'const QUOTE: char = \'"\'; use crate::app::{mail};' \
+  $'const QUOTE: char = \'\\"\'; const EXAMPLE: &str = ";"; use crate::app::{mail};'; do
   check reject "$source"
+done
+# Grouped import text inside a literal is not an import.
+for source in \
+  'const EXAMPLE: &str = "Example: { use crate::app::{mail}; }";' \
+  'const EXAMPLE: &str = r#"Example: { use crate::app::{mail}; }"#;' \
+  $'const EXAMPLE: &str = "Example: {\n    use crate::app::{mail};\n}";' \
+  $'const QUOTE: char = \'\\"\'; const EXAMPLE: &str = "Example: { use crate::app::{mail}; }";'; do
+  check accept "$source"
 done
 check accept 'use formation_store::contract::{audit, message};'
 check accept $'use formation_store::contract;\nuse contract::{message as mail};'
