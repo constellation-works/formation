@@ -85,7 +85,10 @@ structure:
 	bash scripts/test-release.sh
 	./scripts/check-architecture-map.sh
 	./scripts/check-dependency-direction.sh
+# Linux exercises every import fixture. Both runners check the actual tree.
+ifneq ($(GITHUB_ACTIONS)-$(RUNNER_OS),true-macOS)
 	bash scripts/test-check-dependency-direction.sh
+endif
 	./scripts/check-test-modules.sh
 	./scripts/check-test-processes.sh
 	bash scripts/test-check-test-processes.sh

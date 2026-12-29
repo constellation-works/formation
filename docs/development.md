@@ -67,7 +67,7 @@ See [What CI adds](#what-ci-adds) for hosted check selection.
 `structure` runs these checks:
 
 - The architecture unit map matches the crates, and each unit's production code imports only the units and external crates its `may import` sentence names.
-- Crate dependencies follow the direction in [ARCHITECTURE.md](../ARCHITECTURE.md).
+- Crate dependencies follow the direction in [ARCHITECTURE.md](../ARCHITECTURE.md). Both CI runners check the source tree. The dependency checker’s full set of import fixtures runs on Linux in GitHub Actions and on all platforms locally.
 - Every unit-test module is reachable.
 - The terminal guard confirms which code owns standard output.
 - The test-process guard counts bare child spawns in `crates/formation/tests/*.rs` and in the helpers under `crates/formation/tests/support/` (except the owner, `support/mod.rs`) against the per-file baseline in `scripts/test-processes-baseline.txt`.
