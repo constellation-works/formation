@@ -857,6 +857,86 @@ echo
     }
 }
 
+/// A `codex` file that cannot start must not mask a usable one later on
+/// `PATH`; relative entries stay excluded, and no candidate stays unverified.
+#[cfg(unix)]
+#[test]
+fn codex_hook_trust_skips_a_codex_that_cannot_start() {
+    use std::ffi::OsString;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
+
+    let group = Group::new();
+    let cwd = group.root.path().canonicalize().unwrap();
+    let first = cwd.join("first-bin");
+    let second = cwd.join("second-bin");
+    let relative = cwd.join("relative-bin");
+    for dir in [&first, &second, &relative] {
+        fs::create_dir(dir).unwrap();
+    }
+    let server = r#"#!/bin/sh
+set -eu
+test "$*" = app-server
+read_request() { IFS= read -r line && printf '%s\n' "$line" >> requests; }
+read_request
+echo '{"id":1,"result":{"userAgent":"codex/test"}}'
+read_request
+read_request
+echo '{"method":"notice","id":2}'
+/bin/cat listing
+echo
+"#;
+    for dir in [&second, &relative] {
+        let path = dir.join("codex");
+        fs::write(&path, server).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let unusable = first.join("codex");
+    fs::write(&unusable, "not a program").unwrap();
+    fs::set_permissions(unusable, fs::Permissions::from_mode(0o600)).unwrap();
+    let hook = |event: &str| {
+        json!({
+            "pluginId":"formation@formation-local","eventName":event,
+            "trustStatus":"trusted","enabled":true
+        })
+    };
+    let reply = json!({"id":2,"result":{"data":[{"cwd":cwd,"errors":[],
+        "hooks":[hook("userPromptSubmit"), hook("stop")]}]}});
+    fs::write(cwd.join("listing"), reply.to_string()).unwrap();
+    let requests = cwd.join("requests");
+    let run = |path: &OsString| {
+        let mut command = group.command();
+        command
+            .env("CODEX_HOME", &cwd)
+            .env("CODEX_THREAD_ID", "receiver")
+            .env("PATH", path)
+            .args(["mail", "who", "--json"]);
+        let out = SpawnedChild::spawn(&mut command).wait_within(Duration::from_secs(10));
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stderr).unwrap()
+    };
+    let path = |dirs: &[&Path]| std::env::join_paths(dirs).unwrap();
+
+    let err = run(&path(&[first.as_path()]));
+    assert!(err.contains("unverified"), "{err}");
+    assert!(!requests.exists());
+
+    let err = run(&path(&[Path::new("relative-bin")]));
+    assert!(err.contains("unverified"), "{err}");
+    assert!(!requests.exists());
+
+    let err = run(&path(&[first.as_path(), second.as_path()]));
+    assert!(err.is_empty(), "{err}");
+    let calls: Vec<Value> = fs::read_to_string(&requests)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(calls.len(), 3);
+    assert_eq!(calls[2]["method"], "hooks/list");
+}
+
 #[cfg(unix)]
 #[test]
 fn codex_hook_listing_timeout_terminates_the_group_and_preserves_the_read() {

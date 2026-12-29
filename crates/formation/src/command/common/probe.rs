@@ -574,12 +574,14 @@ fn first_non_empty_line(bytes: &[u8]) -> Option<String> {
 
 /// Keep stdin open across a bounded request/response exchange. The guard sweeps
 /// the process group and reaps the server even if it never closes its pipes.
+/// The outer `None` means the child could not be started at all; `Some` carries
+/// the exchange result, which is itself `None` when a started child fails.
 pub(super) fn exchange<T: Send + 'static>(
     mut command: ProcessCommand,
     talk: impl FnOnce(std::process::ChildStdin, io::Take<std::process::ChildStdout>) -> Option<T>
     + Send
     + 'static,
-) -> Option<T> {
+) -> Option<Option<T>> {
     let _signals = SignalGuard::install();
     #[cfg(unix)]
     {
@@ -605,11 +607,11 @@ pub(super) fn exchange<T: Send + 'static>(
     let deadline = Instant::now() + Duration::from_secs(2);
     while !stop_requested() && Instant::now() < deadline {
         match receive.recv_timeout(POLL_SLICE) {
-            Ok(value) => return value,
+            Ok(value) => return Some(value),
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
     }
     guard.terminate_and_reap();
-    None
+    Some(None)
 }
