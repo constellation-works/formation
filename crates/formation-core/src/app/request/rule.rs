@@ -53,6 +53,8 @@ pub(super) enum Failure {
          run `formation mail join {0} --group {1}` from the seat's session first"
     )]
     UnjoinedSeat(String, String),
+    #[error("{0}")]
+    RetiredSeat(String),
     #[error(
         "{0:?} is not a seat of this group and is on none of its requests; \
          `formation roster list` shows the seats"
@@ -149,7 +151,9 @@ impl From<Failure> for Error {
             Failure::SeatRequired => "seat_required",
             Failure::UnauthorizedSession(_) => "unauthorized_session",
             Failure::PrivateNoSeat => "private_no_seat",
-            Failure::UnjoinedSeat(..) | Failure::UnknownName(_) => "unknown_seat",
+            Failure::UnjoinedSeat(..) | Failure::RetiredSeat(_) | Failure::UnknownName(_) => {
+                "unknown_seat"
+            }
             Failure::UnknownRequest(_) => "unknown_request",
             Failure::Settled(_) => "request_settled",
             Failure::NotHolder(..) => "request_not_holder",

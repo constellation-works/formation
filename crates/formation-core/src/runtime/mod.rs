@@ -17,7 +17,7 @@ pub(crate) use audit::{AuditAction, AuditCaller, record_delivery, record_group_t
 pub(crate) use envelope::reserve_envelope_id;
 pub(crate) use exec::{App, RoomAccess, exec};
 pub(crate) use legacy::legacy_read_only;
-pub(crate) use occupant::holds_session;
+pub(crate) use occupant::{holds_session, retired_seat_refusal};
 pub(crate) use presence::held;
 
 /// Resolved legacy room or versioned per-home group target for a contextual command.

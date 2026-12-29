@@ -411,6 +411,14 @@ pub(super) fn joined_group_caller(tx: &GroupTx<'_>, caller: &Caller) -> Result<S
             if name == Rank::Private.as_str() {
                 return Err(Failure::PrivateNoSeat.into());
             }
+            if tx
+                .seats()
+                .get(name)?
+                .is_some_and(|state| state.retired_at.is_some())
+            {
+                let refusal = runtime::retired_seat_refusal(name, tx.group_id());
+                return Err(Failure::RetiredSeat(refusal).into());
+            }
             if tx.seats().active_seen(name)?.is_none() {
                 return Err(Failure::UnjoinedSeat(name.clone(), tx.group_id().to_string()).into());
             }

@@ -4,7 +4,7 @@ summary: Application workflows, domain rules, composition and shared runtime in 
 reader: a contributor adding or changing a subject workflow, domain rule, environment lookup or runtime check
 question: what does formation-core own, how are its apps and runtime structured, and what are its public entry points?
 created_date: 2026-12-08
-updated_date: 2026-12-28
+updated_date: 2026-12-29
 ---
 
 # formation-core
@@ -58,6 +58,8 @@ Each subject under `app/` keeps its command and outcome types beside its workflo
 ### Shared runtime
 
 `runtime/` supplies the uniform execution boundary (`App` trait, `RoomAccess`, `Ctx` and `exec`), UTC clock, audit helpers (`AuditAction`, fail-open `AuditGuard` for home-database groups only, on the existing-group and join paths that carry a `HomeStore` and `GroupId` — legacy rooms are read-only and are never guarded — and transactional `record_delivery` and `record_group_transaction` with its `AuditCaller`, which append through the caller's home-database `GroupTx` and likewise never apply to legacy rooms), envelope id reservation (`reserve_envelope_id`) and shared occupant eligibility (`holds_session`, in `occupant.rs`) and the legacy-target write refusal (`legacy_read_only`), which an app returns when a write meets a legacy target so no app needs another app's diagnostic.
+
+`runtime/occupant.rs` also words the refusal for a retired seat named with `--as` (`retired_seat_refusal`), so no app offers it `mail join`.
 
 `runtime/presence.rs` owns the shared presence window (`held`), last-seen formatting and projection of mailbox records into `SeatStatus`. Roster uses the projection for its group and legacy views and applies its presentation rules there. Mail combines the projection with recipient reach in `who` and re-exports `SeatStatus` at `app::mail::SeatStatus` for compatibility.
 
