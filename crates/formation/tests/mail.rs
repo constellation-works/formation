@@ -1168,6 +1168,45 @@ printf '%s' '{body}'
             assert!(!in_group(&home, "shift", "captain"));
         }
     }
+    // A selected legacy group (no `seatless_join`) resolves despite a
+    // different ineligible item with an invalid capability, while the same
+    // malformed record is refused when it is eligible (no `--group`).
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.path().join("formation-home");
+    bare_group::linked(&home, "trial");
+    bare_group::linked(&home, "shift");
+    let bin = root.path().join("scribe-bin");
+    std::fs::create_dir(&bin).unwrap();
+    let scribe = bin.join("scribe");
+    let body = r#"{"items":[
+        {"id":"trial","closed":null,
+         "seats":[{"name":"chief","transcripts":["session-one"]}]},
+        {"id":"shift","closed":null,"seatless_join":null,
+         "seats":[{"name":"captain","transcripts":["session-one"]}]}]}"#;
+    let script = format!(
+        r#"#!/bin/sh
+[ "$*" = "group list --json" ] || exit 7
+printf '%s' '{body}'
+"#
+    );
+    std::fs::write(&scribe, script).unwrap();
+    std::fs::set_permissions(&scribe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let join = |group: Option<&str>| {
+        let mut cmd = formation_with_home(&root, &home);
+        cmd.env("PATH", &bin)
+            .env("CLAUDE_CODE_SESSION_ID", "session-one")
+            .args(["mail", "join"]);
+        if let Some(group) = group {
+            cmd.args(["--group", group]);
+        }
+        SpawnedChild::spawn(&mut cmd).wait_within(support::CHILD_DEADLINE)
+    };
+    expect_refusal(&join(None), "scribe_unavailable", None);
+    let result = ok(&join(Some("trial")));
+    assert_eq!(result["group"], "trial");
+    assert_eq!(result["seat"], "chief");
+    assert!(in_group(&home, "trial", "chief"));
+    assert!(!in_group(&home, "shift", "captain"));
 }
 
 #[cfg(unix)]
