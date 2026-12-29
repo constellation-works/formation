@@ -594,7 +594,7 @@ pub(super) fn exchange<T: Send + 'static>(
         .ok()?;
     let input = child.stdin.take();
     let output = child.stdout.take();
-    let _guard = ChildGuard::new(child);
+    let mut guard = ChildGuard::new(child);
     let (input, output) = (input?, output?.take(MAX_STDOUT_BYTES as u64));
     let (send, receive) = mpsc::sync_channel(1);
     std::thread::Builder::new()
@@ -610,5 +610,6 @@ pub(super) fn exchange<T: Send + 'static>(
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
     }
+    guard.terminate_and_reap();
     None
 }
