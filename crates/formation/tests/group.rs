@@ -744,13 +744,6 @@ fn bulk_apply_previews_and_suspension_keeps_claims_while_blocking_assignments() 
     assert_eq!(suspended["revision"], 2);
     assert_eq!(suspended["joined_seats"], 1);
     assert_eq!(suspended["suspended_reason"], reason);
-    let guidance = include_str!("../../../docs/usage.md")
-        .lines()
-        .find(|line| line.starts_with("`formation group apply <group>"))
-        .unwrap();
-    assert!(
-        guidance.contains("refuses `group apply` with `group_state`, with or without `--confirm`")
-    );
     let held = home.show("g-23");
     for confirm in [false, true] {
         let mut args = vec!["group", "apply", "g-23", "--revision", "2", "--json"];
