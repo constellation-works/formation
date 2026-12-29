@@ -85,7 +85,9 @@ for source in \
   $'use crate::app as a;\nuse a::{self as b};\nuse b::{mail};' \
   $'use b::{mail};\nuse a as b;\nuse crate::app as a;' \
   'use crate::app as a; use a as b; use b::mail;' \
-  'use crate::app as a; use a::{self as b}; use b::{mail};'; do
+  'use crate::app as a; use a::{self as b}; use b::{mail};' \
+  'mod nested { use crate::app as a; use a as b; use b::{mail}; }' \
+  'use crate::app as a; fn example() { a::mail::send(); }'; do
   check reject "$source"
 done
 check accept 'use formation_store::contract::{audit, message};'
@@ -95,5 +97,11 @@ check accept $'use crate::app as apps;\nuse apps::{artifact};'
 check accept $'use crate::app::{artifact::{self as other}, self as apps};\nuse other::{mail};'
 check accept $'use formation_store::contract as a;\nuse a as b;\nuse b::{audit, message as mail};'
 check accept 'use crate::app as a; use a as b; use b::{artifact};'
+check accept 'mod first { use crate::app as a; } mod second { use super::local::message as a; use a as b; use b::mail; }'
+check accept 'use crate::app as a; mod nested { use super::local::a; use a as b; use b::mail; }'
+check accept 'mod first { use crate::app as a; } mod second { use super::local::message as a; use a::{self as b}; use b::{mail}; }'
+printf '%s\n' 'use crate::app as a;' > "$app/roster/scope_fixture.rs"
+check accept 'use super::local::message as a; use a as b; use b::mail;'
+rm "$app/roster/scope_fixture.rs"
 [[ "$failures" -eq 0 ]] || exit 1
 printf '%s\n' 'dependency-direction self-test: passed'

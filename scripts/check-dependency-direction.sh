@@ -151,14 +151,14 @@ ban() {
 # use_leaves <path>: print each path imported by a `use` tree (single- or
 # multi-line, nested to any depth) in non-test, non-comment Rust sources, as
 # tab-separated <file>:<line>, 1 if grouped else 0, path, the `as` name if any,
-# and the source line.
+# the source line, and lexical scope.
 use_leaves() {
   local files=() f
   while IFS= read -r f; do
     [[ -n "$f" ]] && files+=("$f")
   done < <(find "$1" -name '*.rs' -not -path '*/tests/*' 2>/dev/null | sort)
   [[ ${#files[@]} -eq 0 ]] && return 0
-  awk -v apos="'" '
+  awk -v apos="'" -v references="${2:-0}" '
     # Return the number of `#` delimiters if `quote_pos` opens a raw string
     # literal (`r"..."`, `br#"..."#`, `cr#"..."#`), else -1.
     function raw_prefix(src, quote_pos,    j, k, prev) {
@@ -174,8 +174,8 @@ use_leaves() {
       if ((prev == "b" || prev == "c") && (j == 2 || substr(src, j - 2, 1) !~ /[A-Za-z0-9_]/)) return k
       return -1
     }
-    # Strip line (`//`) and nested block (`/* ... */`) comments while leaving
-    # comment-like markers inside string literals intact.
+    # Strip comments and mask string literals so their braces and use-like
+    # text do not affect lexical scopes or imports.
     function strip_comments(src,    out, i, n, c, nextc, hashes) {
       out = ""
       n = length(src)
@@ -193,17 +193,17 @@ use_leaves() {
           }
         } else if (in_raw) {
           if (c == "\"" && substr(src, i + 1, raw_hashes) == raw_end) {
-            out = out "\"" raw_end
+            out = out " " raw_end
             i += raw_hashes
             in_raw = 0
           } else {
-            out = out c
+            out = out " "
           }
         } else if (in_str) {
-          out = out c
+          out = out " "
           if (c == "\\" && i < n) {
             i++
-            out = out substr(src, i, 1)
+            out = out " "
           } else if (c == "\"") {
             in_str = 0
           }
@@ -222,12 +222,27 @@ use_leaves() {
           } else if (!(i > 1 && substr(src, i - 1, 1) == apos && nextc == apos)) {
             in_str = 1
           }
-          out = out c
+          out = out " "
         } else {
           out = out c
         }
       }
       return out
+    }
+    # Braces outside use trees identify distinct lexical scopes.
+    function scopes(text,    j, ch, rest, token) {
+      for (j = 1; j <= length(text); j++) {
+        ch = substr(text, j, 1)
+        rest = substr(text, j)
+        if (references && (j == 1 || substr(text, j - 1, 1) !~ /[A-Za-z0-9_:]/) &&
+            match(rest, /^[A-Za-z_][A-Za-z_0-9]*::mail([^A-Za-z_0-9]|$)/)) {
+          token = substr(rest, 1, RLENGTH)
+          sub(/[^A-Za-z_0-9]$/, "", token)
+          printf "%s:%d\t0\t%s\t\t%s\t%s\n", FILENAME, FNR, token, $0, FILENAME scope
+        }
+        if (ch == "{") scope = scope "/" ++scope_id
+        else if (ch == "}") sub(/\/[^/]+$/, "", scope)
+      }
     }
     # Add the word just read to the path, unless it renames it (`as x`).
     function take() {
@@ -244,18 +259,20 @@ use_leaves() {
     # A `,`, `}` or `;` ends a path: print each one once.
     function leaf() {
       take()
-      if (pending) printf "%s:%d\t%d\t%s\t%s\t%s\n", FILENAME, FNR, grouped, path, alias, $0
+      if (pending) printf "%s:%d\t%d\t%s\t%s\t%s\t%s\n", FILENAME, FNR, grouped, path, alias, $0, FILENAME scope
       pending = renamed = 0
       alias = ""
     }
-    FNR == 1 { in_use = comment_depth = in_str = in_raw = raw_hashes = 0; raw_end = "" }
+    FNR == 1 { in_use = comment_depth = in_str = in_raw = raw_hashes = scope_id = 0; raw_end = scope = "" }
     {
       line = strip_comments($0) " "
       # One pass per statement: a line may hold several.
       while (line != "") {
         if (!in_use) {
-          if (!match(line, /(^|[];{}])[[:space:]]*(pub(\([^)]*\))?[[:space:]]+)?use[[:space:]]+/)) break
-          line = substr(line, RSTART + RLENGTH)
+          if (!match(line, /(^|[];{}])[[:space:]]*(pub(\([^)]*\))?[[:space:]]+)?use[[:space:]]+/)) { scopes(line); break }
+          use_end = RSTART + RLENGTH
+          scopes(substr(line, 1, use_end - 1))
+          line = substr(line, use_end)
           in_use = 1
           grouped = depth = pending = renamed = 0
           path = word = alias = stem[0] = ""
@@ -312,33 +329,52 @@ ban_import() {
   fi
 }
 
-# app_names <dir>: print `app` and each name a non-test source under <dir>
-# binds it to, directly (`app as x`, `app::{self as x}`) or through another
-# such name (`x as y`), as a regex alternation.
-app_names() {
-  use_leaves "$1" | awk -F'\t' '
-    $4 != "" {
-      path = $3
-      sub(/::self$/, "", path)
-      last = split(path, segment, "::")
-      source[++count] = segment[last]
-      name[count] = $4
+# Resolve roster use aliases within their lexical scope. Each binding shadows
+# an outer binding, including when its source is not the application module.
+roster_mail_imports() {
+  use_leaves "$1" 1 | awk -F'\t' '
+    function binding(scope, name,    key) {
+      while (scope != "") {
+        key = scope SUBSEP name
+        if (key in bound) return key
+        if (scope !~ /\/[0-9]+$/) break
+        sub(/\/[0-9]+$/, "", scope)
+      }
+      return ""
     }
-    # Repeat until no new name: a chain may be declared in any order.
+    function is_app(path, scope,    key) {
+      sub(/::self$/, "", path)
+      if (path ~ /^(::)?crate::app$/ || path ~ /^super(::super)*::app$/) return 1
+      sub(/^self::/, "", path)
+      if (path !~ /^[A-Za-z_][A-Za-z_0-9]*$/) return 0
+      key = binding(scope, path)
+      return key != "" ? app[key] : path == "app"
+    }
+    {
+      loc[NR] = $1; path[NR] = $3; alias[NR] = $4; line[NR] = $5; scope[NR] = $6
+      if (alias[NR] == "" && path[NR] !~ /\*$/) {
+        name = path[NR]
+        sub(/::self$/, "", name)
+        sub(/^.*::/, "", name)
+        alias[NR] = name
+      }
+      if (alias[NR] != "" && alias[NR] != "_") bound[$6 SUBSEP alias[NR]] = 1
+    }
     END {
-      names = "app"
-      known["app"] = 1
       do {
         grew = 0
-        for (i = 1; i <= count; i++) {
-          if ((source[i] in known) && !(name[i] in known)) {
-            known[name[i]] = 1
-            names = names "|" name[i]
-            grew = 1
+        for (i = 1; i <= NR; i++) {
+          key = scope[i] SUBSEP alias[i]
+          if (alias[i] != "" && !app[key] && is_app(path[i], scope[i])) {
+            app[key] = 1; grew = 1
           }
         }
       } while (grew)
-      print names
+      for (i = 1; i <= NR; i++) {
+        prefix = path[i]
+        if (sub(/::mail(::.*)?$/, "", prefix) && is_app(prefix, scope[i]))
+          print loc[i] ":" line[i]
+      }
     }
   '
 }
@@ -406,9 +442,12 @@ ban_import "$CORE/app/duty" 'crate::app' 'roster'                           "dut
 ban_import "$CORE/app/duty" 'super(::super)*' 'roster'                                "duty must not import roster"
 # Mail and roster share mailbox presence through the runtime (R1). `app` can be
 # imported on its own, or renamed, so a path to mail need not start at `crate`.
-roster_app=$(app_names "$CORE/app/roster")
-ban "$CORE/app/roster" "\\b($roster_app|super)::mail\\b"                    "roster must not import mail"
-ban_import "$CORE/app/roster" "((self|crate|super(::super)*)::)?($roster_app)" 'mail' "roster must not import mail"
+roster_hits=$(roster_mail_imports "$CORE/app/roster")
+if [[ -n "$roster_hits" ]]; then
+  echo "$roster_hits" >&2
+  err "roster must not import mail"
+fi
+ban "$CORE/app/roster" '\b(app|super)::mail\b'                         "roster must not import mail"
 ban_import "$CORE/app/roster" 'super(::super)*' 'mail'                     "roster must not import mail"
 # Grant needs no mail state for the shared legacy write refusal, which lives
 # in the runtime (R1).
