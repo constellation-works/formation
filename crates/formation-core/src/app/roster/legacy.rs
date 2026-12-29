@@ -20,9 +20,9 @@ use crate::runtime::presence::{SeatStatus, mailbox_statuses};
 const UNLISTED: &str = "unlisted";
 
 /// One seat's stored assignment, if it had one, and its mailbox, if it joined.
-struct Seat {
+pub(in crate::app) struct Seat {
     name: String,
-    roster: Option<RosterSeat>,
+    pub(in crate::app) roster: Option<RosterSeat>,
     live: Option<SeatStatus>,
 }
 
@@ -41,10 +41,16 @@ impl Seat {
     }
 }
 
+/// Joined seats absent from the roster have no filed or live brief.
+pub(in crate::app) struct BriefInputs {
+    pub roster: Vec<RosterSeat>,
+    pub authority: Result<super::Authority, Error>,
+}
+
 /// A legacy room selected by name.
-pub(super) struct Room {
+pub(in crate::app) struct Room {
     name: String,
-    snapshot: Snapshot,
+    pub(in crate::app) snapshot: Snapshot,
     status: GroupStatus,
 }
 
@@ -81,12 +87,19 @@ impl Room {
         })
     }
 
-    pub(super) fn show(&self, name: &str, now: i64) -> Result<SeatDetail, Error> {
-        let seat = self
-            .seats(now)?
+    pub(in crate::app) fn lookup(&self, name: &str, now: i64) -> Result<Seat, Error> {
+        self.seats(now)?
             .into_iter()
             .find(|seat| seat.name == name)
-            .ok_or_else(|| self.unknown_seat(name))?;
+            .ok_or_else(|| self.unknown_seat(name))
+    }
+
+    pub(in crate::app) fn show(
+        &self,
+        seat: Seat,
+        brief: Option<BriefInputs>,
+    ) -> Result<SeatDetail, Error> {
+        let name = &seat.name;
         let mut detail = SeatBrief {
             filed_at: None,
             filed_by: None,
@@ -96,8 +109,8 @@ impl Room {
             text: String::new(),
         };
         let mut crew = None;
-        if seat.roster.is_some() {
-            let card = brief::compose(&self.snapshot, &self.name, name)?;
+        if let Some(BriefInputs { roster, authority }) = brief {
+            let card = brief::compose(&self.snapshot, &self.name, name, &roster, authority)?;
             detail.filed_at = card.filed_at;
             detail.filed_by = card.filed_by;
             for line in card.lines {
@@ -236,7 +249,7 @@ impl Room {
 }
 
 /// The legacy room the invocation selects, or `None` when it selects a current group.
-pub(super) fn find(env: &crate::Env) -> Result<Option<Room>, Error> {
+pub(in crate::app) fn find(env: &crate::Env) -> Result<Option<Room>, Error> {
     let ReadTarget::Named(name) = composition::resolve_read_target(env)? else {
         return Ok(None);
     };

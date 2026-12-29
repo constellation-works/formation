@@ -8,8 +8,8 @@ use std::fmt::Write as _;
 
 use super::house::RuleEntry;
 use super::rule::ALL_WORKSPACES;
-use crate::app::hook::hidden;
 use crate::app::roster::catalog::GroupVersion;
+use crate::runtime::hidden;
 
 /// Maximum rules per seat before `house load` warns (design §4, STD-08 §R1).
 pub const MAX_SEAT_RULES: usize = 32;

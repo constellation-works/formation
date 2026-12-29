@@ -150,7 +150,7 @@ ban() {
 
 # use_leaves <path>: print each path imported by a `use` tree (single- or
 # multi-line, nested to any depth) in non-test, non-comment Rust sources, as
-# tab-separated <file>:<line>, 1 if grouped else 0, path, the `as` name if any,
+# tab-separated <file>:<line>, 0 for plain imports, 1 for grouped, 2 for inline references, path, the `as` name if any,
 # the source line, and lexical scope.
 use_leaves() {
   local files=() f
@@ -240,15 +240,17 @@ use_leaves() {
       return out
     }
     # Braces outside use trees identify distinct lexical scopes.
-    function scopes(text,    j, ch, rest, token) {
+    function scopes(text,    j, ch, token) {
       for (j = 1; j <= length(text); j++) {
         ch = substr(text, j, 1)
-        rest = substr(text, j)
-        if (references && (j == 1 || substr(text, j - 1, 1) !~ /[A-Za-z0-9_:]/) &&
-            match(rest, /^[A-Za-z_][A-Za-z_0-9]*::mail([^A-Za-z_0-9]|$)/)) {
-          token = substr(rest, 1, RLENGTH)
-          sub(/[^A-Za-z_0-9]$/, "", token)
-          printf "%s:%d\t0\t%s\t\t%s\t%s\n", FILENAME, FNR, token, $0, FILENAME scope
+        # Inline paths use the same scope lookup but never introduce a binding.
+        if (references && ch ~ /[A-Za-z_]/ &&
+            (j == 1 || substr(text, j - 1, 1) !~ /[A-Za-z0-9_:]/) &&
+            match(substr(text, j), /^[A-Za-z_][A-Za-z_0-9]*([[:space:]]*::[[:space:]]*[A-Za-z_][A-Za-z_0-9]*)+/)) {
+          token = substr(text, j, RLENGTH)
+          j += RLENGTH - 1
+          gsub(/[[:space:]]/, "", token)
+          printf "%s:%d\t2\t%s\t\t%s\t%s\n", FILENAME, FNR, token, $0, FILENAME scope
         }
         if (ch == "{") scope = scope "/" ++scope_id
         else if (ch == "}") {
@@ -346,10 +348,21 @@ ban_import() {
   fi
 }
 
-# Resolve roster use aliases within their lexical scope. Each binding shadows
+# Check the subject order in docs/architecture/formation-core.md (R39).
+# Resolve app aliases within their lexical scope. Each binding shadows
 # an outer binding, including when its source is not the application module.
-roster_mail_imports() {
-  use_leaves "$1" 1 | awk -F'\t' '
+app_order_violations() {
+  LC_ALL=C use_leaves "$1" 1 | LC_ALL=C awk -F'\t' '
+    BEGIN {
+      level["artifact"] = level["redact"] = level["wake"] = 1
+      level["duty"] = 2
+      level["roster"] = 3
+      level["grant"] = level["mail"] = 4
+      level["request"] = level["watch"] = level["seat_view"] = 5
+      level["status"] = level["hook"] = 6
+      level["init"] = 7
+      level["update"] = 8
+    }
     function binding(scope, name,    key) {
       while (scope != "") {
         key = scope SUBSEP name
@@ -359,9 +372,17 @@ roster_mail_imports() {
       }
       return ""
     }
+    function module_depth(file,    parts, count) {
+      sub(/^.*\/app\//, "", file)
+      sub(/\.rs.*/, ".rs", file)
+      count = split(file, parts, "/")
+      return count - (parts[count] == "mod.rs")
+    }
     function is_app(path, scope,    key) {
       sub(/::self$/, "", path)
       if (path ~ /^(::)?crate::app$/ || path ~ /^super(::super)*::app$/) return 1
+      if (path ~ /^super(::super)*$/)
+        return 1 + gsub(/::/, "", path) == module_depth(scope)
       sub(/^self::/, "", path)
       if (path !~ /^[A-Za-z_][A-Za-z_0-9]*$/) return 0
       key = binding(scope, path)
@@ -369,6 +390,7 @@ roster_mail_imports() {
     }
     {
       loc[NR] = $1; path[NR] = $3; alias[NR] = $4; line[NR] = $5; scope[NR] = $6
+      if ($2 == 2) next
       if (alias[NR] == "" && path[NR] !~ /\*$/) {
         name = path[NR]
         sub(/::self$/, "", name)
@@ -388,9 +410,28 @@ roster_mail_imports() {
         }
       } while (grew)
       for (i = 1; i <= NR; i++) {
+        file = loc[i]
+        sub(/^.*\/app\//, "", file)
+        depth = module_depth(file)
+        from = file
+        sub(/[.\/].*$/, "", from)
+        if (!(from in level)) continue
+
+        # A relative import must reach app, not a same-named local module.
         prefix = path[i]
-        if (sub(/::mail(::.*)?$/, "", prefix) && is_app(prefix, scope[i]))
-          print loc[i] ":" line[i]
+        if (prefix ~ /^super::/) {
+          for (n = 0; sub(/^super::/, "", prefix); n++) {}
+          if (!sub(/^app::/, "", prefix) && n != depth) continue
+        } else if (!sub(/^(::)?crate::app::/, "", prefix)) {
+          sub(/^self::/, "", prefix)
+          root = prefix
+          sub(/::.*/, "", root)
+          if (!is_app(root, scope[i]) || !sub(/^[^:]+::/, "", prefix)) continue
+        }
+        sub(/::.*/, "", prefix)
+        if (prefix in level && prefix != from &&
+            (level[from] <= level[prefix] || (from == "update" && prefix == "hook")))
+          print loc[i] ": " from " must not import " prefix ": " line[i]
       }
     }
   '
@@ -457,12 +498,10 @@ ban_import "$CORE/runtime" 'crate' 'apps?'                                  "run
 ban "$CORE/app/duty" '(crate::app|super)::roster\b|\bapp::roster\b'         "duty must not import roster"
 ban_import "$CORE/app/duty" 'crate::app' 'roster'                           "duty must not import roster"
 ban_import "$CORE/app/duty" 'super(::super)*' 'roster'                                "duty must not import roster"
-# Mail and roster share mailbox presence through the runtime (R1). `app` can be
-# imported on its own, or renamed, so a path to mail need not start at `crate`.
-roster_hits=$(roster_mail_imports "$CORE/app/roster")
-if [[ -n "$roster_hits" ]]; then
-  echo "$roster_hits" >&2
-  err "roster must not import mail"
+subject_hits=$(app_order_violations "$CORE/app")
+if [[ -n "$subject_hits" ]]; then
+  echo "$subject_hits" >&2
+  err "core app imports must follow subject order"
 fi
 ban "$CORE/app/roster" '\b(app|super)::mail\b'                         "roster must not import mail"
 ban_import "$CORE/app/roster" 'super(::super)*' 'mail'                     "roster must not import mail"

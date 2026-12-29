@@ -70,3 +70,19 @@ impl Ctx<'_> {
         ))
     }
 }
+
+/// Control characters (C0, DEL, C1), line and paragraph separators, and bidirectional
+/// formatting marks.
+pub(crate) fn hidden(ch: char) -> bool {
+    ch.is_control()
+        || matches!(
+            ch,
+            '\u{2028}'
+                | '\u{2029}'
+                | '\u{061c}'
+                | '\u{200e}'
+                | '\u{200f}'
+                | '\u{202a}'..='\u{202e}'
+                | '\u{2066}'..='\u{2069}'
+        )
+}

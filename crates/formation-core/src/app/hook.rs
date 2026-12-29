@@ -9,6 +9,7 @@ use super::mail::{HEARTBEAT_INTERVAL, POLL_INTERVAL};
 use super::watch::{ProbeRunner, reader};
 use crate::Env;
 use crate::composition::HomeHookContext;
+use crate::runtime::hidden;
 use crate::runtime::{self, App, AuditAction, Ctx, RoomAccess};
 
 pub use formation_store::contract::HookProvider as Provider;
@@ -784,22 +785,6 @@ fn push_quoted(text: &mut String, body: &str) {
             }
         }
     }
-}
-
-/// Control characters (C0, DEL, C1), line and paragraph separators, and bidirectional
-/// formatting marks.
-pub(crate) fn hidden(ch: char) -> bool {
-    ch.is_control()
-        || matches!(
-            ch,
-            '\u{2028}'
-                | '\u{2029}'
-                | '\u{061c}'
-                | '\u{200e}'
-                | '\u{200f}'
-                | '\u{202a}'..='\u{202e}'
-                | '\u{2066}'..='\u{2069}'
-        )
 }
 
 fn waiting_line(waiting: i64) -> String {

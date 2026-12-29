@@ -6,7 +6,7 @@ use formation_store::{RosterSeat, Snapshot};
 use std::collections::BTreeSet;
 
 use super::{find, rule};
-use crate::app::grant;
+use crate::app::roster::Authority;
 
 // Stable line order, including the optional labels of the existing seat-card template.
 // Lines outside this list keep their first filing order.
@@ -86,9 +86,14 @@ pub(crate) struct Shown {
 }
 
 /// The card of `name` in `room`, from one snapshot.
-pub(in crate::app) fn compose(snapshot: &Snapshot, room: &str, name: &str) -> Result<Shown, Error> {
-    let roster = grant::require_roster_snapshot(snapshot)?;
-    let seat = find(&roster, name)?;
+pub(in crate::app) fn compose(
+    snapshot: &Snapshot,
+    room: &str,
+    name: &str,
+    roster: &[RosterSeat],
+    authority: Result<Authority, Error>,
+) -> Result<Shown, Error> {
+    let seat = find(roster, name)?;
     let details = snapshot.roster().card_context(seat)?;
     let mut lines = Lines::default();
     lines.room("skill", details.skill);
@@ -132,10 +137,12 @@ pub(in crate::app) fn compose(snapshot: &Snapshot, room: &str, name: &str) -> Re
         };
         lines.room("may message", Some(recipients));
     }
-    lines.room("commands", commands(&roster, seat));
-    let effective = grant::effective_seat(snapshot, seat, &roster)?;
-    lines.room("settles", Some(settles(&effective)));
-    let rule_count = grant::active_rule_count(snapshot, seat)?;
+    lines.room("commands", commands(roster, seat));
+    let Authority {
+        settles,
+        rule_count,
+    } = authority?;
+    lines.room("settles", Some(settles));
     let noun = if rule_count == 1 { "rule" } else { "rules" };
     lines.room(
         "rules",
@@ -177,23 +184,4 @@ fn commands(roster: &[RosterSeat], seat: &RosterSeat) -> Option<String> {
         .filter(|name| !name.trim().is_empty())
         .collect::<BTreeSet<_>>();
     (!workspaces.is_empty()).then(|| workspaces.into_iter().collect::<Vec<_>>().join(", "))
-}
-
-fn settles(effective: &grant::EffectiveSeat) -> String {
-    if effective.settles.is_empty() {
-        return "nothing".to_owned();
-    }
-    effective
-        .settles
-        .iter()
-        .map(|entry| {
-            let mut clause = format!("{} ({})", entry.class, entry.workspace);
-            if let Some(limit) = &entry.limit {
-                clause.push_str(": ");
-                clause.push_str(limit);
-            }
-            clause
-        })
-        .collect::<Vec<_>>()
-        .join("; ")
 }

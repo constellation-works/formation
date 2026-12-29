@@ -4,7 +4,7 @@ summary: Application workflows, domain rules, composition and shared runtime in 
 reader: a contributor adding or changing a subject workflow, domain rule, environment lookup or runtime check
 question: what does formation-core own, how are its apps and runtime structured, and what are its public entry points?
 created_date: 2026-12-08
-updated_date: 2026-12-28
+updated_date: 2026-12-29
 ---
 
 # formation-core
@@ -46,10 +46,29 @@ Each subject under `app/` keeps its command and outcome types beside its workflo
 | `app/redact.rs` | Applies the shared durability redactor (`formation_store::contract::redaction::RedactedText`) with the secret values captured in `Env` to descriptive fields before persistence |
 | `app/request/` | Opening, advising, passing, settling, reopening, carrying and listing delegated-authority requests. Known workspaces and settlement membership read the store's borrowed `RosterSeat` workspace view; routing policy stays here |
 | `app/roster/` | Pure platoon-plan tree validation and expansion (`plan.rs`), the shared platoon-command rank and unit definition catalog (`catalog.rs`), group opening, change, staffing and close, seats and briefs, the reader of closed legacy rooms (`legacy.rs`), the limits and parsing of the lines filed on a brief (`brief/`), and **group authority** (`keeper.rs`: the general or the group's opening colonel), which `app/grant/` and `app/request/` call for house loads, grant revocation and carry-over |
+| `app/seat_view.rs` | Completes roster add, show and update from one snapshot. Combines roster data with effective grants and active rule counts for group and legacy briefs. Keeps one runtime dispatch and audit path. |
 | `app/status/` | Read-only single-snapshot overview combining roster, inbox, requests, watch state and recent mail |
 | `app/update/` | Release version selection, executable ownership checks, in-process SHA-256 verification and post-update `init` |
 | `app/watch/` | **Watch** (timed probe) set management (`set`), one-shot checks (`check`), leased reader (`reader`) and blocking wait |
 | `app/wake.rs` | Shared best-effort Codex wake claim called after committing new mail |
+
+### Application import order
+
+Each level may import earlier levels. Subjects on the same level stay independent.
+
+1. `artifact`, `redact` and `wake`
+2. `duty`
+3. `roster`
+4. `grant` and `mail`
+5. `request`, `watch` and `seat_view`
+6. `hook` and `status`
+7. `init`
+8. `update`
+
+Grant reads roster policy. Roster supplies seat data without calling grant or
+the view that combines them. Hook, grant and update share the hidden-character
+predicate in `runtime/mod.rs`. Update uses init for provider configuration
+and must not import the hook app directly.
 
 ### Composition
 
@@ -77,8 +96,8 @@ Each subject under `app/` keeps its command and outcome types beside its workflo
 | --- | --- |
 | Runtime direction | `runtime/` never imports `app/` |
 | Duty direction | `app/duty/` never imports `app/roster/` |
-| Roster direction | `app/roster/` never imports `app/mail/` |
-| Grant direction | `app/grant/` never imports `app/mail/` |
+| Roster direction | Roster never imports mail, grant or seat_view. The [application import order](#application-import-order) keeps the view above both readers |
+| Grant direction | Grant may read roster and never imports mail or hook |
 | Single chokepoint | Every app's `exec` forwards to `runtime::exec`; apps never start the runtime or `AuditGuard` directly |
 | Pure rules | `rule.rs` modules stay pure functions without `HomeStore`, `HomeSnapshot`, `HomeTx`, `GroupSnapshot`, `GroupTx`, `Store`, `Snapshot`, `runtime/` or `composition.rs` |
 | Store access | Core reaches storage through `HomeStore`, `HomeSnapshot`, `HomeTx`, `GroupSnapshot`, `GroupTx`, read-only legacy `Store` and `Snapshot`, and `formation_store::scaffold`, never naming `formation_store::repository` |
