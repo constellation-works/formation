@@ -954,7 +954,11 @@ fn a_retired_seat_named_with_as_is_told_it_is_retired_and_not_to_join() {
         b"",
     );
     let retired = "seat `orbit-sgt-1` is retired in group `g-23` and cannot join again; \
-                   `formation roster list --group g-23 --active true` lists the active seats";
+                   retry as a joined seat eligible for this command — \
+                   `formation roster list --group g-23 --active true` also lists planned seats \
+                   that have not joined, so use a seat with state `online` or `offline`, \
+                   not `planned`; \
+                   if the eligible seat is still `planned`, have that seat join first";
     let refused = |args: &[&str], code: &str| {
         let mut args = args.to_vec();
         args.extend(["--group", "g-23", "--as", "orbit-sgt-1"]);
@@ -1004,6 +1008,119 @@ fn a_retired_seat_named_with_as_is_told_it_is_retired_and_not_to_join() {
         })
         .unwrap();
     refused(&grant, "unknown_seat");
+}
+
+/// `--active true` lists a planned colonel that has not joined, so it is not a
+/// replacement for a retired seat on a request write; the retired diagnostic
+/// names a joined eligible seat instead and never offers joining the retired ID.
+#[test]
+fn a_planned_unjoined_seat_listed_active_is_not_the_retired_seat_replacement() {
+    let home = Home::new();
+    home.open("g-23", "att-23");
+    // A joined replacement (`orbit-lt`) and the seat that will retire; the
+    // opening colonel stays planned and unjoined.
+    home.join("g-23", "orbit-lt", "sess-lt");
+    home.join("g-23", "orbit-sgt-1", "sess-sgt");
+    home.ok(
+        None,
+        &[
+            "roster",
+            "retire",
+            "orbit-sgt-1",
+            "--confirm",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+
+    // The active list keeps the planned colonel and drops the retired seat.
+    let active = home.ok(
+        None,
+        &[
+            "roster", "list", "--group", "g-23", "--active", "true", "--json",
+        ],
+        b"",
+    );
+    let entry = |name: &str| {
+        active["seats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|seat| seat["seat"] == name)
+            .unwrap_or_else(|| panic!("{name} missing from {active}"))
+            .clone()
+    };
+    assert_eq!(entry("0-colonel")["active"], true, "{active}");
+    assert_eq!(entry("0-colonel")["state"], "planned", "{active}");
+    assert!(
+        matches!(
+            entry("orbit-lt")["state"].as_str(),
+            Some("online" | "offline")
+        ),
+        "{active}"
+    );
+    assert!(!seat_ids(&active).contains(&"orbit-sgt-1"), "{active}");
+
+    let refused = |seat: &str| {
+        let out = home.run(
+            None,
+            &[
+                "request",
+                "pass",
+                "request-1",
+                "--group",
+                "g-23",
+                "--as",
+                seat,
+                "--json",
+            ],
+            b"",
+        );
+        assert_eq!(out.status.code(), Some(1), "{seat}: {out:?}");
+        assert!(out.stdout.is_empty(), "{seat}: {out:?}");
+        let error: Value =
+            serde_json::from_slice(&out.stderr).unwrap_or_else(|_| panic!("{seat}: {out:?}"));
+        (error["code"].as_str().unwrap().to_owned(), error)
+    };
+
+    // The listed planned colonel is refused as unjoined on the request write;
+    // joining that (other) seat is the remedy there, not joining the retired one.
+    let (code, planned) = refused("0-colonel");
+    assert_eq!(code, "unknown_seat", "{planned}");
+    let planned_error = planned["error"].as_str().unwrap();
+    assert!(planned_error.contains("has not joined"), "{planned}");
+    assert!(planned_error.contains("mail join 0-colonel"), "{planned}");
+
+    // The retired diagnostic is actionable without the planned seat and never
+    // advises joining the retired ID.
+    let (code, retired) = refused("orbit-sgt-1");
+    assert_eq!(code, "unknown_seat", "{retired}");
+    let retired_error = retired["error"].as_str().unwrap();
+    for needle in [
+        "cannot join again",
+        "joined seat eligible for this command",
+        "`online` or `offline`",
+        "not `planned`",
+        "have that seat join first",
+    ] {
+        assert!(retired_error.contains(needle), "{retired}");
+    }
+    assert!(
+        !retired_error.contains("mail join orbit-sgt-1"),
+        "{retired}"
+    );
+    assert!(!retired_error.contains("mail join"), "{retired}");
+
+    // A joined replacement passes the caller check and reaches the request
+    // lookup, so its refusal is about the request, not the caller.
+    let (code, joined) = refused("orbit-lt");
+    assert_eq!(code, "unknown_request", "{joined}");
+    assert!(
+        !joined["error"].as_str().unwrap().contains("retired"),
+        "{joined}"
+    );
 }
 
 #[test]
