@@ -54,7 +54,7 @@ Install the two cargo tools with `cargo install cargo-nextest --locked` and `car
 |---|---|
 | `fmt-check` | Rust formatting |
 | `structure` | Crate layering, source style and test hygiene. See the list below |
-| `standards-check` | The vendored standards in `docs/standards/` are unmodified |
+| `standards-check` | The vendored standards in `docs/standards/` are unmodified and their checks pass, including shared Rust layout (STD-12 R12, R13, R16, R19, R21, R22, R26 and R27) via `sh docs/standards/check.sh` |
 | `docs-check` | Project document dates, the README, the shipped skill, the routing table, the usage refusal table (`scripts/check-usage-contracts.py`), the STD-09 prose ratchet, the feature board and the docs index |
 | `ci-lint` | Clippy with warnings denied, then the dependency policy in cargo-deny |
 | `test` | All unit and integration tests, including the CLI tests, and doctests |
@@ -71,7 +71,7 @@ See [What CI adds](#what-ci-adds) for hosted check selection.
 - Every unit-test module is reachable.
 - The terminal guard confirms which code owns standard output.
 - The test-process guard counts bare child spawns in `crates/formation/tests/*.rs` and in the helpers under `crates/formation/tests/support/` (except the owner, `support/mod.rs`) against the per-file baseline in `scripts/test-processes-baseline.txt`.
-- The source-style checks cover what rustfmt cannot: line width, imports and singular module names.
+- The singular-name check (`python3 -I scripts/check-source-style.py names`) enforces STD-12 R1; `standards-check` runs the shared Rust layout checks via `sh docs/standards/check.sh`.
 - No Orbit task ID, `ORB-` followed by digits, appears in a tracked file outside `docs/standards/`.
 - The self-tests of the CI and release helpers, such as `scripts/test-release.sh` and `scripts/test-nextest.sh`.
 
@@ -140,10 +140,10 @@ Do not edit `docs/standards/`. It is a read-only copy; `make standards-check` fa
 
 ## After a change to Rust source
 
-Run `make fmt` to format. The source-style checks cover what rustfmt cannot, such as line width and import grouping. `make structure` runs them; to run only them, run:
+Run `make fmt` to format. `make standards-check` runs the shared Rust layout checks (blank lines, line width, imports, `rustfmt::skip` comments, item and member ordering, and `super::super`), and `make structure` runs the singular-name check (STD-12 R1); to run them directly, run:
 
 ```sh
-./scripts/check-source-style.sh
+sh docs/standards/check.sh
 python3 -I scripts/check-source-style.py names
 ```
 
