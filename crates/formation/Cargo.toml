@@ -23,6 +23,7 @@ unicode-width = "0.2.3"
 libc.workspace = true
 
 [dev-dependencies]
+formation-core = { workspace = true, features = ["fixture-clock"] }
 sha2.workspace = true
 formation-store.workspace = true
 syn = { version = "3", features = ["full", "visit"] }

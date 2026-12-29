@@ -31,27 +31,43 @@ use std::time::{Duration, Instant};
 use support::SpawnedChild;
 use support::{bare_group, staffed};
 
-struct Group(TempRoot);
+struct Group {
+    root: TempRoot,
+    fast_clock: bool,
+}
 
 impl Group {
     fn new() -> Self {
-        let group = Self(TempRoot::new("FORMATION").unwrap());
+        let group = Self {
+            root: TempRoot::new("FORMATION").unwrap(),
+            fast_clock: false,
+        };
         bare_group::open(&group.home(), "trial");
         group
     }
 
+    #[cfg(unix)]
+    fn fast_clock() -> Self {
+        let mut group = Self::new();
+        group.fast_clock = true;
+        group
+    }
+
     fn home(&self) -> PathBuf {
-        self.0.path().join("formation-home")
+        self.root.path().join("formation-home")
     }
 
     fn formation(&self) -> Command {
-        let mut cmd = self.0.command(env!("CARGO_BIN_EXE_formation"));
+        let mut cmd = self.root.command(env!("CARGO_BIN_EXE_formation"));
         cmd.env("FORMATION_HOME", self.home());
+        if self.fast_clock {
+            cmd.env("FORMATION_FIXTURE_CLOCK", self.home());
+        }
         cmd
     }
 
     fn path(&self) -> &Path {
-        self.0.path()
+        self.root.path()
     }
 
     fn mail_cmd(&self, seat: &str) -> Command {
@@ -153,7 +169,7 @@ impl Group {
     }
 
     fn sql_fixture(&self, script: &str, sql: &str) -> Output {
-        self.0
+        self.root
             .command("python3")
             .args(["-c", script])
             .arg(self.home().join("formation.sqlite3"))
@@ -164,7 +180,7 @@ impl Group {
 
     #[cfg(unix)]
     fn script(&self, name: &str, body: &str) -> PathBuf {
-        let path = self.0.path().join(name);
+        let path = self.root.path().join(name);
         std::fs::write(&path, body).unwrap();
         #[cfg(unix)]
         {
@@ -731,7 +747,7 @@ fn wait_returns_20_with_remaining_5_then_other_5() {
 #[cfg(unix)]
 #[test]
 fn concurrent_long_probes_keep_the_reader_lease_and_enforce_the_timeout() {
-    let group = Group::new();
+    let group = Group::fast_clock();
     group.join("sentry");
     let script = group.script(
         "slow.sh",
@@ -755,7 +771,7 @@ fn concurrent_long_probes_keep_the_reader_lease_and_enforce_the_timeout() {
             "add",
             "overlap",
             "--",
-            "sleep 48; printf 'fp\\tcompleted\\n'",
+            "sleep 4.8; printf 'fp\\tcompleted\\n'",
         ],
     );
     let start = Instant::now();
@@ -772,7 +788,7 @@ fn concurrent_long_probes_keep_the_reader_lease_and_enforce_the_timeout() {
     });
     let elapsed = start.elapsed();
     assert!(
-        elapsed >= Duration::from_secs(59),
+        elapsed >= Duration::from_millis(5900),
         "probe ended too early: {elapsed:?}"
     );
     assert_ne!(status["reader"]["active"]["last_beat"], first_beat);
@@ -1104,7 +1120,7 @@ fn replacing_a_watch_keeps_fingerprints_and_removing_it_forgets_them() {
 #[cfg(unix)]
 #[test]
 fn replacing_a_failed_watch_mails_the_new_failure_once() {
-    let group = Group::new();
+    let group = Group::fast_clock();
     group.join("alpha");
     let first = group.script("first.sh", "#!/bin/sh\necho 'first failure' >&2\nexit 1\n");
     let second = group.script(
@@ -1297,7 +1313,7 @@ fn list_in_an_empty_group_reports_no_reader_and_no_watches() {
 #[cfg(unix)]
 #[test]
 fn live_reader_picks_up_edits_and_honors_each_watch_schedule() {
-    let group = Group::new();
+    let group = Group::fast_clock();
     for seat in ["reader", "alpha", "beta"] {
         group.join(seat);
     }
@@ -1322,7 +1338,9 @@ fn live_reader_picks_up_edits_and_honors_each_watch_schedule() {
         )
         .unwrap();
     }
-    let probe = "read_label=$(cat input) || exit 1; date +%s >> reads; \
+    // Use the same ten ticks per second as the reader, including across second boundaries.
+    let probe = "read_label=$(cat input) || exit 1; \
+                 python3 -c 'import time; print(time.time_ns() // 100000000)' >> reads; \
                  printf 'fp\\t%s %s\\n' \"$read_label\" \"$TEST_PROBE_MARKER\"";
     for (path, seat, interval) in [(&fast, "alpha", "10"), (&slow, "beta", "15")] {
         let add = group
@@ -1404,7 +1422,7 @@ fn live_reader_picks_up_edits_and_honors_each_watch_schedule() {
 #[cfg(unix)]
 #[test]
 fn standby_takes_over_after_kill_and_stop_exits_all_invocations() {
-    let group = Group::new();
+    let group = Group::fast_clock();
     for seat in ["alpha", "beta", "recipient"] {
         group.join(seat);
     }
@@ -1511,7 +1529,7 @@ fn check_error(group: &Group, seat: &str, command: &str) -> Value {
 #[cfg(unix)]
 #[test]
 fn check_prints_parsed_items_and_the_first_real_read_sends_them_once() {
-    let group = Group::new();
+    let group = Group::fast_clock();
     group.join("sentry");
     group.join("captain");
     let runs = group.path().join("runs");
@@ -1641,20 +1659,22 @@ fn check_reports_a_failed_run_with_its_first_diagnostic_line() {
 #[cfg(unix)]
 #[test]
 fn check_reports_a_run_past_the_reader_limit() {
-    let group = Group::new();
+    let group = Group::fast_clock();
     group.join("sentry");
+    // Check the real policy as well as the error for the scaled process deadline.
+    assert_eq!(formation_core::app::watch::PROBE_TIMEOUT_SECONDS, 60);
     let script = group.script("stuck.sh", "#!/bin/sh\nsleep 300\n");
 
     let started = Instant::now();
     let error = check_error(&group, "sentry", script.to_str().unwrap());
     assert!(
-        started.elapsed() >= Duration::from_secs(59),
+        started.elapsed() >= Duration::from_millis(5900),
         "run ended too early: {:?}",
         started.elapsed()
     );
     assert_eq!(
         error,
-        serde_json::json!({"code": "probe_failed", "error": "probe timed out after 60 seconds"})
+        serde_json::json!({"code": "probe_failed", "error": "probe timed out after 6 seconds"})
     );
 }
 
@@ -1842,7 +1862,7 @@ fn wait_forgets_after_two_clean_omissions_and_ignores_interleaved_failures() {
 #[cfg(unix)]
 #[test]
 fn reader_mails_returning_conditions_after_two_omissions_scoped_by_watch() {
-    let group = Group::new();
+    let group = Group::fast_clock();
     for seat in ["sentry", "alpha", "beta"] {
         group.join(seat);
     }
@@ -2064,7 +2084,7 @@ fn reader_mails_returning_conditions_after_two_omissions_scoped_by_watch() {
 #[cfg(unix)]
 #[test]
 fn returning_condition_reuses_persisted_absence_across_reader_takeover() {
-    let group = Group::new();
+    let group = Group::fast_clock();
     for seat in ["alpha", "beta", "recipient"] {
         group.join(seat);
     }
@@ -2115,12 +2135,9 @@ fn returning_condition_reuses_persisted_absence_across_reader_takeover() {
     holder.terminate().unwrap();
     assert_reader_exited_cleanly(holder.wait_within(Duration::from_secs(5)));
     let standby_pid = standby.pid();
-    // The standby polls once a second, but one pass can wait up to 5s for the store
-    // write lock and still succeed, and store I/O errors back off 1s, 2s, then 4s.
-    // 15s covers that path while staying below the holder's remaining lease (a 45s
-    // lease renewed every 15s leaves at least 30s), so passing still proves takeover
-    // from the clean stop, not lease expiry.
-    standby.until(Duration::from_secs(15), || {
+    // Wait at most 15 fixture seconds. The 45-second lease renews every 15,
+    // so a takeover within this bound proves release before expiry.
+    standby.until(Duration::from_millis(1500), || {
         (group.listing("recipient")["reader"]["active"]["pid"] == standby_pid).then_some(())
     });
 
@@ -2439,7 +2456,7 @@ fn skill_watch_snippet_passes_values_to_the_probe_unchanged() {
             .replace("<base>", branch)
             .replace("formation watch run\n", "");
 
-        let mut shell = group.0.command("sh");
+        let mut shell = group.root.command("sh");
         shell
             .args(["-c", &snippet])
             .env(
@@ -2491,7 +2508,7 @@ fn reader_survives_transient_store_io_error_and_resumes_delivering() {
         }
     }
 
-    let group = Group::new();
+    let group = Group::fast_clock();
     group.join("sentry");
     group.join("captain");
     let recovered = group.path().join("recovered");
@@ -2572,7 +2589,7 @@ fn reader_survives_a_lock_held_past_the_lock_wait_and_delivers_after_it() {
         (group.listing("captain")["reader"]["active"]["pid"] == pid).then_some(())
     });
 
-    let mut lock = group.0.command("python3");
+    let mut lock = group.root.command("python3");
     lock.args([
         "-c",
         "import sqlite3,sys,time,pathlib as p\n\
@@ -3136,7 +3153,7 @@ fn idle_codex_seat_with_failed_or_unconsumed_wake_raises_unread_mail() {
 
     let group = Group::new();
     // Simulate a failed `codex queue` wake so `wake_requested` stays claimed through the real path.
-    let codex = group.0.bin().join("codex");
+    let codex = group.root.bin().join("codex");
     std::fs::write(&codex, "#!/bin/sh\nexit 1\n").unwrap();
     std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o700)).unwrap();
 

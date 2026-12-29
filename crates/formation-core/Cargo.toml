@@ -6,6 +6,10 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+# Enabled by the CLI integration suite through its dev-dependency only.
+fixture-clock = []
+
 [dependencies]
 cw-base.workspace = true
 time.workspace = true

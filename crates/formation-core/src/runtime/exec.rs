@@ -83,6 +83,17 @@ pub(crate) fn exec<A: App, R>(
     if let Err(error) = resolved {
         return finish(Err(error));
     }
+    let clock: fn() -> time::OffsetDateTime = time::OffsetDateTime::now_utc;
+    // A common epoch keeps separate test processes in the same time domain.
+    #[cfg(feature = "fixture-clock")]
+    let clock = if env.fixture_clock {
+        || {
+            let epoch = time::OffsetDateTime::UNIX_EPOCH;
+            epoch + (time::OffsetDateTime::now_utc() - epoch) * Env::FIXTURE_RATE
+        }
+    } else {
+        clock
+    };
     let ctx = Ctx {
         env,
         mail,
@@ -91,7 +102,7 @@ pub(crate) fn exec<A: App, R>(
         home_hook,
         actor: env.actor.as_deref(),
         cwd: env.cwd.as_deref(),
-        clock: time::OffsetDateTime::now_utc,
+        clock,
     };
     let mut guard = if let Some(group) = ctx.home_group.as_ref() {
         let action = if matches!(group.caller, Caller::Admiral) {

@@ -68,9 +68,14 @@ pub struct Env {
     terminal: bool,
     pub(crate) actor: Option<String>,
     pub(crate) cwd: Option<PathBuf>,
+    #[cfg(feature = "fixture-clock")]
+    pub(crate) fixture_clock: bool,
 }
 
 impl Env {
+    #[cfg(feature = "fixture-clock")]
+    pub(crate) const FIXTURE_RATE: u32 = 10;
+
     /// Capture Formation's process inputs.
     pub fn from_process() -> Self {
         let mut redactions: Vec<_> = std::env::vars_os()
@@ -89,8 +94,14 @@ impl Env {
             .collect();
         redactions.sort_by_key(|value| std::cmp::Reverse(value.len()));
         redactions.dedup();
+        let home = std::env::var_os(ENV_FORMATION_HOME);
+        // Confine the integration clock to the child command's explicit fixture home.
+        #[cfg(feature = "fixture-clock")]
+        let fixture_clock = home.as_ref().is_some_and(|path| {
+            !path.is_empty() && std::env::var_os("FORMATION_FIXTURE_CLOCK").as_ref() == Some(path)
+        });
         Self {
-            home: std::env::var_os(ENV_FORMATION_HOME),
+            home,
             user_home: std::env::var_os(ENV_HOME).map(PathBuf::from),
             explicit_group: None,
             env_group: std::env::var_os(ENV_FORMATION_GROUP),
@@ -112,6 +123,8 @@ impl Env {
                 .or_else(|_| std::env::var("USERNAME"))
                 .ok(),
             cwd: std::env::current_dir().ok(),
+            #[cfg(feature = "fixture-clock")]
+            fixture_clock,
         }
     }
 
@@ -145,6 +158,15 @@ impl Env {
     /// Whether the environment sets `FORMATION_ROOM`, which no longer selects anything.
     pub fn sets_a_room(&self) -> bool {
         self.room_setting
+    }
+
+    /// Convert a clock interval to the time a process waits on its monotonic timer.
+    pub(crate) fn wall_duration(&self, interval: std::time::Duration) -> std::time::Duration {
+        #[cfg(feature = "fixture-clock")]
+        if self.fixture_clock {
+            return interval / Self::FIXTURE_RATE;
+        }
+        interval
     }
 
     /// Whether a group selector was supplied on the command line or in the environment.

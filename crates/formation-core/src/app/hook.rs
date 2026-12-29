@@ -196,7 +196,7 @@ impl<'a> LeasedWait<'a> {
             hold,
             start,
             lease,
-            next_beat: start + HEARTBEAT_INTERVAL,
+            next_beat: start + ctx.env.wall_duration(HEARTBEAT_INTERVAL),
             guard: LeaseGuard::new(&hook.home, &hook.group, &hook.seat, lease.token),
         }
     }
@@ -250,7 +250,11 @@ impl<'a> LeasedWait<'a> {
     fn finish_updated(&self) -> Option<String> {
         let now = (self.ctx.clock)().unix_timestamp();
         let left = (self.lease.expires_at - now).clamp(0, WAITER_LEASE_SECONDS);
-        let end = Instant::now() + Duration::from_secs(left.unsigned_abs());
+        let end = Instant::now()
+            + self
+                .ctx
+                .env
+                .wall_duration(Duration::from_secs(left.unsigned_abs()));
         loop {
             if (self.stopped)() {
                 return None;
@@ -294,7 +298,7 @@ impl<'a> LeasedWait<'a> {
                 return Ok(Turn::Finish(None));
             };
             self.lease.expires_at = expires_at;
-            self.next_beat = Instant::now() + HEARTBEAT_INTERVAL;
+            self.next_beat = Instant::now() + self.ctx.env.wall_duration(HEARTBEAT_INTERVAL);
         }
         Ok(Turn::Wait)
     }
@@ -420,7 +424,7 @@ fn wait_leased(
                     "the waiting hook stopped reading watches"
                 );
             }
-            next_look = Instant::now() + HEARTBEAT_INTERVAL;
+            next_look = Instant::now() + ctx.env.wall_duration(HEARTBEAT_INTERVAL);
         }
         match end.or_else(|| wait.step()) {
             None => {}
