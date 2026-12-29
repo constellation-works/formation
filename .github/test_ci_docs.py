@@ -54,10 +54,19 @@ def exercise():
     check(False, base, "workflow_dispatch", "true")
     check(False, "0" * 40)
     check(False, "invalid")
+    wiki_base = run("git", "rev-parse", "HEAD")
+    wiki = Path("wiki/Home.md")
+    wiki.parent.mkdir()
+    wiki.write_text("# Guide")
+    commit()
+    check(True, wiki_base)
+    check(True, wiki_base, "push", "true")
+    check(False, wiki_base, "push")
     code = Path("build.rs")
     code.write_text("fn main() {}")
     commit()
     check(False, base)
+    check(False, wiki_base)
     code.rename(doc.with_name("moved.md"))
     commit()
     check(False, run("git", "rev-parse", "HEAD^"))
@@ -67,6 +76,9 @@ def exercise():
         ("docs/design/image.md", b"binary\0"),
         ("docs/design/line\nbreak.md", b"ambiguous"),
         ("templates/README.md", b"template"),
+        ("wiki/archive/Guide.md", b"nested"),
+        ("wiki/publish.sh", b"script"),
+        ("wiki/.hidden.md", b"hidden"),
         (".github/workflows/ci.yml", b"workflow"),
     ]:
         before = run("git", "rev-parse", "HEAD")
