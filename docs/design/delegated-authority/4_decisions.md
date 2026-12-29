@@ -2,8 +2,8 @@
 title: Formation — Delegated authority decisions
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-28
-status: Draft
+updated_date: 2026-12-29
+status: Accepted
 feature: delegated-authority
 doc_role: decisions
 summary: Standing rules for the authority record: one keeper writes it, no seat widens its own authority, and a request binds every workspace it names.
@@ -13,7 +13,7 @@ summary: Standing rules for the authority record: one keeper writes it, no seat 
 
 Record non-obvious decisions here by title. Task references carry provenance; superseded decisions remain in place so their original reasoning stays legible. See [CONVENTIONS.md §3](../CONVENTIONS.md#3-what-earns-a-decision-entry) for the admission rule and required `Cost:` line.
 
-The three entries below belong to the [proposal of 2026-12-27](2_design.md#proposed-one-keeper-for-the-authority-record-and-bound-targets). The keeper and own-authority rules are built. Binding the request target remains proposed and is not built. Each entry is a standing rule: it settles cases the design has not seen.
+The [authority design](2_design.md#one-keeper-for-the-authority-record-and-bound-request-targets) shows how Formation enforces these three decisions.
 
 ## The authority record has one keeper
 

@@ -2,7 +2,7 @@
 title: Formation — Delegated authority design
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-28
+updated_date: 2026-12-29
 status: Accepted
 feature: delegated-authority
 doc_role: design
@@ -17,7 +17,7 @@ summary: Authority classes, grants, request routing, settlement and the roster r
 
 - [Shape](#shape)
 - [Decided](#decided)
-- [Proposed: one keeper for the authority record, and bound targets](#proposed-one-keeper-for-the-authority-record-and-bound-targets)
+- [One keeper for the authority record and bound request targets](#one-keeper-for-the-authority-record-and-bound-request-targets)
 - [Build](#build)
 - [Verification](#verification)
 - [Concerns & Honest Limitations](#concerns--honest-limitations)
@@ -284,9 +284,9 @@ The operator, 2026-11-27, in the advisor's chat, approved the scope as drafted. 
 3. **A captain does not put a question to the admiral in its own chat.** It opens a request and says so. He may answer there anyway, and the captain records it.
 4. **A `--blocking` request is announced through the host's notification** where the chief's host has one. Nothing else is.
 
-## Proposed: one keeper for the authority record, and bound targets
+## One keeper for the authority record and bound request targets
 
-Proposed on 2026-12-27. Rules 1 and 2 now cover grant writes and relayed grant decisions. Rule 3 is built in the grant history view and catalog reload. This build binds request targets at opening and checks them at settlement. The general retains the landing decision. The [decisions](4_decisions.md) hold the standing rules behind these changes.
+The [decisions](4_decisions.md) govern who may change grants and relay grant decisions. Grant history shows who made each change. Reloading the catalog preserves unchanged entries. Formation binds the target workspace when a request opens and checks it again at settlement.
 
 ### Behavior observed before the change
 
@@ -306,7 +306,7 @@ One shift of the operator's is the evidence for what the rules below would cost.
 
 The **keeper** of a group is the general or the opening colonel acting for him. The keeper check covers `grant add`, `grant withhold`, `grant revoke`, `house load` and `request settle --general` on a request of class `grant`. The first four change the grant record. The last records an answer. Carrying requests checks the keeper in both groups and changes only requests and mail.
 
-**Recommendation: one keeper, who never writes for itself.**
+**The opening colonel cannot widen its own authority.**
 
 1. **One keeper.** `grant add` and `grant withhold` take the check `grant revoke` and `house load` have. Any other seat is refused with `opening_colonel_required`, and nothing is stored or mailed.
 2. **Never for itself.** A seat's write is refused with `own_authority` when it would widen that seat's own authority. Formation asks what `grant check` answers for the writer before the change and after it, for every class, in every workspace of the roster, in `all`, and in each workspace an entry names before or after. It refuses when an answer that was a refusal becomes allowed, or stays allowed under a different entry. That covers `grant add` naming the colonel's seat or rank, `grant revoke` of a withhold that binds the colonel, and a `house load` whose catalog no longer holds one. The general makes these changes from a terminal.
@@ -401,7 +401,7 @@ All settlement paths use the same [recipient list](#who-hears-a-settlement).
 | Keep a one-step settlement asker-only | The one-step path is where a seat settles its own ask and no holder sees it. The target's lieutenant would then hear of a decision under its own workspace only when the settler uses `request settle`, and "the target's lieutenant is always in the set" would be false for one of the two paths |
 | Mail the target's lieutenant alone on a one-step settlement | The shipped list is the one rule for who hears a settlement. A narrower list for one path would need its own rule, and the colonel would hear a separate settlement but not a one-step one |
 
-### What the proposal leaves consistent
+### What stays the same
 
 - **The routing table does not change.** Routing reads a seat's rank and parent. Neither change reads or moves a holder, and the request commands' routing code reads no workspace and no grant. No row of the golden changes.
 - **The [rule catalog](../rule-catalog/2_design.md)** describes the load refusal in §3 and distinguishes recording a rule from recording a grant in §7.
@@ -450,17 +450,20 @@ All settlement paths use the same [recipient list](#who-hears-a-settlement).
 
 Not verified by a check: that a holder judges a limit as the general meant it. The log shows the limit beside each choice so that he can see where it was read too widely. Formation also cannot tell the general from a session, because every seat runs as his user. A grant a seat recorded names that seat as its relay, is marked `self-entered` where the seat gains from it, and carries the same trust as any [relayed answer](#routing-rules).
 
-The [proposal](#proposed-one-keeper-for-the-authority-record-and-bound-targets) does not lift these limits:
+These limits remain under the [keeper and request binding rules](#one-keeper-for-the-authority-record-and-bound-request-targets).
 
 - **The colonel's entry for another seat is still its report of the general's words.** The keeper rule leaves one seat that can relay a grant. It does not check what that seat relays.
 - **The keeper rule binds a session that holds a seat.** Formation still cannot tell the general from a session, so the rule stops a seat that misreads its authority and not a process that poses as him.
 - **A grant given in another seat's chat waits.** It takes effect when the general says it to the colonel or enters it himself. How often he grants outside the colonel's chat was not measured; the one shift read had no such grant.
-- **Any seat whose entries cover every bound workspace may still settle a request,** whether or not it holds it. The proposal changes which workspaces are checked and not who may be the one to settle.
-- **A relayed answer is unchanged, except to a `grant` request.** Any seat the general told may still record his answer to a request with `request settle --general`, and any seat may `request reopen --general`. Both are marked as relayed, and neither reads a grant. They decide one request and change no entry, so `grant check` answers as before. That a seat can relay the answer to its own ask is the limit the routing rules already state, and it is outside this proposal.
-- **The roster is outside the proposal.** A seat's reach comes from the roster: its workspaces, the platoons under a captain, and whether a colonel is the only one. Roster changes are made by the general or by a colonel of the group, not by the opening colonel alone, and no own-authority test runs on them. A group opens with one colonel, whose reach is already the whole group, so no roster change widens it. In a group that gains a second colonel, one of them could widen its own reach by a roster change. The test in rule 2 would apply to that write unchanged.
-- **One reader of the grant record does not use the precedence.** A transfer between groups cites a grant and checks it with its own query. It can only refuse, and the proposal leaves it.
+- **Any seat whose entries cover every bound workspace may still settle a request,** whether or not it holds it. Settlement checks every bound workspace, including the target.
+- **A relayed answer is unchanged, except to a `grant` request.** Any seat the general told may still record his answer to a request with `request settle --general`, and any seat may `request reopen --general`. Both are marked as relayed, and neither reads a grant. They decide one request and change no entry, so `grant check` answers as before. That a seat can relay the answer to its own ask is the limit the routing rules already state, and it remains in effect.
+- **Roster changes follow separate rules.** A seat's reach comes from the roster: its workspaces, the platoons under a captain, and whether a colonel is the only one. Roster changes are made by the general or by a colonel of the group, not by the opening colonel alone, and no own-authority test runs on them. A group opens with one colonel, whose reach is already the whole group, so no roster change widens it. In a group that gains a second colonel, one of them could widen its own reach by a roster change. The test in rule 2 would apply to that write unchanged.
+- **One reader of the grant record does not use the precedence.** A transfer between groups cites a grant and checks it with its own query. It can only refuse.
 - **Checked on one shift.** The counts come from one group's grant and request lists. The group before it could not be read from the seat that wrote this.
 
 ## Task References
 
 - Pull request #1105 proposed one keeper for the authority record and bound request targets.
+- Pull request #1149 added grant history and preserved unchanged entries on catalog reload.
+- Pull request #1162 applied the keeper checks to grant changes and decisions.
+- Pull request #1170 included the request target in settlement checks.
