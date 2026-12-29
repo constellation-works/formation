@@ -147,10 +147,12 @@ impl View<'_, '_> {
             (Self::Legacy(snapshot), SeatRef::Session(session)) => {
                 legacy_session(snapshot.seats().by_session(session)?)
             }
-            (Self::Group(group), SeatRef::Name(name)) => occupied(group.seats().get(name)?),
+            (Self::Group(group), SeatRef::Name(name)) => {
+                occupied(group.group_id(), name, group.seats().get(name)?)
+            }
             (Self::Group(group), SeatRef::Session(session)) => {
                 let name = group.seats().by_session(session)?.ok_or_else(unbound)?;
-                occupied(group.seats().get(&name)?)
+                occupied(group.group_id(), &name, group.seats().get(&name)?)
             }
         }
     }
@@ -192,10 +194,10 @@ impl RoomTx<'_, '_> {
     pub(super) fn occupant(&self, seat: SeatRef<'_>) -> Result<Occupant, Error> {
         match seat {
             SeatRef::Admiral => Err(seat_required()),
-            SeatRef::Name(name) => occupied(self.0.seats().get(name)?),
+            SeatRef::Name(name) => occupied(self.0.group_id(), name, self.0.seats().get(name)?),
             SeatRef::Session(session) => {
                 let name = self.0.seats().by_session(session)?.ok_or_else(unbound)?;
-                occupied(self.0.seats().get(&name)?)
+                occupied(self.0.group_id(), &name, self.0.seats().get(&name)?)
             }
         }
     }
@@ -466,7 +468,7 @@ fn legacy_session(seat: Option<String>) -> Result<Occupant, Error> {
     .ok_or_else(seat_required)
 }
 
-fn occupied(state: Option<GroupSeatState>) -> Result<Occupant, Error> {
+fn occupied(group: &GroupId, name: &str, state: Option<GroupSeatState>) -> Result<Occupant, Error> {
     state
         .filter(|state| state.retired_at.is_none())
         .map(|state| Occupant {
@@ -476,7 +478,10 @@ fn occupied(state: Option<GroupSeatState>) -> Result<Occupant, Error> {
         .ok_or_else(|| {
             refused(
                 "unknown_seat",
-                "seat is not an active seat in this group; run `formation mail join` first",
+                format!(
+                    "seat `{name}` is not an active seat in group `{group}`; \
+                     run `formation mail join {name} --group {group}` from the seat's session first"
+                ),
             )
         })
 }

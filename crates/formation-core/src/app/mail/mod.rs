@@ -444,7 +444,12 @@ fn touch_group_with_generation(
             } else {
                 Err(refused(
                     "unknown_seat",
-                    "seat is not an active seat in this group; run `formation mail join` first",
+                    format!(
+                        "seat `{name}` is not an active seat in group `{group}`; \
+                         run `formation mail join {name} --group {group}` \
+                         from the seat's session first",
+                        group = tx.group_id(),
+                    ),
                 ))
             }
         }

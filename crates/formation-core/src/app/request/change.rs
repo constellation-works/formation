@@ -412,7 +412,7 @@ pub(super) fn joined_group_caller(tx: &GroupTx<'_>, caller: &Caller) -> Result<S
                 return Err(Failure::PrivateNoSeat.into());
             }
             if tx.seats().active_seen(name)?.is_none() {
-                return Err(Failure::UnjoinedSeat(name.clone()).into());
+                return Err(Failure::UnjoinedSeat(name.clone(), tx.group_id().to_string()).into());
             }
             Ok(name.clone())
         }

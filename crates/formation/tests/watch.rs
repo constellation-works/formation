@@ -1701,7 +1701,9 @@ fn check_refuses_a_seat_that_has_not_joined() {
         check_error(&group, "stranger", script.to_str().unwrap()),
         serde_json::json!({
             "code": "unknown_seat",
-            "error": "seat is not an active seat in this group; run `formation mail join` first",
+            "error": "seat `stranger` is not an active seat in group `trial`; \
+                      run `formation mail join stranger --group trial` \
+                      from the seat's session first",
         })
     );
 }

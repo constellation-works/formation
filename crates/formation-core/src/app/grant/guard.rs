@@ -166,7 +166,10 @@ pub(super) fn require_joined_caller_group_tx(
                 Err(rule::refused(
                     "seat_required",
                     format!(
-                        "seat `{name}` is not an active seat in this group; run `formation mail join` first"
+                        "seat `{name}` is not an active seat in group `{group}`; \
+                         run `formation mail join {name} --group {group}` \
+                         from the seat's session first",
+                        group = tx.group_id(),
                     ),
                 ))
             } else {

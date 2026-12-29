@@ -1397,22 +1397,34 @@ fn inbox_streams_a_reply_larger_than_a_pipe_and_keeps_refusal_exit_codes() {
 
     let refused = SpawnedChild::spawn(group.command("nobody").arg("inbox"))
         .wait_within(Duration::from_secs(10));
-    expect_refusal(&refused, "unknown_seat", None);
+    expect_refusal(
+        &refused,
+        "unknown_seat",
+        Some("formation mail join nobody --group trial"),
+    );
 }
 
 #[cfg(unix)]
 #[test]
-fn mail_log_show_and_status_refuse_unjoined_seats_with_join_remedy() {
+fn mail_log_show_sent_and_status_refuse_unjoined_seats_with_join_remedy() {
     let group = Group::new();
     group.ok("alpha", &["join", "alpha"]);
 
-    let remedy = "seat has not joined this group; run `formation mail join` first";
+    let remedy = "seat `ghost` has not joined group `trial`; \
+                  run `formation mail join ghost --group trial` from the seat's session first";
     for args in [&["log", "--json"][..], &["show", "1", "--json"]] {
         let refused = group.run("ghost", args);
         expect_refusal(&refused, "unknown_seat", Some(remedy));
         let body: Value = serde_json::from_slice(&refused.stderr).unwrap();
         assert_eq!(body["error"], remedy, "{args:?}");
     }
+
+    let inactive = "seat `ghost` is not an active seat in group `trial`; \
+                    run `formation mail join ghost --group trial` from the seat's session first";
+    let sent = group.run("ghost", &["sent", "--json"]);
+    expect_refusal(&sent, "unknown_seat", Some(inactive));
+    let body: Value = serde_json::from_slice(&sent.stderr).unwrap();
+    assert_eq!(body["error"], inactive, "sent");
 
     let mut status = formation_with_home(&group.0, &group.home());
     status.args(["status", "--group", "trial", "--as", "ghost", "--json"]);
