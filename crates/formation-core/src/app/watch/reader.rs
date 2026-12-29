@@ -145,7 +145,7 @@ impl<'a> Reader<'a> {
             pending: VecDeque::new(),
             role,
             next_unread: Instant::now(),
-            lease_expires_at: Instant::now() + LEASE_DURATION,
+            lease_expires_at: Instant::now() + ctx.env.wall_duration(LEASE_DURATION),
             io_backoff: IO_BACKOFF_INITIAL,
         }
     }
@@ -193,7 +193,7 @@ impl<'a> Reader<'a> {
     }
 
     fn read_set<'scope>(&mut self, scope: &'scope Scope<'scope, 'a>) -> Result<(), Error> {
-        let mut next_beat = Instant::now() + HEARTBEAT;
+        let mut next_beat = Instant::now() + self.ctx.env.wall_duration(HEARTBEAT);
         while !self.runner.stopped() {
             let pass_start = Instant::now();
             let alive = match self.run_pass(scope, &mut next_beat) {
@@ -213,7 +213,7 @@ impl<'a> Reader<'a> {
                 break;
             }
 
-            let next_pass = (pass_start + PASS_INTERVAL).min(next_beat);
+            let next_pass = (pass_start + self.ctx.env.wall_duration(PASS_INTERVAL)).min(next_beat);
             std::thread::sleep(next_pass.saturating_duration_since(Instant::now()));
         }
         Ok(())
@@ -252,7 +252,7 @@ impl<'a> Reader<'a> {
                 .map_err(StorePassError::Fatal)?;
             if Instant::now() >= self.next_unread {
                 self.tell_of_unread_mail().map_err(store_err)?;
-                self.next_unread = Instant::now() + UNREAD_INTERVAL;
+                self.next_unread = Instant::now() + self.ctx.env.wall_duration(UNREAD_INTERVAL);
             }
         }
         Ok(true)
@@ -306,8 +306,8 @@ impl<'a> Reader<'a> {
         };
         self.role = role;
         if beat_due {
-            *next_beat = start + HEARTBEAT;
-            self.lease_expires_at = start + LEASE_DURATION;
+            *next_beat = start + self.ctx.env.wall_duration(HEARTBEAT);
+            self.lease_expires_at = start + self.ctx.env.wall_duration(LEASE_DURATION);
         }
         Ok(true)
     }
@@ -374,13 +374,17 @@ impl<'a> Reader<'a> {
             let cancelled = Arc::new(AtomicBool::new(false));
             let worker_cancelled = Arc::clone(&cancelled);
             let runner = self.runner;
+            let probe_timeout = self
+                .ctx
+                .env
+                .wall_duration(Duration::from_secs(rule::PROBE_TIMEOUT_SECONDS));
             let revision = watch.revision;
             // A worker sends one result. The single slot lets it finish before the next pass.
             let (sender, result) = mpsc::sync_channel(1);
             std::thread::Builder::new()
                 .spawn_scoped(scope, move || {
                     let limits = ProbeLimits {
-                        probe_timeout: Duration::from_secs(rule::PROBE_TIMEOUT_SECONDS),
+                        probe_timeout,
                         command_remaining: None,
                     };
                     let output = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -441,12 +445,12 @@ pub(in crate::app) fn read_while_waiting(
 
     let result = std::thread::scope(|scope| {
         let mut reader = Reader::new(ctx, cmd, room, occupant, id, WatchRole::Reader);
-        let mut next_beat = Instant::now() + HEARTBEAT;
+        let mut next_beat = Instant::now() + ctx.env.wall_duration(HEARTBEAT);
         let mut next_pass = Instant::now();
         loop {
             if Instant::now() >= next_pass {
                 match reader.run_pass(scope, &mut next_beat) {
-                    Ok(true) => next_pass = Instant::now() + PASS_INTERVAL,
+                    Ok(true) => next_pass = Instant::now() + ctx.env.wall_duration(PASS_INTERVAL),
                     Ok(false) => return Ok(()),
                     Err(StorePassError::Retry(error) | StorePassError::Fatal(error)) => {
                         return Err(error);

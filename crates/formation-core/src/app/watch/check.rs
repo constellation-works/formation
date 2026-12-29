@@ -60,7 +60,9 @@ impl<'a> App for Check<'a> {
             room.read(|view| view.occupant(caller))?;
         }
         let limits = ProbeLimits {
-            probe_timeout: Duration::from_secs(rule::PROBE_TIMEOUT_SECONDS),
+            probe_timeout: ctx
+                .env
+                .wall_duration(Duration::from_secs(rule::PROBE_TIMEOUT_SECONDS)),
             command_remaining: None,
         };
         match cmd

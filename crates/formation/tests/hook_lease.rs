@@ -612,7 +612,8 @@ fn until_reader(group: &Group, pid: u32) {
 /// when it is stopped or killed, `watch run` stays the normal reader, and `watch stop` is kept.
 #[test]
 fn a_waiting_claude_hook_reads_the_watches_while_nobody_else_does() {
-    let group = Group::new();
+    let mut group = Group::new();
+    group.fast_clock = true;
     group.mail("second", &["join", "sergeant", "--group", "trial"]);
     group.mail("third", &["join", "other", "--group", "trial"]);
     let item = "printf 'one\\tRed build\\n'";
@@ -736,7 +737,8 @@ fn a_reading_hook_ends_with_its_seat_and_with_its_chat() {
 #[test]
 fn an_upgrade_under_a_live_waiter_wakes_the_session_once_its_lease_is_free() {
     let started = Instant::now();
-    let group = Group::new();
+    let mut group = Group::new();
+    group.fast_clock = true;
     group.mail("other-receiver", &["join", "sergeant", "--group", "trial"]);
     let stop = fixture("stop", "receiver");
     let claimed = |seat: &str, token: i64, session: &str, pid: u32| {
@@ -886,6 +888,7 @@ fn a_pause_that_cannot_complete_fails_at_its_deadline() {
 
     // A reader that exits before it stops reports how: this database has no table to read.
     let empty = Group {
+        fast_clock: false,
         root: TempRoot::new("FORMATION").unwrap(),
     };
     let text = failure(|| drop(Peer::reading(&empty)));

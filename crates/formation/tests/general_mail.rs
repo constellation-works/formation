@@ -162,7 +162,9 @@ fn stored_general_watches_require_current_colonel_authority_on_delivery() {
     };
     let run_pass = |seat: &str, expected: &[&str]| {
         let mut command = home.command(Some(seat));
-        command.args(["watch", "run", "--group", "trial"]);
+        command
+            .env("FORMATION_FIXTURE_CLOCK", home.dir())
+            .args(["watch", "run", "--group", "trial"]);
         let mut reader = support::SpawnedChild::spawn(&mut command);
         let watches = reader.until(Duration::from_secs(30), || {
             let watches = watch_list();

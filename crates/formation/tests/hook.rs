@@ -453,9 +453,9 @@ fn stop_hold_expires_silently_without_a_send() {
         let group = Group::new();
         let start = Instant::now();
         let out = group
-            .spawn_hook(provider, "stop", 5, &fixture("stop", "receiver"))
+            .spawn_hook(provider, "stop", 2, &fixture("stop", "receiver"))
             .wait_within(Duration::from_secs(10));
-        assert!(start.elapsed() >= Duration::from_secs(5));
+        assert!(start.elapsed() >= Duration::from_secs(2));
         silent(&out);
     }
 }

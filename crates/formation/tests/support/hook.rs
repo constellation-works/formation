@@ -37,12 +37,14 @@ pub(crate) const WAKE_LINE: &str = "Formation: mail is waiting for this seat. \
 pub(crate) const PAUSE_DEADLINE: Duration = Duration::from_secs(30);
 
 pub(crate) struct Group {
+    pub(crate) fast_clock: bool,
     pub(crate) root: TempRoot,
 }
 
 impl Group {
     pub(crate) fn new() -> Self {
         let group = Self {
+            fast_clock: false,
             root: TempRoot::new("FORMATION").unwrap(),
         };
         for (session, seat) in [("sender", "chief"), ("receiver", "captain")] {
@@ -53,6 +55,9 @@ impl Group {
 
     pub(crate) fn command(&self) -> Command {
         let mut cmd = self.root.command(env!("CARGO_BIN_EXE_formation"));
+        if self.fast_clock {
+            cmd.env("FORMATION_FIXTURE_CLOCK", self.root.path());
+        }
         cmd.env("FORMATION_HOME", self.root.path())
             .env_remove("CLAUDE_CODE_SESSION_ID")
             .env_remove("CODEX_THREAD_ID")
