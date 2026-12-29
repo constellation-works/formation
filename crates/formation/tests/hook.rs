@@ -951,11 +951,14 @@ fn codex_hook_listing_timeout_terminates_the_group_and_preserves_the_read() {
     // their own life with an alarm, so a failure here cannot leave either running inside the
     // server's process group, which the test's child handle cannot signal.
     let body = format!(
-        "import os, signal, sys\n{}\n{}",
+        "import os, signal, sys, time\n{}\n{}",
         support::process_guard::RECORD_IDENTITY_PY,
         r##"def on_term(signum, frame):
-    with open('term-' + str(os.getpid()), 'w') as marker:
-        marker.write('term')
+    signaled = time.monotonic()
+    marker = 'term-' + str(os.getpid())
+    with open(marker + '.tmp', 'w') as tmp:
+        tmp.write(repr(signaled))
+    os.replace(marker + '.tmp', marker)
 
 signal.signal(signal.SIGTERM, on_term)
 signal.alarm(10)
@@ -993,17 +996,19 @@ while True:
         .env("CODEX_THREAD_ID", "sender")
         .args(["status", "--json"]);
     let mut child = SpawnedChild::spawn(&mut command);
-    // Watch for both SIGTERM markers while the read runs, so the grace interval is measured
-    // monotonically from the signals instead of from a wall-clock file time.
+    // Watch for both SIGTERM markers while the read runs, so formation cannot exit before
+    // the signal reaches either fixture process. The grace interval is measured below from
+    // the earliest monotonic timestamp the handlers recorded, not from when this loop
+    // observes the markers: handler and polling lag on a loaded runner must not shrink it.
     let termed = |guard: &ProcessGuard| {
         guard
             .pid()
             .is_some_and(|pid| cwd.join(format!("term-{pid}")).exists())
     };
     let deadline = Instant::now() + Duration::from_secs(10);
-    let termed_at = loop {
+    loop {
         if termed(&leader) && termed(&descendant) {
-            break Instant::now();
+            break;
         }
         assert!(
             child.is_running(),
@@ -1014,12 +1019,43 @@ while True:
             "fixture processes did not receive SIGTERM within 10s"
         );
         std::thread::sleep(Duration::from_millis(10));
-    };
+    }
     let out = child.wait_within(Duration::from_secs(10));
+    // Both handlers share the host CLOCK_MONOTONIC with this process, so the earliest
+    // timestamp they recorded stands in for when SIGTERM was delivered.
+    let monotonic_now = || {
+        let mut timespec = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        let rc = unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &raw mut timespec) };
+        assert_eq!(rc, 0, "clock_gettime(CLOCK_MONOTONIC) failed");
+        Duration::new(
+            u64::try_from(timespec.tv_sec).unwrap(),
+            u32::try_from(timespec.tv_nsec).unwrap(),
+        )
+    };
     assert!(
-        termed_at.elapsed() >= Duration::from_millis(180),
-        "the SIGKILL sweep did not wait out the grace interval: {:?}",
-        termed_at.elapsed()
+        leader.pid().is_some() && descendant.pid().is_some(),
+        "a fixture process never recorded its identity"
+    );
+    let signaled_at = [leader.pid(), descendant.pid()]
+        .into_iter()
+        .map(|pid| {
+            let text = std::fs::read_to_string(cwd.join(format!("term-{}", pid.unwrap()))).unwrap();
+            Duration::from_secs_f64(text.trim().parse().unwrap())
+        })
+        .min()
+        .unwrap();
+    let monotonic_end = monotonic_now();
+    assert!(
+        monotonic_end >= signaled_at,
+        "a SIGTERM marker timestamp is in the future"
+    );
+    let grace_elapsed = monotonic_end - signaled_at;
+    assert!(
+        grace_elapsed >= Duration::from_millis(180),
+        "the SIGKILL sweep did not wait out the grace interval: {grace_elapsed:?}"
     );
     assert!(out.status.success(), "{out:?}");
     let _: Value = serde_json::from_slice(&out.stdout).unwrap();
