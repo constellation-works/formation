@@ -241,7 +241,14 @@ use_leaves() {
           printf "%s:%d\t0\t%s\t\t%s\t%s\n", FILENAME, FNR, token, $0, FILENAME scope
         }
         if (ch == "{") scope = scope "/" ++scope_id
-        else if (ch == "}") sub(/\/[^/]+$/, "", scope)
+        else if (ch == "}") {
+          for (k = length(scope); k > 0; k--) {
+            if (substr(scope, k, 1) == "/") {
+              scope = substr(scope, 1, k - 1)
+              break
+            }
+          }
+        }
       }
     }
     # Add the word just read to the path, unless it renames it (`as x`).
