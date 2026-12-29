@@ -424,7 +424,7 @@ def detect_step(text):
     return "\n".join(line[width:] for line in body) + "\n"
 
 
-GIT_ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+GIT_ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") and k != "FORMATION_DOC_BASE"}
 GIT_ENV.update(
     GIT_CONFIG_GLOBAL=os.devnull,
     GIT_CONFIG_NOSYSTEM="1",
