@@ -28,6 +28,15 @@ leak-timeout = { period = "500ms", result = "fail" }
 filter = "test(/lock_timeout_audited_command_waits_one_deadline/) | test(/record_audit_succeeds_while_the_store_lock_is_held/)"
 threads-required = "num-cpus"
 
+# The Codex hook timeout test likewise asserts a measured interval (the
+# 250ms SIGTERM grace, bounded at 180ms from the handlers' monotonic
+# timestamps), so it runs alone for the same reason: sibling tests can
+# delay both fixture handlers past the slack under the bound. Its
+# assertion is not loosened instead.
+[[profile.default.overrides]]
+filter = "test(/codex_hook_listing_timeout_terminates_the_group_and_preserves_the_read/)"
+threads-required = "num-cpus"
+
 # These plain-close tests visibly skip when this host cannot satisfy the real
 # root-owned close fence. Show their successful-test output so nextest does not
 # hide the reason that plain `cargo test` prints.
