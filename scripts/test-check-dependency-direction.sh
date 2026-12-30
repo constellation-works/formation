@@ -83,7 +83,6 @@ for source in \
   $'use crate::app;\nuse app::{mail};' \
   $'use crate::app;\npub(crate) use app::{\n    artifact,\n    mail,\n};' \
   $'use crate::app;\nuse self::app::{mail};' \
-  'use super::super::app::{mail};' \
   $'use crate::app as apps;\nuse apps::mail;' \
   $'use crate::{app as apps};\nuse apps::{mail};' \
   $'use crate::app::{self as apps};\nuse apps::{mail};' \
@@ -168,6 +167,21 @@ check accept 'use super::catalog; use formation_store::contract::roster::Rank;'
 cp "$original" "$file"
 file="$app/roster/mod.rs"
 cp "$file" "$original"
+# From roster/mod.rs two parents reach the crate root.
+message='roster must not import mail'
+check reject 'use super::super::app::{mail};'
 check accept 'pub use crate::app::platoon::plan::{decode_plan, validate_plan};'
+message='roster must not import grant'
+check reject 'fn example() { crate::app::
+    grant::read(); }'
+check accept 'fn example() { crate::app
+    ::rank::read(); }'
+check reject 'mod child { use super::super::grant::TOKEN; }'
+check reject 'mod child
+    { fn example() { super::super::super::app::grant::read(); } }'
+check accept 'mod grant { pub const TOKEN: u8 = 0; }
+    mod child { use super::grant::TOKEN; }'
+check accept 'mod app { pub mod grant { pub const TOKEN: u8 = 0; } }
+    mod child { use super::app::grant::TOKEN; }'
 [[ "$failures" -eq 0 ]] || exit 1
 printf '%s\n' 'dependency-direction self-test: passed'
