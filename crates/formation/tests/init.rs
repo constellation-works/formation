@@ -105,16 +105,107 @@ fn init_at_home(root: &TempRoot, home: &Path, args: &[&str]) -> Value {
 }
 
 fn uninstall(root: &TempRoot, home: &Path, args: &[&str]) -> Value {
-    let output = SpawnedChild::spawn(
+    let output = run_uninstall(root, home, args);
+    assert!(output.status.success(), "{output:?}");
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+fn run_uninstall(root: &TempRoot, home: &Path, args: &[&str]) -> Output {
+    SpawnedChild::spawn(
         root.command(env!("CARGO_BIN_EXE_formation"))
             .env("HOME", home)
             .env("FORMATION_HOME", root.home().join(".formation"))
             .args(["uninstall", "--json"])
             .args(args),
     )
-    .wait_within(Duration::from_secs(10));
-    assert!(output.status.success(), "{output:?}");
-    serde_json::from_slice(&output.stdout).unwrap()
+    .wait_within(Duration::from_secs(10))
+}
+
+/// Privileged runners may be able to write even when the directory is read-only.
+fn confirm_with_read_only_dir(root: &TempRoot, dir: &Path) -> Option<Value> {
+    let permissions = std::fs::metadata(dir).unwrap().permissions();
+    set_mode(dir, 0o555);
+    let probe = dir.join("probe");
+    if std::fs::write(&probe, b"").is_ok() {
+        std::fs::set_permissions(dir, permissions).unwrap();
+        std::fs::remove_file(probe).unwrap();
+        return None;
+    }
+    let output = run_uninstall(root, &root.home(), &["--confirm"]);
+    std::fs::set_permissions(dir, permissions).unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    Some(serde_json::from_slice(&output.stderr).unwrap())
+}
+
+#[test]
+fn uninstall_cleans_empty_plugin_directories_even_when_files_are_gone() {
+    for interrupted in [false, true] {
+        let root = TempRoot::new("FORMATION").unwrap();
+        let home = root.home();
+        make_dir(&home.join(".gemini"), 0o755);
+        init(&root, &[]);
+        let plugins = home.join(".gemini/config/plugins");
+        let plugin = plugins.join("formation");
+        let receipt = home.join(".formation/init.json");
+        let before = read_json(&receipt);
+        if interrupted {
+            let Some(error) = confirm_with_read_only_dir(&root, &plugins) else {
+                continue;
+            };
+            assert_eq!(error["code"], "init_file");
+            assert!(files(&plugin).is_empty());
+            assert_eq!(read_json(&receipt), before);
+        } else {
+            for file in files(&plugin) {
+                std::fs::remove_file(plugin.join(file)).unwrap();
+            }
+        }
+        uninstall(&root, &home, &[]);
+        assert!(plugin.is_dir());
+        assert_eq!(read_json(&receipt), before);
+        uninstall(&root, &home, &["--confirm"]);
+        assert!(!plugin.exists());
+        assert_eq!(read_json(&receipt)["providers"], json!({}));
+        assert_eq!(
+            provider(&init(&root, &[]), "antigravity")["status"],
+            "installed"
+        );
+    }
+}
+
+#[test]
+fn uninstall_reports_both_a_provider_refusal_and_an_unsaved_receipt() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home();
+    for dir in [".claude", ".codex"] {
+        make_dir(&home.join(dir), 0o755);
+    }
+    init(&root, &[]);
+    let formation = home.join(".formation");
+    let receipt = formation.join("init.json");
+    let before = std::fs::read(&receipt).unwrap();
+    // Claude can be removed, but the next provider's directory has been replaced.
+    std::fs::rename(home.join(".agents"), home.join("original")).unwrap();
+    std::fs::write(home.join(".agents"), b"keep").unwrap();
+    let Some(error) = confirm_with_read_only_dir(&root, &formation) else {
+        return;
+    };
+    assert_eq!(error["code"], "init_conflict", "{error}");
+    let message = error["error"].as_str().unwrap();
+    assert!(
+        message.contains(".agents: it is not a directory"),
+        "{message}"
+    );
+    assert!(
+        message.contains("init.json could not be saved"),
+        "{message}"
+    );
+    assert!(
+        message.contains("formation uninstall --confirm"),
+        "{message}"
+    );
+    assert!(!home.join(".claude/skills/formation").exists());
+    assert_eq!(std::fs::read(&receipt).unwrap(), before);
 }
 
 /// Every file under `dir`, relative to it.

@@ -98,8 +98,20 @@ fn uninstall(roots: &InitRoots, command: Command) -> Result<Report, Error> {
     let result = retire(roots, command, &mut receipt, &mut items);
     let update = receipt.providers != before;
     if update {
-        if !preview {
-            scaffold::write(&path, &receipt.encode()?, 0o600)?;
+        if !preview
+            && let Err(save) = receipt
+                .encode()
+                .and_then(|bytes| scaffold::write(&path, &bytes, 0o600))
+        {
+            return Err(match result {
+                Ok(()) => save,
+                Err(error) => super::unsaved(
+                    &error,
+                    &path,
+                    &save,
+                    ". Fix both errors and rerun formation uninstall --confirm.",
+                ),
+            });
         }
         items.push(Item {
             path,
@@ -198,10 +210,10 @@ fn retire_files(
     items: &mut Vec<Item>,
 ) -> Result<(), Error> {
     let base = layout.plugin_root.as_deref().unwrap_or(&layout.skill);
-    let start = items.len();
-    for key in owned.files.keys().cloned().collect::<Vec<_>>() {
-        let Some(path) = local_file(base, Path::new(&key)) else {
-            items.push(outside(&key));
+    let mut processed = Vec::new();
+    for (key, digest) in &owned.files {
+        let Some(path) = local_file(base, Path::new(key)) else {
+            items.push(outside(key));
             continue;
         };
         if let Some(parent) = path.parent()
@@ -209,17 +221,19 @@ fn retire_files(
         {
             return Err(error);
         }
-        if let Some(item) = file::retire(&path, &owned.files[&key], command)? {
+        if let Some(item) = file::retire(&path, digest, command)? {
             items.push(item);
+        } else if command == Command::Confirm
+            && let Some(parent) = path.parent()
+        {
+            // The file may already be gone, leaving an empty references directory.
+            scaffold::remove_empty_dir(parent)?;
         }
-        owned.files.remove(&key);
+        processed.push(key.clone());
     }
-    // SKILL.md can sort before its subdirectories. Also retire the empty plugin
-    // shell so a later init won't mistake it for an independent installation.
-    if items[start..]
-        .iter()
-        .any(|item| item.status == Status::Removed)
-    {
+    // Keep the keys until cleanup succeeds so a retry can finish removing the
+    // empty plugin directory even if all its files were removed on the first pass.
+    if command == Command::Confirm && !processed.is_empty() {
         if let Some(error) = provider::dir_refusal(layout.root, &layout.skill) {
             return Err(error);
         }
@@ -228,6 +242,9 @@ fn retire_files(
             scaffold::remove_empty_dir(&plugin.join("skills"))?;
             scaffold::remove_empty_dir(plugin)?;
         }
+    }
+    for key in processed {
+        owned.files.remove(&key);
     }
     Ok(())
 }

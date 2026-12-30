@@ -29,6 +29,9 @@ use receipt::Receipt;
 
 pub use formation_store::contract::HookProvider;
 
+const INIT_RECOVERY: &str = ", so files written before this failure are not recorded as owned \
+    and a rerun preserves them; fix the receipt path, then remove those files and rerun formation init";
+
 /// The plugin payload embedded in the executable.
 pub struct Payload<'a> {
     /// The Formation skill: each file's path relative to the skill directory and its bytes.
@@ -241,7 +244,7 @@ fn install(roots: &InitRoots, cmd: &Command<'_>) -> Result<Report, Error> {
                             .and_then(|bytes| scaffold::write(&receipt_path, &bytes, 0o600));
                         return Err(match saved {
                             Ok(()) => error,
-                            Err(save) => unsaved(&error, &receipt_path, &save),
+                            Err(save) => unsaved(&error, &receipt_path, &save, INIT_RECOVERY),
                         });
                     }
                 }
@@ -358,18 +361,13 @@ fn select(roots: &InitRoots, named: &[HookProvider]) -> Result<Vec<Choice>, Erro
     Err(unselected(choices))
 }
 
-/// The provider failure joined with the failure to record what was written before it. The
-/// provider's kind and code stay, so the cause is still what a caller matches; the message adds
-/// the receipt path, why it was not saved, and the recovery: files written before the failure are
-/// not owned, so a rerun preserves them until they are removed.
-fn unsaved(error: &Error, receipt_path: &Path, save: &Error) -> Error {
+/// Keep the provider's kind and code when saving partial progress also fails.
+fn unsaved(error: &Error, receipt_path: &Path, save: &Error, recovery: &str) -> Error {
     Error::new(
         error.kind(),
         error.code(),
         std::io::Error::other(format!(
-            "{error}; the receipt {} could not be saved ({save}), so files written before this \
-             failure are not recorded as owned and a rerun preserves them; fix the receipt \
-             path, then remove those files and rerun formation init",
+            "{error}; the receipt {} could not be saved ({save}){recovery}",
             receipt_path.display()
         )),
     )
