@@ -2,7 +2,7 @@
 title: Formation — Retiring the legacy rooms
 type: reference
 created_date: 2026-12-21
-updated_date: 2026-12-21
+updated_date: 2026-12-30
 summary: Every legacy command, flag, setting, hook route and design, marked remove, keep or replace, with what must be fixed before the old writers go.
 tags: [platoon-command]
 ---
@@ -128,7 +128,7 @@ it, under a [recorded deviation](../4_decisions.md#legacy-commands-are-removed-a
 | `FORMATION_ROOM` | Replace | `FORMATION_GROUP`. Setting the old one is an error that names the new one |
 | `FORMATION_GROUP`, `FORMATION_HOME`, `FORMATION_FORMAT` | Keep | |
 | House file, `version` 1, 2 or 3 | Keep | None of the three is tied to rooms |
-| House file, `holder = "admiral"` | Replace | `holder = "general"`. The operator's own file uses the old word, so accept it with a warning for one release |
+| House file, `holder = "admiral"` | Replaced | `holder = "general"`. `house check` and `house load` now refuse the former value with `invalid_class` |
 | House file, a legacy rank in `to` | Remove | The version 2 ranks, or `all` |
 | Roster file with `seats` (versions 1 to 3) | Remove | A plan file with `units` |
 | `duty.toml` | Keep | |

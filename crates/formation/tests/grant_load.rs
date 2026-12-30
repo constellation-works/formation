@@ -491,10 +491,6 @@ fn a_file_the_rules_refuse_changes_nothing() {
             "class_exists",
         ),
         (
-            json!({"version": 1, "classes": [{"name": "w", "covers": "x", "holder": "boss"}]}),
-            "invalid_class",
-        ),
-        (
             json!({"version": 4, "grants": []}),
             "unknown_grants_version",
         ),
@@ -522,6 +518,32 @@ fn a_file_the_rules_refuse_changes_nothing() {
     for (document, code) in refused {
         assert_eq!(load_code(&root, &group, &document), code, "{document}");
         assert_eq!(grants(&root, &group), before, "{document}");
+    }
+
+    let class_list = [
+        "grant", "list", "--group", &group, "--by", "class", "--json",
+    ];
+    let before_classes = ok_json(&root, &class_list);
+    for holder in ["boss", "admiral"] {
+        let document =
+            format!("version = 1\n[[classes]]\nname = 'w'\ncovers = 'x'\nholder = \"{holder}\"\n");
+        for args in [vec!["house", "check", "--json"], load_args(&group)] {
+            let out = run(&root, &args, Some(document.as_bytes()));
+            assert_eq!(out.status.code(), Some(1), "{args:?}, holder {holder}");
+            assert!(out.stdout.is_empty());
+            let doc: Value = serde_json::from_slice(&out.stderr).unwrap();
+            assert_eq!(doc["code"], "invalid_class");
+            assert_eq!(
+                doc["error"],
+                format!("class `w` names holder `{holder}`; use `general` or `nobody`")
+            );
+        }
+        assert_eq!(grants(&root, &group), before, "holder {holder}");
+        assert_eq!(
+            ok_json(&root, &class_list),
+            before_classes,
+            "holder {holder}"
+        );
     }
 
     let out = run(&root, &load_args(&group), Some(b"not json"));
@@ -960,43 +982,6 @@ fn grants_file_read_refusals_follow_output_mode() {
     let doc: Value = serde_json::from_slice(&unreadable.stderr).unwrap();
     assert_eq!(doc["code"], "house_input");
     assert!(!doc["error"].as_str().unwrap().is_empty());
-}
-
-#[test]
-fn a_class_held_by_admiral_loads_as_general_with_a_warning() {
-    let (root, group) = setup_group();
-    let catalog = |holder: &str| {
-        json!({"version": 3, "classes": [
-            {"name": "wording", "covers": "Shared wording fixes", "holder": holder}
-        ]})
-    };
-    let former = serde_json::to_vec(&catalog("admiral")).unwrap();
-    for args in [vec!["house", "check", "--json"], load_args(&group)] {
-        let out = run(&root, &args, Some(&former));
-        assert!(out.status.success(), "{args:?}: {out:?}");
-        let warning = String::from_utf8(out.stderr).unwrap();
-        assert!(warning.starts_with("warning: class wording"), "{warning}");
-        assert_eq!(warning.lines().count(), 1, "{warning}");
-    }
-
-    let view = ok_json(
-        &root,
-        &[
-            "grant", "list", "--group", &group, "--by", "class", "--json",
-        ],
-    );
-    let class = view["groups"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|section| section["key"] == "wording")
-        .unwrap();
-    assert_eq!(class["default_holder"], "general");
-    // The current word is the same catalog, and it loads in silence.
-    let out = load(&root, &group, &catalog("general"));
-    assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
-    let loaded: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(loaded["unchanged"], true, "{loaded}");
 }
 
 #[test]

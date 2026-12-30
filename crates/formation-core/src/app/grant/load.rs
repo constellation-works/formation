@@ -43,8 +43,6 @@ pub struct Loaded {
     pub unstaffed_workspaces: Vec<String>,
     /// Warnings for seats whose rule list passes 32 rules or 8 KB.
     pub warnings: Vec<RuleListWarning>,
-    /// Classes that name the operator by the former word `admiral`, read as `general`.
-    pub renamed_holders: Vec<String>,
 }
 
 type GrantKey<'a> = (
@@ -107,7 +105,6 @@ pub(super) fn load_group(
             notified: Vec::new(),
             unstaffed_workspaces: unstaffed,
             warnings: Vec::new(),
-            renamed_holders: file.renamed_holders.clone(),
         };
         if grants_unchanged
             && rules_unchanged
