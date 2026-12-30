@@ -25,6 +25,7 @@ use formation_store::{GroupId, GroupTx, RosterSeat, SessionId};
 use std::collections::{BTreeSet, HashSet};
 
 use crate::Env;
+use crate::app::rank;
 use crate::runtime;
 use crate::runtime::AuditAction;
 use crate::runtime::Ctx;
@@ -336,8 +337,8 @@ impl Roster {
     pub(super) fn dispatch(ctx: &Ctx<'_>, cmd: Command) -> Result<Dispatch, cw_base::Error> {
         match cmd {
             Command::CheckPlan(bytes) => check_plan(&bytes).map(Outcome::Plan),
-            Command::ListRanks => Ok(Outcome::Ranks(catalog::ranks())),
-            Command::ShowRank(name) => show_rank(&name).map(Outcome::Rank),
+            Command::ListRanks => Ok(Outcome::Ranks(rank::list())),
+            Command::ShowRank(name) => rank::show(&name).map(Outcome::Rank),
             Command::ListUnits => Ok(Outcome::Units(catalog::units())),
             Command::ShowUnit(name) => show_unit(&name).map(Outcome::Unit),
             Command::ListGroups(status) => group::list(ctx, status).map(Outcome::Groups),
@@ -410,19 +411,6 @@ fn check_plan(bytes: &[u8]) -> Result<ExpandedPlan, cw_base::Error> {
 
 fn plan_error(error: PlanError) -> cw_base::Error {
     cw_base::Error::new(Kind::Usage, error.code(), error)
-}
-
-fn show_rank(name: &str) -> Result<&'static RankDefinition, cw_base::Error> {
-    catalog::rank(name).ok_or_else(|| {
-        cw_base::Error::new(
-            Kind::Usage,
-            "unknown_rank",
-            std::io::Error::other(format!(
-                "unknown rank {name:?}; expected one of: {}",
-                catalog::rank_names_list()
-            )),
-        )
-    })
 }
 
 fn show_unit(name: &str) -> Result<&'static UnitDefinition, cw_base::Error> {

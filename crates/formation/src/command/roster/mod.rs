@@ -1,10 +1,9 @@
-//! Roster, rank and unit verbs and dispatch.
+//! Roster, group and unit verbs and dispatch.
 
 mod add;
 mod group;
 mod input;
 mod list;
-mod rank;
 mod retire;
 mod show;
 mod unit;
@@ -17,7 +16,6 @@ use std::process::ExitCode;
 use crate::command::common::contract::GlobalOptions;
 
 pub(crate) use group::{Group, run as run_group};
-pub(crate) use rank::{Rank, run as run_rank};
 pub(crate) use unit::{Unit, run as run_unit};
 
 #[derive(Args)]

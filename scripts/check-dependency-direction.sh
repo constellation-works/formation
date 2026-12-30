@@ -355,7 +355,7 @@ app_order_violations() {
   LC_ALL=C use_leaves "$1" 1 | LC_ALL=C awk -F'\t' '
     BEGIN {
       level["artifact"] = level["platoon"] = level["redact"] = level["wake"] = 1
-      level["duty"] = 2
+      level["duty"] = level["rank"] = 2
       level["roster"] = 3
       level["grant"] = level["mail"] = 4
       level["request"] = level["watch"] = level["seat_view"] = 5

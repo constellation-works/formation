@@ -2,7 +2,7 @@
 
 use clap::{Args, Subcommand};
 use formation_core::Env;
-use formation_core::app::roster::{self, Command};
+use formation_core::app::rank::{self, Command};
 use std::process::ExitCode;
 
 use crate::command::common::contract::{self, GlobalOptions};
@@ -56,8 +56,8 @@ pub(crate) fn run(env: &Env, global: &GlobalOptions, args: Rank) -> ExitCode {
             if global.group.is_some() {
                 return contract::reject_group_for_command("rank list", mode);
             }
-            roster::exec(env, Command::ListRanks, |result| {
-                output::roster_result(result, mode)
+            rank::exec(env, Command::List, |result| {
+                output::rank_result(result, mode)
             })
         }
         Action::Show(args) => {
@@ -65,8 +65,8 @@ pub(crate) fn run(env: &Env, global: &GlobalOptions, args: Rank) -> ExitCode {
             if global.group.is_some() {
                 return contract::reject_group_for_command("rank show", mode);
             }
-            roster::exec(env, Command::ShowRank(args.rank), |result| {
-                output::roster_result(result, mode)
+            rank::exec(env, Command::Show(args.rank), |result| {
+                output::rank_result(result, mode)
             })
         }
     }

@@ -4,7 +4,7 @@ summary: CLI argument parsing, command dispatch, host process ports and output r
 reader: a contributor adding or changing a CLI command, subprocess adapter or output renderer
 question: what does the formation binary crate own, how are its modules arranged, and where does execution enter?
 created_date: 2026-12-08
-updated_date: 2026-12-27
+updated_date: 2026-12-30
 ---
 
 # formation
@@ -37,7 +37,7 @@ output/
 
 ### Command handlers and host adapters
 
-`command/` defines the `Command` enum, `dispatch` routing, fifteen subcommand variants (`group`, `rank` and `unit` routed through `command/roster/`) and the shared host adapters under `command/common/`.
+`command/` defines the `Command` enum, `dispatch` routing, fifteen subcommand variants (`group` and `unit` routed through `command/roster/`) and the shared host adapters under `command/common/`.
 
 | Subcommand | Role |
 | --- | --- |
@@ -48,7 +48,7 @@ output/
 | `house` | Validate and load the house catalog of grants, classes, subjects and rules |
 | `init` | Install the embedded Formation skill and provider hooks |
 | `mail` | Join or leave a group's mailbox, check presence, send, read, log and acknowledge mail |
-| `rank` | List and inspect platoon-command **rank** definitions from the shared catalog |
+| `rank` | `command/rank.rs` calls `app::rank::exec` once for list or show. `output/rank.rs` renders the shared catalog definitions |
 | `request` | Open, advise, pass, settle, reopen, carry and list decision requests |
 | `roster` | Add, show, list, update and retire a group's seats |
 | `rule` | List and inspect standing rules in a group |
