@@ -1342,7 +1342,7 @@ fn live_reader_picks_up_edits_and_honors_each_watch_schedule() {
     let probe = "read_label=$(cat input) || exit 1; \
                  python3 -c 'import time; print(time.time_ns() // 100000000)' >> reads; \
                  printf 'fp\\t%s %s\\n' \"$read_label\" \"$TEST_PROBE_MARKER\"";
-    for (path, seat, interval) in [(&fast, "alpha", "10"), (&slow, "beta", "15")] {
+    for (path, seat, interval) in [(&fast, "alpha", "10"), (&slow, "beta", "60")] {
         let add = group
             .watch_cmd("reader")
             .current_dir(path)
