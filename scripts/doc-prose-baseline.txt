@@ -11,7 +11,7 @@ docs/architecture/formation-core.md contents 4
 docs/architecture/formation-core.md paragraph 100
 docs/architecture/formation-core.md table-cell 53
 docs/architecture/formation-store.md paragraph 170
-docs/architecture/formation-store.md table-cell 87
+docs/architecture/formation-store.md table-cell 80
 docs/architecture/formation.md paragraph 115
 docs/design/mail-log/2_design.md contents 5
 docs/design/platoon-command/4_decisions.md contents 10

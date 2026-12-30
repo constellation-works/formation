@@ -59,7 +59,7 @@ pub struct GroupRequestMut<'a> {
 }
 
 impl GroupRequestMut<'_> {
-    /// Generate a random suffix so identifiers can survive an explicit cross-group transfer.
+    /// Generate a random suffix for a new request identifier.
     pub fn new_suffix(&self) -> Result<String, Error> {
         self.conn
             .query_row("SELECT lower(hex(randomblob(16)))", [], |row| row.get(0))
@@ -119,22 +119,14 @@ impl GroupRequestMut<'_> {
     }
 }
 
-pub(super) fn load_request(
-    conn: &Connection,
-    group_id: &GroupId,
-    id: &str,
-) -> Result<Option<Request>, Error> {
+fn load_request(conn: &Connection, group_id: &GroupId, id: &str) -> Result<Option<Request>, Error> {
     let query = format!("SELECT {COLUMNS} FROM group_request WHERE group_id = ?1 AND id = ?2");
     conn.query_row(&query, params![group_id.as_str(), id], decode)
         .optional()
         .map_err(error::sql)
 }
 
-pub(super) fn insert_request(
-    conn: &Connection,
-    group_id: &GroupId,
-    request: &Request,
-) -> Result<(), Error> {
+fn insert_request(conn: &Connection, group_id: &GroupId, request: &Request) -> Result<(), Error> {
     let (holder, settlement) = state_parts(&request.state)?;
     let binds = if request.binds.is_empty() {
         encode(&[&request.workspace])?
@@ -168,19 +160,6 @@ pub(super) fn insert_request(
     )
     .map(|_| ())
     .map_err(error::sql)
-}
-
-pub(super) fn delete_request(conn: &Connection, group_id: &GroupId, id: &str) -> Result<(), Error> {
-    let deleted = conn
-        .execute(
-            "DELETE FROM group_request WHERE group_id = ?1 AND id = ?2",
-            params![group_id.as_str(), id],
-        )
-        .map_err(error::sql)?;
-    if deleted == 0 {
-        return Err(Failure::RequestNotFound(id.to_owned()).into());
-    }
-    Ok(())
 }
 
 fn standing_rulings(

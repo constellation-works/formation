@@ -11,7 +11,6 @@ mod roster;
 mod rule;
 mod seat;
 mod staffing;
-mod transfer;
 mod unit;
 mod usage;
 mod watch;
@@ -54,7 +53,6 @@ pub use roster::{GroupRosterRead, GroupRosterSeats};
 pub use rule::{GroupRuleMut, GroupRuleRead};
 pub(crate) use seat::verify_loaded_generation;
 pub use seat::{GroupSeats, GroupSeatsRead};
-pub use transfer::{HomeTransferMut, HomeTransferRead};
 pub use watch::{GroupWatch, GroupWatchLease, GroupWatchRead};
 
 const ATTEMPT_COLUMNS: &str = "attempt_id, group_id, id_origin, format_version, title, reason,
@@ -130,14 +128,6 @@ impl HomeSnapshot {
             session,
             sqlite::has_home_session_routing(self.reader.version()),
         )
-    }
-
-    /// Committed explicit cross-group transfer records visible at this snapshot.
-    pub fn transfers(&self) -> HomeTransferRead<'_> {
-        HomeTransferRead {
-            conn: &self.reader,
-            available: sqlite::has_home_coordination(self.reader.version()),
-        }
     }
 
     /// Access-checked artifact metadata visible across groups in this snapshot.
@@ -219,11 +209,6 @@ impl HomeTx<'_> {
             true,
             true,
         )
-    }
-
-    /// Explicit cross-group transfer operations requiring source, destination and authority checks.
-    pub fn transfer(&self) -> HomeTransferMut<'_> {
-        HomeTransferMut { conn: self.conn }
     }
 }
 

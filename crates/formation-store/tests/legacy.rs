@@ -458,7 +458,6 @@ fn upgrade_v1_home_database_preserves_groups_and_enables_coordination_tables()
         }
     );
     assert_eq!(snap.session_route(&session)?, None);
-    assert!(snap.transfers().list()?.is_empty());
     let group_snap = snap.group(&g_v1)?;
     assert_eq!(group_snap.record().format_version, GROUP_FORMAT_VERSION);
     assert!(!group_snap.coordination_available());
@@ -1776,7 +1775,7 @@ fn upgrade_v16_home_database_preserves_prior_seat_seen_in_history()
 -> Result<(), Box<dyn std::error::Error>> {
     use formation_store::HomeStore;
     use formation_store::contract::{
-        GroupId, HOME_DB_FILENAME, HOME_FORMAT_VERSION, HomeStoreInfo,
+        GroupId, HOME_DB_FILENAME, HOME_FORMAT_VERSION, HomeStoreInfo, SeatHistoryEvent,
     };
 
     let root = cw_testkit::TempRoot::new("FORMATION")?;
@@ -1807,16 +1806,18 @@ fn upgrade_v16_home_database_preserves_prior_seat_seen_in_history()
          INSERT INTO group_seat(group_id, name, generation, session_id, seen, retired_at)
          VALUES
              ('g-v16', '0-colonel', 1, 'sess-v16-1', 500, NULL),
-             ('g-v16', 'orbit-lt', 1, 'sess-v16-2', 200, NULL);
+             ('g-v16', 'orbit-lt', 3, 'sess-v16-2', 200, NULL);
          INSERT INTO group_session_route(session_id, group_id, seat, generation, bound_at)
          VALUES
              ('sess-v16-1', 'g-v16', '0-colonel', 1, 100),
-             ('sess-v16-2', 'g-v16', 'orbit-lt', 1, 100);
+             ('sess-v16-2', 'g-v16', 'orbit-lt', 3, 150);
          INSERT INTO group_seat_history(
              group_id, seat, generation, event, session_id, replaced_session_id, at
          ) VALUES
              ('g-v16', '0-colonel', 1, 'join', 'sess-v16-1', NULL, 100),
-             ('g-v16', 'orbit-lt', 1, 'join', 'sess-v16-2', NULL, 100);
+             ('g-v16', 'orbit-lt', 1, 'join', 'sess-v16-2', NULL, 100),
+             ('g-v16', 'orbit-lt', 2, 'transfer_out', NULL, 'sess-v16-2', 125),
+             ('g-v16', 'orbit-lt', 3, 'transfer_in', 'sess-v16-2', NULL, 150);
          PRAGMA user_version = 16;",
     )?;
     drop(conn);
@@ -1858,6 +1859,19 @@ fn upgrade_v16_home_database_preserves_prior_seat_seen_in_history()
         .ok_or("missing 0-colonel after upgrade")?;
     assert_eq!(colonel.seen, 0);
     assert_eq!(group.seats().last_seen()?, Some(500));
+    assert_eq!(
+        group
+            .seats()
+            .history("orbit-lt")?
+            .iter()
+            .map(|entry| entry.event)
+            .collect::<Vec<_>>(),
+        vec![
+            SeatHistoryEvent::Join,
+            SeatHistoryEvent::TransferOut,
+            SeatHistoryEvent::TransferIn,
+        ]
+    );
     Ok(())
 }
 

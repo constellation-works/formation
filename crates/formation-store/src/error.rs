@@ -97,14 +97,8 @@ pub(crate) enum Failure {
     StartSessionConflict(&'static str),
     #[error("replacement for seat `{0}` requires a distinct successor session")]
     ReplacementNotDistinct(String),
-    #[error("invalid cross-group transfer: {0}")]
-    InvalidTransfer(&'static str),
-    #[error("cross-group transfer unauthorized: {0}")]
-    TransferUnauthorized(String),
     #[error("request `{0}` not found in group")]
     RequestNotFound(String),
-    #[error("request conflict: {0}")]
-    RequestConflict(&'static str),
     #[error("artifact `{artifact_id}` not found in group `{group_id}`")]
     ArtifactNotFound {
         group_id: String,
@@ -184,10 +178,7 @@ impl From<Failure> for Error {
             Failure::SeatStartInFlight { .. } => (Kind::Busy, "start_in_flight"),
             Failure::StartSessionConflict(_) => (Kind::Refused, "session_conflict"),
             Failure::ReplacementNotDistinct(_) => (Kind::Refused, "replacement_not_distinct"),
-            Failure::InvalidTransfer(_) => (Kind::Usage, "invalid_transfer"),
-            Failure::TransferUnauthorized(_) => (Kind::Refused, "transfer_unauthorized"),
             Failure::RequestNotFound(_) => (Kind::NotFound, "request_not_found"),
-            Failure::RequestConflict(_) => (Kind::Refused, "request_conflict"),
             Failure::ArtifactNotFound { .. } => (Kind::NotFound, "artifact_not_found"),
             Failure::ArtifactInvalidInput(_) => (Kind::Usage, "invalid_artifact_input"),
             Failure::ArtifactUnauthorized(_) => (Kind::Refused, "artifact_unauthorized"),

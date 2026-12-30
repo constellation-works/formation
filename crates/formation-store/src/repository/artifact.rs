@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use crate::contract::{
     ARTIFACT_BACKUP_MANIFEST_VERSION, ArtifactAccess, ArtifactAttribution, ArtifactAuthorRequest,
-    ArtifactFileName, ArtifactId, ArtifactOperationId, ArtifactRecord, ArtifactRef, ArtifactSource,
+    ArtifactFileName, ArtifactId, ArtifactOperationId, ArtifactRecord, ArtifactSource,
     ArtifactStatus, ArtifactVerification, ArtifactVisibility, BackupArtifactEntry, BackupFileEntry,
     DEFAULT_MAX_ARTIFACT_BYTES, GroupId, GroupLifecycle, GroupSeatState, HOME_DB_FILENAME,
     HOME_FORMAT_VERSION, HomeBackupManifest, HomeRestoreReport, SaveArtifact, SaveArtifactOutcome,
@@ -82,13 +82,6 @@ impl GroupArtifactRead<'_> {
             return Ok(Vec::new());
         }
         load_group_artifacts(self.conn, self.group_id, true)
-    }
-
-    /// Build portable handoff/export citations for all ready artifacts in this group without
-    /// inlining private file bytes.
-    pub fn export_refs(&self) -> Result<Vec<ArtifactRef>, Error> {
-        let ready = self.list_ready()?;
-        Ok(ready.iter().map(ArtifactRecord::to_export_ref).collect())
     }
 }
 
@@ -373,31 +366,6 @@ pub(crate) fn verify(
     drop(snapshot);
 
     verify_record_integrity(home_db.root(), &record, DEFAULT_MAX_ARTIFACT_BYTES)
-}
-
-/// Verify every ready artifact in `group_id` visible to `access`.
-pub(crate) fn verify_group(
-    home_db: &HomeDb,
-    group_id: &GroupId,
-    access: ArtifactAccess<'_>,
-) -> Result<Vec<ArtifactVerification>, Error> {
-    let snapshot = home_db.read()?;
-    verify_read_scope(&snapshot, group_id, access)?;
-    let records = snapshot.group(group_id)?.artifacts().list_ready()?;
-    drop(snapshot);
-
-    let mut verified = Vec::new();
-    for record in records {
-        if enforce_visibility_for_access(group_id, record.visibility, access).is_err() {
-            continue;
-        }
-        verified.push(verify_record_integrity(
-            home_db.root(),
-            &record,
-            DEFAULT_MAX_ARTIFACT_BYTES,
-        )?);
-    }
-    Ok(verified)
 }
 
 /// Read and verify the private bytes of one file-backed artifact after checking `access` and

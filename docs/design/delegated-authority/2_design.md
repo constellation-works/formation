@@ -2,7 +2,7 @@
 title: Formation — Delegated authority design
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-29
+updated_date: 2026-12-30
 status: Accepted
 feature: delegated-authority
 doc_role: design
@@ -458,7 +458,6 @@ These limits remain under the [keeper and request binding rules](#one-keeper-for
 - **Any seat whose entries cover every bound workspace may still settle a request,** whether or not it holds it. Settlement checks every bound workspace, including the target.
 - **A relayed answer is unchanged, except to a `grant` request.** Any seat the general told may still record his answer to a request with `request settle --general`, and any seat may `request reopen --general`. Both are marked as relayed, and neither reads a grant. They decide one request and change no entry, so `grant check` answers as before. That a seat can relay the answer to its own ask is the limit the routing rules already state, and it remains in effect.
 - **Roster changes follow separate rules.** A seat's reach comes from the roster: its workspaces, the platoons under a captain, and whether a colonel is the only one. Roster changes are made by the general or by a colonel of the group, not by the opening colonel alone, and no own-authority test runs on them. A group opens with one colonel, whose reach is already the whole group, so no roster change widens it. In a group that gains a second colonel, one of them could widen its own reach by a roster change. The test in rule 2 would apply to that write unchanged.
-- **One reader of the grant record does not use the precedence.** A transfer between groups cites a grant and checks it with its own query. It can only refuse.
 - **Checked on one shift.** The counts come from one group's grant and request lists. The group before it could not be read from the seat that wrote this.
 
 ## Task References
