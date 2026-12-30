@@ -582,6 +582,31 @@ fn shared_name_bindings() {
 }
 
 #[test]
+fn block_local_modules_are_isolated() {
+    let file = &format!("{CORE}app/roster/close.rs");
+    let local = concat!(
+        "fn first() { mod helper { pub mod catalog {",
+        " pub mod mail { pub fn unread() {} } }",
+        " pub fn call() { catalog::mail::unread(); } } }",
+    );
+    let aliasing = "fn second() { mod helper { use crate::app as catalog; } }";
+    for source in [
+        format!("{local}\n{aliasing}"),
+        format!("{aliasing}\n{local}"),
+    ] {
+        check(file, &source, "");
+    }
+    check(
+        file,
+        concat!(
+            "fn actor() { mod helper { use crate::app as catalog;",
+            " pub fn call() { catalog::mail::unread(); } } }",
+        ),
+        "roster must not import mail",
+    );
+}
+
+#[test]
 fn macro_extern_crate() {
     let repository = &format!("{STORE}repository/card.rs");
     check(
