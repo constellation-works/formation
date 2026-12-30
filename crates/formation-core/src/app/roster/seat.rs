@@ -5,7 +5,7 @@
 //! filed brief text within the 8 KiB budget while live assignment, authority, rule and duty lines
 //! are composed on read without inferring authority from any seat name.
 
-use cw_base::{Error, Kind};
+use cw_base::Error;
 use formation_store::contract::roster::{AIDE, GENERAL, Rank};
 use formation_store::contract::{
     ADMIRAL, AuditInput, FiledCard, GroupChangeKind, GroupLifecycle, GroupSeatState, GroupUpdate,
@@ -26,9 +26,9 @@ use super::legacy;
 use super::plan::ExpandedPlan;
 use super::staffing::start_action;
 use super::{
-    AssignableKind, authorize_structural, check_assignable, check_not_closed, expand_stored_plan,
-    occupied_obligations, retired_set_tx, validate_optional_text, validate_seat_id,
-    validate_unit_id,
+    AssignableKind, Failure, authorize_structural, check_assignable, check_not_closed,
+    expand_stored_plan, occupied_obligations, private_no_seat, retired_set_tx, validate_identifier,
+    validate_optional_text, validate_seat_id, validate_unit_id,
 };
 use crate::composition;
 use crate::runtime::{self, Ctx, held};
@@ -408,27 +408,6 @@ pub struct SeatRetirement {
     pub grants_routes: bool,
 }
 
-#[derive(Debug, thiserror::Error)]
-enum Failure {
-    #[error("{1}")]
-    Usage(&'static str, String),
-    #[error("{1}")]
-    Refused(&'static str, String),
-    #[error("group `{0}` not found")]
-    GroupNotFound(String),
-}
-
-impl From<Failure> for Error {
-    fn from(error: Failure) -> Self {
-        let (kind, code) = match &error {
-            Failure::Usage(code, _) => (Kind::Usage, *code),
-            Failure::Refused(code, _) => (Kind::Refused, *code),
-            Failure::GroupNotFound(_) => (Kind::NotFound, "group_not_found"),
-        };
-        Self::new(kind, code, error)
-    }
-}
-
 struct PresenceSummary {
     active: bool,
     state: &'static str,
@@ -665,7 +644,7 @@ pub(super) fn list(ctx: &Ctx<'_>, filter: SeatListFilter) -> Result<SeatListing,
         .transpose()?
         .map(|rank| rank.as_str().to_owned());
     if let Some(unit) = filter.unit.as_deref() {
-        validate_unit_filter(unit)?;
+        validate_identifier(unit, "unit filter")?;
     }
 
     let now = (ctx.clock)().unix_timestamp();
@@ -1457,12 +1436,7 @@ fn seat_presence(state: Option<&GroupSeatState>, group_closed: bool, now: i64) -
 
 fn validate_seated_rank(raw: &str) -> Result<Rank, Error> {
     if raw == Rank::Private.as_str() {
-        return Err(Failure::Refused(
-            "private_no_seat",
-            "private subagents hold no Formation seat, mailbox, grant or independent assignment"
-                .to_owned(),
-        )
-        .into());
+        return Err(private_no_seat().into());
     }
     if raw == GENERAL || raw == ADMIRAL {
         return Err(Failure::Usage(
@@ -1490,33 +1464,10 @@ fn validate_seated_rank(raw: &str) -> Result<Rank, Error> {
     Ok(rank)
 }
 
-fn validate_unit_filter(unit: &str) -> Result<(), Error> {
-    if !formation_store::contract::bounded_identifier(unit) {
-        return Err(Failure::Usage(
-            "invalid_identifier",
-            format!(
-                "invalid unit filter {unit:?} (use 1-{} ASCII letters, digits, hyphens or underscores)",
-                formation_store::contract::MAX_IDENTIFIER_LEN
-            ),
-        )
-        .into());
-    }
-    Ok(())
-}
-
 fn validate_workspaces(workspaces: &[String]) -> Result<Vec<String>, Error> {
     let mut deduped = Vec::new();
     for workspace in workspaces {
-        if !formation_store::contract::bounded_identifier(workspace) {
-            return Err(Failure::Usage(
-                "invalid_identifier",
-                format!(
-                    "invalid workspace {workspace:?} (use 1-{} ASCII letters, digits, hyphens or underscores)",
-                    formation_store::contract::MAX_IDENTIFIER_LEN
-                ),
-            )
-            .into());
-        }
+        validate_identifier(workspace, "workspace")?;
         if !deduped.iter().any(|existing| existing == workspace) {
             deduped.push(workspace.clone());
         }
@@ -1526,12 +1477,7 @@ fn validate_workspaces(workspaces: &[String]) -> Result<Vec<String>, Error> {
 
 pub(in crate::app) fn reject_non_seat_lookup(seat_id: &str) -> Result<(), Error> {
     if seat_id == Rank::Private.as_str() {
-        return Err(Failure::Refused(
-            "private_no_seat",
-            "private subagents hold no Formation seat, mailbox, grant or independent assignment"
-                .to_owned(),
-        )
-        .into());
+        return Err(private_no_seat().into());
     }
     if seat_id == GENERAL || seat_id == ADMIRAL || seat_id == AIDE {
         return Err(Failure::Refused(
