@@ -12,14 +12,16 @@ use formation_store::contract::{
     GroupLifecycle, GroupPlanRecord, GroupSeatState, GroupTransition, GroupUpdate, NewSeatStart,
     OpenGroup, OpeningAttempt, PinnedDuty, SeatStart, SeatStartState, StageOpening, rfc3339,
 };
-use formation_store::{GroupRosterSeats, GroupSnapshot, HomeStore, HomeTx, RosterSeat, SessionId};
+use formation_store::{
+    GroupRosterSeats, GroupSnapshot, GroupTx, HomeStore, HomeTx, RosterSeat, SessionId,
+};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::group::GroupStatus;
 use super::plan::{self, ExpandedPlan, ExpandedSeat};
 use super::predecessor::{self, PredecessorBrief};
-use super::{AssignableKind, check_assignable, retired_among_tx};
+use super::{AssignableKind, check_assignable, decode_stored_plan, retired_among_tx};
 use crate::app::duty;
 use crate::composition;
 use crate::runtime::{Ctx, holds_session};
@@ -265,12 +267,7 @@ pub(super) struct Checked {
 }
 
 impl Checked {
-    fn read(bytes: &[u8]) -> Result<Self, Error> {
-        let plan = plan::decode_plan(bytes).map_err(super::plan_error)?;
-        Self::from_plan(&plan).map_err(super::plan_error)
-    }
-
-    fn from_plan(plan: &PlatoonPlan) -> Result<Self, plan::PlanError> {
+    pub(super) fn from_plan(plan: &PlatoonPlan) -> Result<Self, plan::PlanError> {
         let expanded = plan::validate_plan(plan)?;
         // Serializing the decoded plan ignores layout, so a replay with other whitespace matches.
         let canonical = serde_json::to_string(plan).unwrap_or_default();
@@ -280,6 +277,15 @@ impl Checked {
             canonical,
             digest,
         })
+    }
+
+    fn read(bytes: &[u8]) -> Result<Self, Error> {
+        let plan = plan::decode_plan(bytes).map_err(super::plan_error)?;
+        Self::from_plan(&plan).map_err(super::plan_error)
+    }
+
+    pub(super) fn replace_plan(&self, group: &GroupTx<'_>, revision: u64) -> Result<(), Error> {
+        group.replace_plan(&self.digest, &self.canonical, revision)
     }
 
     pub(super) fn colonel(&self) -> &str {
@@ -689,7 +695,7 @@ pub(super) fn apply(ctx: &Ctx<'_>, request: ApplyRequest) -> Result<PlanApplicat
             now,
             &actor,
         )?;
-        group.replace_plan(&checked.digest, &checked.canonical, updated.revision)?;
+        checked.replace_plan(&group, updated.revision)?;
         group.drop_planned_starts(&diff.removed)?;
         group.invalidate_start_assignments(&diff.invalidated)?;
         let starts_to_plan: Vec<&ExpandedSeat> = checked
@@ -1048,7 +1054,10 @@ pub(super) fn decode_staffed_plan(
     id: &GroupId,
     stored: Option<GroupPlanRecord>,
 ) -> Result<Checked, Error> {
-    let stored = stored.ok_or_else(|| {
+    let checked = decode_stored_plan(stored)
+        .and_then(|decoded| decoded.as_ref().map(Checked::from_plan).transpose())
+        .map_err(|error| Failure::CorruptPlan(id.to_string(), error.to_string()))?;
+    checked.ok_or_else(|| {
         Failure::Refused(
             "group_unstaffed",
             format!(
@@ -1056,11 +1065,8 @@ pub(super) fn decode_staffed_plan(
                  takes a plan"
             ),
         )
-    })?;
-    let plan = plan::decode_plan(stored.plan.as_bytes())
-        .map_err(|error| Failure::CorruptPlan(id.to_string(), error.to_string()))?;
-    Checked::from_plan(&plan)
-        .map_err(|error| Failure::CorruptPlan(id.to_string(), error.to_string()).into())
+        .into()
+    })
 }
 
 /// A plan cannot replace the battalion or the opening colonel.

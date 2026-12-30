@@ -5,10 +5,10 @@ use super::{
     GroupTx, GroupUpdate, HOME_GROUP, Instant, NewGroupUnit, PlanUnit, PlatoonPlan, Rank,
     RequestState, RetireGroupUnit, RosterSeat, SEAT_ID_EXAMPLE, STRUCTURAL_RULE, Serialize,
     UNIT_ID_RESERVED, UnitKind, authorize_structural, check_assignable, commit_plan_tx,
-    composition, guard_start_in_flight, plan, seed_units_from_plan_tx, unit_diff_ids,
+    composition, guard_start_in_flight, seed_units_from_plan_tx, unit_diff_ids,
     validate_required_text, validate_seat_id, validate_unit_id,
 };
-use crate::app::roster::plan_error;
+use crate::app::roster::{decode_stored_plan, plan, plan_error};
 use crate::runtime;
 
 /// Structural operation authorized by the bound colonel.
@@ -234,10 +234,9 @@ pub(in crate::app::roster) fn change(
         }
         let reason = validate_required_text(request.reason.as_deref(), "reason", "missing_reason")?;
         let reason = crate::app::redact::persisted(ctx.env, &reason);
-        let stored = group
-            .plan()?
+        let mut plan = decode_stored_plan(group.plan()?)
+            .map_err(plan_error)?
             .ok_or_else(|| refused("missing_plan", "requires a deployed plan"))?;
-        let mut plan = plan::decode_plan(stored.plan.as_bytes()).map_err(plan_error)?;
         let before = plan::validate_plan(&plan).map_err(plan_error)?;
         seed_units_from_plan_tx(&group, at)?;
         if let CompanyAction::Create {

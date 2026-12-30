@@ -31,12 +31,12 @@ use self::pickup::validate_pickup_text;
 use super::catalog;
 use super::plan::{self, ExpandedPlan, ExpandedPrivate, ExpandedUnit};
 use super::seat::guard_start_in_flight;
-use super::staffing::{DutyPin, start_action, start_view};
+use super::staffing::{Checked, DutyPin, start_action, start_view};
 use super::{
-    AssignableKind, authorize_structural, check_assignable, check_not_closed, occupied_obligations,
-    retired_set_tx, validate_optional_text, validate_seat_id, validate_unit_id,
+    AssignableKind, authorize_structural, check_assignable, check_not_closed, decode_stored_plan,
+    expand_stored_plan, occupied_obligations, retired_set_tx, validate_optional_text,
+    validate_seat_id, validate_unit_id,
 };
-use crate::app::duty;
 use crate::composition;
 use crate::runtime::{self, Ctx};
 
@@ -1523,15 +1523,9 @@ fn seed_units_from_plan_tx(group: &GroupTx<'_>, now: i64) -> Result<(), Error> {
     if !group.units()?.is_empty() {
         return Ok(());
     }
-    let Some(stored) = group.plan()? else {
+    let Some(decoded) = decode_unit_plan_tx(group)? else {
         return Ok(());
     };
-    let decoded = plan::decode_plan(stored.plan.as_bytes()).map_err(|error| {
-        Failure::Refused(
-            "group_corrupt",
-            format!("stored group plan is unreadable: {error}"),
-        )
-    })?;
     let expanded = plan::validate_plan(&decoded).map_err(|error| {
         Failure::Refused(
             "group_corrupt",
@@ -1548,56 +1542,39 @@ fn snapshot_units(group: &GroupSnapshot<'_>) -> Result<Vec<GroupUnitRecord>, Err
     if !stored.is_empty() {
         return Ok(stored);
     }
-    let Some(plan_record) = group.plan()? else {
+    let Ok(Some(expanded)) = expand_stored_plan(group.plan()?) else {
         return Ok(Vec::new());
     };
-    let Ok(decoded) = plan::decode_plan(plan_record.plan.as_bytes()) else {
-        return Ok(Vec::new());
-    };
-    let Ok(expanded) = plan::validate_plan(&decoded) else {
-        return Ok(Vec::new());
-    };
-    let repo_by_unit: BTreeMap<String, String> = expanded
-        .units
-        .iter()
-        .filter_map(|unit| Some((unit.id.clone(), unit.repo.clone()?)))
-        .collect();
+    let repo_by_unit = sync::repo_map(&expanded);
     Ok(expanded
         .units
-        .into_iter()
-        .map(|unit| {
-            let repo = unit.repo.or_else(|| {
-                unit.parent
-                    .as_deref()
-                    .and_then(|parent| repo_by_unit.get(parent).cloned())
-            });
-            GroupUnitRecord {
-                group_id: group.group_id().clone(),
-                unit_id: unit.id,
-                kind: unit.kind,
-                parent_id: unit.parent,
-                commander_seat: unit.commander_seat,
-                repo,
-                provider: unit.provider,
-                mode: unit.mode,
-                scopes: Vec::new(),
-                worktree: None,
-                reason: None,
-                exit_condition: None,
-                via_seat: None,
-                request_id: None,
-                temporary: false,
-                created_at: group.record().opened_at,
-                created_by: group.record().opened_by.clone(),
-                retired_at: None,
-                retired_by: None,
-                retire_reason: None,
-                pickup_claims: None,
-                pickup_evidence: Vec::new(),
-                pickup_worktree: None,
-                pickup_helper_results: None,
-                pickup_owner: None,
-            }
+        .iter()
+        .map(|unit| GroupUnitRecord {
+            group_id: group.group_id().clone(),
+            unit_id: unit.id.clone(),
+            kind: unit.kind,
+            parent_id: unit.parent.clone(),
+            commander_seat: unit.commander_seat.clone(),
+            repo: sync::resolved_unit_repo(unit, &repo_by_unit).map(str::to_owned),
+            provider: unit.provider.clone(),
+            mode: unit.mode,
+            scopes: Vec::new(),
+            worktree: None,
+            reason: None,
+            exit_condition: None,
+            via_seat: None,
+            request_id: None,
+            temporary: false,
+            created_at: group.record().opened_at,
+            created_by: group.record().opened_by.clone(),
+            retired_at: None,
+            retired_by: None,
+            retire_reason: None,
+            pickup_claims: None,
+            pickup_evidence: Vec::new(),
+            pickup_worktree: None,
+            pickup_helper_results: None,
+            pickup_owner: None,
         })
         .collect())
 }
@@ -1953,15 +1930,9 @@ fn add_platoon_to_plan_tx(
     initial_squad: Option<&(String, String)>,
     revision: u64,
 ) -> Result<(), Error> {
-    let Some(stored) = group.plan()? else {
+    let Some(mut plan) = decode_unit_plan_tx(group)? else {
         return Ok(());
     };
-    let mut plan = plan::decode_plan(stored.plan.as_bytes()).map_err(|error| {
-        Failure::Refused(
-            "group_corrupt",
-            format!("stored group plan is unreadable: {error}"),
-        )
-    })?;
     plan.units.push(PlanUnit {
         id: request.id.clone(),
         kind: UnitKind::Platoon,
@@ -2000,15 +1971,9 @@ fn add_squad_to_plan_tx(
     sgt_seat: &str,
     revision: u64,
 ) -> Result<(), Error> {
-    let Some(stored) = group.plan()? else {
+    let Some(mut plan) = decode_unit_plan_tx(group)? else {
         return Ok(());
     };
-    let mut plan = plan::decode_plan(stored.plan.as_bytes()).map_err(|error| {
-        Failure::Refused(
-            "group_corrupt",
-            format!("stored group plan is unreadable: {error}"),
-        )
-    })?;
     // Materialize any implicit initial squad of this platoon before adding another explicit squad
     // so `plan::validate_plan` preserves every existing squad's seat ID verbatim.
     for existing in units.iter().filter(|unit| {
@@ -2072,18 +2037,24 @@ fn add_squad_to_plan_tx(
     commit_plan_tx(group, &plan, revision)
 }
 
+fn decode_unit_plan_tx(group: &GroupTx<'_>) -> Result<Option<PlatoonPlan>, Error> {
+    decode_stored_plan(group.plan()?).map_err(|error| {
+        Failure::Refused(
+            "group_corrupt",
+            format!("stored group plan is unreadable: {error}"),
+        )
+        .into()
+    })
+}
+
 fn commit_plan_tx(group: &GroupTx<'_>, plan: &PlatoonPlan, revision: u64) -> Result<(), Error> {
-    let _ = plan::validate_plan(plan).map_err(super::plan_error)?;
-    let canonical = serde_json::to_string(plan).unwrap_or_default();
-    let digest = duty::digest(canonical.as_bytes());
-    group.replace_plan(&digest, &canonical, revision)
+    Checked::from_plan(plan)
+        .map_err(super::plan_error)?
+        .replace_plan(group, revision)
 }
 
 fn plan_has_advisor(group: &GroupTx<'_>, id: &str) -> Result<bool, Error> {
-    let Some(stored) = group.plan()? else {
-        return Ok(false);
-    };
-    let Ok(decoded) = plan::decode_plan(stored.plan.as_bytes()) else {
+    let Ok(Some(decoded)) = decode_stored_plan(group.plan()?) else {
         return Ok(false);
     };
     Ok(decoded.advisors.iter().any(|advisor| advisor.id == id))

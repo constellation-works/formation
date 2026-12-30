@@ -9,9 +9,10 @@ use super::{
     GroupUpdate, HOME_GROUP, HashSet, HomeStore, Instant, PlatoonMode, PrivateStatus,
     RetireGroupUnit, STRUCTURAL_RULE, UnitManageKind, UpdateGroupUnit, authorize_structural,
     check_assignable, check_unit_kind, commit_plan_tx, composition, find_unit,
-    guard_start_in_flight, occupied_obligations, plan, retired_set_tx, seed_units_from_plan_tx,
+    guard_start_in_flight, occupied_obligations, retired_set_tx, seed_units_from_plan_tx,
 };
 use crate::app::redact::persisted;
+use crate::app::roster::decode_stored_plan;
 use crate::runtime::{self, holds_session};
 
 /// A structural request, an owner inventory or a receiver acknowledgement.
@@ -474,9 +475,9 @@ fn publish(
     state: &ModeState,
     at: i64,
 ) -> Result<(), Error> {
-    let stored = group.plan()?.ok_or_else(|| refuse("missing group plan"))?;
-    let mut plan =
-        plan::decode_plan(stored.plan.as_bytes()).map_err(|_| refuse("unreadable plan"))?;
+    let mut plan = decode_stored_plan(group.plan()?)
+        .map_err(|_| refuse("unreadable plan"))?
+        .ok_or_else(|| refuse("missing group plan"))?;
     let entry = plan
         .units
         .iter_mut()

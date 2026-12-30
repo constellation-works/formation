@@ -528,7 +528,7 @@ pub(crate) fn sync_units_from_expanded(
     Ok(())
 }
 
-fn repo_map(expanded: &ExpandedPlan) -> BTreeMap<&str, &str> {
+pub(super) fn repo_map(expanded: &ExpandedPlan) -> BTreeMap<&str, &str> {
     expanded
         .units
         .iter()
@@ -536,7 +536,7 @@ fn repo_map(expanded: &ExpandedPlan) -> BTreeMap<&str, &str> {
         .collect()
 }
 
-fn resolved_unit_repo<'a>(
+pub(super) fn resolved_unit_repo<'a>(
     unit: &'a ExpandedUnit,
     repo_by_unit: &BTreeMap<&str, &'a str>,
 ) -> Option<&'a str> {
