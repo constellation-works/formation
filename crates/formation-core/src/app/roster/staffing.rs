@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::group::GroupStatus;
 use super::plan::{self, ExpandedPlan, ExpandedSeat};
 use super::predecessor::{self, PredecessorBrief};
-use super::{AssignableKind, Failure, check_assignable, decode_stored_plan, retired_among_tx};
+use super::{AssignableKind, Failure, check_assignable, decode_stored_plan};
 use crate::app::duty;
 use crate::composition;
 use crate::runtime::{Ctx, holds_session};
@@ -560,41 +560,13 @@ pub(super) fn apply(ctx: &Ctx<'_>, request: ApplyRequest) -> Result<PlanApplicat
     keep_command(&current, &checked)?;
     check_revision(request.revision, group.record().revision)?;
     check_assignable(group.record(), AssignableKind::Staffing)?;
-    let seats = group.seats().list()?;
-    let diff = Diff::of(&current.expanded, &checked.expanded);
-    guard_membership(&diff, |name| {
-        Ok(seats.iter().find(|seat| seat.name == name).cloned())
-    })?;
-    guard_handoff(&current, &checked)?;
-    let existing_seats = roster_seat_map(group.roster().seats()?);
-    guard_roster_collisions(&diff, |name| Ok(existing_seats.contains_key(name)))?;
-    let retired: BTreeSet<&str> = seats
-        .iter()
-        .filter(|seat| seat.retired_at.is_some())
-        .map(|seat| seat.name.as_str())
-        .collect();
-    guard_active_reports(
-        &current.expanded.seats,
-        &checked.expanded.seats,
-        &diff,
-        &existing_seats,
-        |name| retired.contains(name),
-    )?;
-    if !diff.is_empty() {
-        let seat_names: BTreeSet<&str> = seats.iter().map(|seat| seat.name.as_str()).collect();
-        super::unit::guard_retained_commanders(
-            &current.expanded,
-            &checked.expanded,
-            &group.units()?,
-            &group.unit_privates(None)?,
-            |name| seat_names.contains(name),
-        )?;
-    }
+    let seats = seat_map(group.seats().list()?);
+    let (diff, _) = check_plan_change(&group, &current, &checked, &seats)?;
 
     if !request.confirm {
         let mut starts = start_map(group.seat_starts()?);
         refresh_preview_starts(&id, &checked.expanded.seats, &diff, &mut starts);
-        let staffing = staffing(&group, &checked, &seat_map(seats), &starts)?;
+        let staffing = staffing(&group, &checked, &seats, &starts)?;
         return Ok(diff.into_application(false, request.revision, staffing));
     }
     drop(group);
@@ -616,32 +588,14 @@ pub(super) fn apply(ctx: &Ctx<'_>, request: ApplyRequest) -> Result<PlanApplicat
         check_revision(request.revision, record.revision)?;
         check_assignable(&record, AssignableKind::Staffing)?;
         let group = tx.group(&id)?;
-        let current = decode_staffed_plan(group.group_id(), group.plan()?)?;
+        let snapshot = group.snapshot()?;
+        let current = staffed_plan(&snapshot)?;
         keep_command(&current, &checked)?;
-        let diff = Diff::of(&current.expanded, &checked.expanded);
-        guard_membership(&diff, |name| group.seats().get(name))?;
-        guard_handoff(&current, &checked)?;
-        let existing_seats = roster_seat_map(group.roster().seats()?);
-        guard_roster_collisions(&diff, |name| Ok(existing_seats.contains_key(name)))?;
-        let all_names: BTreeSet<String> = group.seats().all_names()?.into_iter().collect();
-        let retired = retired_among_tx(&group, &all_names)?;
-        guard_active_reports(
-            &current.expanded.seats,
-            &checked.expanded.seats,
-            &diff,
-            &existing_seats,
-            |name| retired.contains(name),
-        )?;
+        let seats = seat_map(snapshot.seats().list()?);
+        let (diff, existing_seats) = check_plan_change(&snapshot, &current, &checked, &seats)?;
         if diff.is_empty() {
             return Ok(diff);
         }
-        super::unit::guard_retained_commanders(
-            &current.expanded,
-            &checked.expanded,
-            &group.units()?,
-            &group.unit_privates(None)?,
-            |name| all_names.contains(name),
-        )?;
         let affected = diff.affected();
         let updated = tx.groups().update(
             &id,
@@ -714,6 +668,41 @@ pub(super) fn apply(ctx: &Ctx<'_>, request: ApplyRequest) -> Result<PlanApplicat
         &start_map(group.seat_starts()?),
     )?;
     Ok(applied.into_application(true, request.revision, staffing))
+}
+
+/// Check a proposed plan against the caller's read view and return the diff and current roster.
+fn check_plan_change(
+    group: &GroupSnapshot<'_>,
+    current: &Checked,
+    proposed: &Checked,
+    seats: &BTreeMap<String, GroupSeatState>,
+) -> Result<(Diff, BTreeMap<String, RosterSeat>), Error> {
+    let diff = Diff::of(&current.expanded, &proposed.expanded);
+    guard_membership(&diff, |name| Ok(seats.get(name).cloned()))?;
+    guard_handoff(current, proposed)?;
+    let existing_seats = roster_seat_map(group.roster().seats()?);
+    guard_roster_collisions(&diff, |name| Ok(existing_seats.contains_key(name)))?;
+    guard_active_reports(
+        &current.expanded.seats,
+        &proposed.expanded.seats,
+        &diff,
+        &existing_seats,
+        |name| {
+            seats
+                .get(name)
+                .is_some_and(|seat| seat.retired_at.is_some())
+        },
+    )?;
+    if !diff.is_empty() {
+        super::unit::guard_retained_commanders(
+            &current.expanded,
+            &proposed.expanded,
+            &group.units()?,
+            &group.unit_privates(None)?,
+            |name| seats.contains_key(name),
+        )?;
+    }
+    Ok((diff, existing_seats))
 }
 
 /// Change a group's title, or suspend or resume it.
