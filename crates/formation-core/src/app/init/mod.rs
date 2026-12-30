@@ -30,7 +30,8 @@ use receipt::Receipt;
 pub use formation_store::contract::HookProvider;
 
 const INIT_RECOVERY: &str = ", so files written before this failure are not recorded as owned \
-    and a rerun preserves them; fix the receipt path, then remove those files and rerun formation init";
+    and a rerun preserves them; fix the receipt path, then remove those files and rerun \
+    formation init";
 
 /// The plugin payload embedded in the executable.
 pub struct Payload<'a> {
