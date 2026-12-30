@@ -1,6 +1,6 @@
 //! The `init` app: `formation init`, which scaffolds the binary's embedded Formation skill and
 //! provider hooks into each selected provider's user configuration and creates the Formation
-//! home.
+//! home. `formation uninstall` uses the receipt to undo those client integrations.
 //!
 //! It is idempotent and preserves what it does not own. A receipt in the Formation home
 //! (`init.json`) records a digest of every file it wrote and every hook group it added, so a
@@ -16,6 +16,7 @@ mod provider;
 mod receipt;
 #[cfg(test)]
 mod tests;
+pub mod uninstall;
 
 use cw_base::{Error, Kind};
 use formation_store::scaffold;
@@ -27,6 +28,10 @@ use crate::runtime::{self, App, AuditAction, Ctx, RoomAccess};
 use receipt::Receipt;
 
 pub use formation_store::contract::HookProvider;
+
+const INIT_RECOVERY: &str = ", so files written before this failure are not recorded as owned \
+    and a rerun preserves them; fix the receipt path, then remove those files and rerun \
+    formation init";
 
 /// The plugin payload embedded in the executable.
 pub struct Payload<'a> {
@@ -64,13 +69,17 @@ pub enum Status {
     Updated,
     /// Already as the payload has it.
     Unchanged,
-    /// Removed: an earlier `formation init` wrote it and this payload no longer ships it.
+    /// Preview of a whole file removal.
+    WouldRemove,
+    /// Preview of a hook or receipt update.
+    WouldUpdate,
+    /// Removed an unchanged file written by an earlier `formation init`.
     Removed,
     /// Left as it is: edited, unowned, a link or not a regular file.
     Preserved,
 }
 
-/// One path `formation init` handled.
+/// One path handled during setup or removal.
 #[derive(Debug, serde::Serialize)]
 pub struct Item {
     /// The absolute path.
@@ -236,7 +245,7 @@ fn install(roots: &InitRoots, cmd: &Command<'_>) -> Result<Report, Error> {
                             .and_then(|bytes| scaffold::write(&receipt_path, &bytes, 0o600));
                         return Err(match saved {
                             Ok(()) => error,
-                            Err(save) => unsaved(&error, &receipt_path, &save),
+                            Err(save) => unsaved(&error, &receipt_path, &save, INIT_RECOVERY),
                         });
                     }
                 }
@@ -353,18 +362,13 @@ fn select(roots: &InitRoots, named: &[HookProvider]) -> Result<Vec<Choice>, Erro
     Err(unselected(choices))
 }
 
-/// The provider failure joined with the failure to record what was written before it. The
-/// provider's kind and code stay, so the cause is still what a caller matches; the message adds
-/// the receipt path, why it was not saved, and the recovery: files written before the failure are
-/// not owned, so a rerun preserves them until they are removed.
-fn unsaved(error: &Error, receipt_path: &Path, save: &Error) -> Error {
+/// Keep the provider's kind and code when saving partial progress also fails.
+fn unsaved(error: &Error, receipt_path: &Path, save: &Error, recovery: &str) -> Error {
     Error::new(
         error.kind(),
         error.code(),
         std::io::Error::other(format!(
-            "{error}; the receipt {} could not be saved ({save}), so files written before this \
-             failure are not recorded as owned and a rerun preserves them; fix the receipt \
-             path, then remove those files and rerun formation init",
+            "{error}; the receipt {} could not be saved ({save}){recovery}",
             receipt_path.display()
         )),
     )

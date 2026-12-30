@@ -1,4 +1,4 @@
-//! Scaffold the embedded Formation skill and provider hooks.
+//! Install and remove the embedded Formation skill and provider hooks.
 
 use clap::{Args, ValueEnum};
 use formation_core::Env;
@@ -70,6 +70,22 @@ impl Init {
     }
 }
 
+#[derive(Args)]
+#[command(after_help = concat!(
+    "Run before removing the CLI, with the same home and client profiles used for init. ",
+    "By default, preview the changes. Cleanup keeps edits, unrelated settings, separate ",
+    "plugins, duties, groups and mail. Without an init receipt it changes nothing.\n\n",
+    "Examples:\n  formation uninstall\n  formation uninstall --confirm"
+))]
+pub(crate) struct Uninstall {
+    /// Apply the changes [default: preview only].
+    #[arg(long)]
+    confirm: bool,
+    /// Print the result as JSON.
+    #[arg(long)]
+    pub(super) json: bool,
+}
+
 #[derive(Clone, Copy, ValueEnum)]
 enum Provider {
     Claude,
@@ -101,4 +117,14 @@ pub(crate) fn run(env: &Env, args: Init) -> ExitCode {
         duty_example: include_bytes!("../../../../examples/duty.toml"),
     };
     init::exec(env, command, |result| output::init(result, mode))
+}
+
+pub(crate) fn uninstall(env: &Env, args: Uninstall) -> ExitCode {
+    let mode = output::resolve_mode(args.json);
+    let command = if args.confirm {
+        init::uninstall::Command::Confirm
+    } else {
+        init::uninstall::Command::Preview
+    };
+    init::uninstall::exec(env, command, |result| output::uninstall(result, mode))
 }

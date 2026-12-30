@@ -56,6 +56,8 @@ pub(crate) enum Command {
     Init(init::Init),
     /// Install a Formation release and bring its files up to date.
     Update(update::Update),
+    /// Remove unchanged skills and hooks installed by formation init.
+    Uninstall(init::Uninstall),
 }
 
 /// Allowlisted variables snapshotted once for the children Formation starts.
@@ -91,6 +93,15 @@ pub(crate) fn dispatch(
                 );
             }
             init::run(&env, args)
+        }
+        Command::Uninstall(args) => {
+            if global.group.is_some() {
+                return contract::reject_group_for_command(
+                    "uninstall",
+                    crate::output::resolve_mode(args.json),
+                );
+            }
+            init::uninstall(&env, args)
         }
         Command::Update(args) => {
             if global.group.is_some() {

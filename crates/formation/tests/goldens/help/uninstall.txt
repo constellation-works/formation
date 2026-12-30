@@ -1,0 +1,15 @@
+Remove unchanged skills and hooks installed by formation init
+
+Usage: formation uninstall [OPTIONS]
+
+Options:
+      --confirm            Apply the changes [default: preview only]
+      --json               Print the result as JSON
+      --group <NAME|PATH>  Not accepted by this command
+  -h, --help               Print help
+
+Run before removing the CLI, with the same home and client profiles used for init. By default, preview the changes. Cleanup keeps edits, unrelated settings, separate plugins, duties, groups and mail. Without an init receipt it changes nothing.
+
+Examples:
+  formation uninstall
+  formation uninstall --confirm

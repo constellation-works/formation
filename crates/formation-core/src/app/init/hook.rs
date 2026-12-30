@@ -46,6 +46,13 @@ pub(super) fn merge(
     let root = document
         .as_object_mut()
         .ok_or("the hook configuration is not a JSON object")?;
+    if wanted.is_empty() && !root.contains_key("hooks") {
+        return Ok(Merged {
+            document,
+            owned: Groups::new(),
+            preserved: previous.keys().cloned().collect(),
+        });
+    }
     let hooks = root
         .entry("hooks")
         .or_insert_with(|| Value::Object(Map::new()))
@@ -96,11 +103,21 @@ pub(super) fn merge(
         if wanted.contains_key(event) {
             continue;
         }
-        if let Some(list) = hooks.get_mut(event).and_then(Value::as_array_mut) {
-            list.retain(|item| !before.contains(item));
-            if list.is_empty() {
-                hooks.remove(event);
+        let Some(list) = hooks.get_mut(event).and_then(Value::as_array_mut) else {
+            preserved.push(event.clone());
+            continue;
+        };
+        // Each receipt entry accounts for one occurrence, even if a user added a copy.
+        let original = list.len();
+        for group in before {
+            if let Some(index) = list.iter().position(|item| item == group) {
+                list.remove(index);
+            } else if !preserved.contains(event) {
+                preserved.push(event.clone());
             }
+        }
+        if list.is_empty() && original > 0 {
+            hooks.remove(event);
         }
     }
     Ok(Merged {

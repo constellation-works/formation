@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use super::file::{self, FILE_MODE, SCRIPT_MODE};
 use super::hook::{self, Groups};
 use super::receipt::{Owned, Receipt};
+use super::uninstall::Command;
 use super::{Item, Payload, ProviderReport, ProviderStatus, Status};
 use crate::composition::InitRoots;
 
@@ -21,18 +22,27 @@ const CONFIG_MODE: u32 = 0o600;
 const PLUGIN_PREFIX: &str = "formation@";
 
 /// One provider's targets.
-struct Layout<'r> {
+pub(super) struct Layout<'r> {
     /// The provider directory under which missing directories may be created.
-    root: &'r Path,
+    pub(super) root: &'r Path,
     /// The skill directory.
-    skill: PathBuf,
-    /// Files written whole besides the skill: path and bytes.
-    extra: Vec<(PathBuf, &'r [u8])>,
+    pub(super) skill: PathBuf,
     /// Directory managed as a whole when the payload is a plugin rather than a skill.
-    plugin_root: Option<PathBuf>,
-    /// The provider directory holding the hook document, the document merged with Formation's
-    /// groups, and those groups.
-    hooks: Option<(&'r Path, PathBuf, Groups)>,
+    pub(super) plugin_root: Option<PathBuf>,
+    /// Root and path of the shared hook document.
+    pub(super) hooks: Option<(&'r Path, PathBuf)>,
+}
+
+impl Layout<'_> {
+    fn extra<'a>(&self, payload: &Payload<'a>) -> Vec<(PathBuf, &'a [u8])> {
+        match &self.plugin_root {
+            Some(plugin) => vec![
+                (plugin.join("plugin.json"), payload.antigravity_manifest),
+                (plugin.join("hooks.json"), payload.antigravity_hooks),
+            ],
+            None => Vec::new(),
+        }
+    }
 }
 
 /// Retire only files in this installation. Resolve ancestor aliases without
@@ -82,7 +92,8 @@ pub(super) fn refusal(
         Err(refusal) => return Ok(Some(refusal)),
     }
     let previous = previous.unwrap_or_default();
-    let layout = layout(roots, provider, payload)?;
+    let layout = layout(roots, provider);
+    embedded(provider, payload)?;
     let mut refusals: Vec<Error> = Vec::new();
     let mut seen: Vec<String> = Vec::new();
     for (relative, _) in payload.skill {
@@ -91,7 +102,8 @@ pub(super) fn refusal(
             push_refusal(&mut refusals, &mut seen, refusal);
         }
     }
-    for (path, _) in &layout.extra {
+    let extra = layout.extra(payload);
+    for (path, _) in &extra {
         if let Some(refusal) = target_refusal(layout.root, path) {
             push_refusal(&mut refusals, &mut seen, refusal);
         }
@@ -101,7 +113,7 @@ pub(super) fn refusal(
         .iter()
         .map(|(relative, _)| layout.skill.join(relative))
         .collect();
-    targets.extend(layout.extra.iter().map(|(path, _)| path.clone()));
+    targets.extend(extra.iter().map(|(path, _)| path.clone()));
     for key in previous.files.keys() {
         let path = Path::new(key);
         let shipped = targets
@@ -114,7 +126,7 @@ pub(super) fn refusal(
             push_refusal(&mut refusals, &mut seen, refusal);
         }
     }
-    if let Some((root, path, _)) = &layout.hooks
+    if let Some((root, path)) = &layout.hooks
         && let Some(refusal) = target_refusal(root, path)
     {
         push_refusal(&mut refusals, &mut seen, refusal);
@@ -155,7 +167,7 @@ fn target_refusal(root: &Path, path: &Path) -> Option<Error> {
     scaffold::inspect(path).err()
 }
 
-fn dir_refusal(root: &Path, path: &Path) -> Option<Error> {
+pub(super) fn dir_refusal(root: &Path, path: &Path) -> Option<Error> {
     let relative = path.strip_prefix(root).ok()?;
     let mut current = root.to_path_buf();
     match scaffold::inspect(&current) {
@@ -209,10 +221,17 @@ pub(super) fn install(
         });
     }
     let previous = previous.unwrap_or_default();
-    let layout = layout(roots, provider, payload)?;
+    let layout = layout(roots, provider);
     let mut after = Owned::default();
     let mut items = Vec::new();
-    let result = reconcile(&layout, payload, &previous, &mut after, &mut items);
+    let result = reconcile(
+        &layout,
+        embedded(provider, payload)?.as_ref(),
+        payload,
+        &previous,
+        &mut after,
+        &mut items,
+    );
     if let Err(error) = result {
         if !after.files.is_empty() || !after.hooks.is_empty() {
             let mut merged = previous.clone();
@@ -235,6 +254,7 @@ pub(super) fn install(
 
 fn reconcile(
     layout: &Layout<'_>,
+    wanted: Option<&Groups>,
     payload: &Payload<'_>,
     previous: &Owned,
     after: &mut Owned,
@@ -263,7 +283,7 @@ fn reconcile(
             shipped.push(old.clone());
         }
     }
-    for (path, bytes) in &layout.extra {
+    for (path, bytes) in &layout.extra(payload) {
         let key = file::key(path);
         let old_key = previous_key(&previous.files, path, &key);
         items.push(file::place(
@@ -288,7 +308,7 @@ fn reconcile(
             && !shipped
                 .iter()
                 .any(|current| same_path(Path::new(key), Path::new(current)))
-            && let Some(item) = file::retire(Path::new(key), owned)?
+            && let Some(item) = file::retire(Path::new(key), owned, Command::Confirm)?
         {
             items.push(item);
         }
@@ -297,18 +317,18 @@ fn reconcile(
         if !layout
             .hooks
             .as_ref()
-            .is_some_and(|(_, path, _)| Path::new(key) == path || same_path(Path::new(key), path))
+            .is_some_and(|(_, path)| Path::new(key) == path || same_path(Path::new(key), path))
         {
             after.hooks.insert(key.clone(), groups.clone());
         }
     }
-    if let Some((root, path, wanted)) = &layout.hooks {
+    if let (Some((root, path)), Some(wanted)) = (&layout.hooks, wanted) {
         let key = file::key(path);
         let before = previous_key(&previous.hooks, path, &key)
             .and_then(|old| previous.hooks.get(old))
             .cloned()
             .unwrap_or_default();
-        let (item, owned) = merge_hooks(root, path, wanted, &before)?;
+        let (item, owned) = merge_hooks(root, path, wanted, &before, Command::Confirm)?;
         if !owned.is_empty() {
             after.hooks.insert(key, owned);
         }
@@ -343,12 +363,12 @@ fn resolved(path: &Path) -> Option<PathBuf> {
     Some(scaffold::canonical(parent).ok()?.join(name))
 }
 
-fn same_path(left: &Path, right: &Path) -> bool {
+pub(super) fn same_path(left: &Path, right: &Path) -> bool {
     matches!((resolved(left), resolved(right)), (Some(left), Some(right)) if left == right)
 }
 
 /// Match an existing receipt entry through alternate spellings of the same path.
-fn previous_key<'a, T>(
+pub(super) fn previous_key<'a, T>(
     entries: &'a BTreeMap<String, T>,
     path: &Path,
     key: &str,
@@ -362,56 +382,39 @@ fn previous_key<'a, T>(
         .find(|old| resolved(Path::new(old)).is_some_and(|candidate| candidate == wanted))
 }
 
-fn layout<'r>(
-    roots: &'r InitRoots,
-    provider: HookProvider,
-    payload: &Payload<'r>,
-) -> Result<Layout<'r>, Error> {
-    Ok(match provider {
+pub(super) fn layout(roots: &InitRoots, provider: HookProvider) -> Layout<'_> {
+    match provider {
         HookProvider::Claude => Layout {
             root: &roots.claude,
             skill: roots.claude.join("skills").join("formation"),
-            extra: Vec::new(),
             plugin_root: None,
-            hooks: Some((
-                &roots.claude,
-                roots.claude.join("settings.json"),
-                embedded(payload.claude_hooks)?,
-            )),
+            hooks: Some((&roots.claude, roots.claude.join("settings.json"))),
         },
         HookProvider::Codex => Layout {
             root: &roots.agents_skills,
             skill: roots.agents_skills.join("formation"),
-            extra: Vec::new(),
             plugin_root: None,
-            hooks: Some((
-                &roots.codex,
-                roots.codex.join("hooks.json"),
-                embedded(payload.codex_hooks)?,
-            )),
+            hooks: Some((&roots.codex, roots.codex.join("hooks.json"))),
         },
         HookProvider::Antigravity => {
             let plugin = antigravity_plugin(roots);
             Layout {
                 root: &roots.gemini,
                 skill: plugin.join("skills").join("formation"),
-                extra: vec![
-                    (plugin.join("plugin.json"), payload.antigravity_manifest),
-                    (plugin.join("hooks.json"), payload.antigravity_hooks),
-                ],
                 plugin_root: Some(plugin),
                 hooks: None,
             }
         }
-    })
+    }
 }
 
 /// Merge Formation's groups into the hook document at `path`.
-fn merge_hooks(
+pub(super) fn merge_hooks(
     root: &Path,
     path: &Path,
     wanted: &Groups,
     before: &Groups,
+    command: Command,
 ) -> Result<(Item, Groups), Error> {
     let preserved = |detail: &str| Item {
         path: path.to_path_buf(),
@@ -419,6 +422,9 @@ fn merge_hooks(
         detail: Some(detail.to_owned()),
     };
     let (current, mode) = match scaffold::inspect(path)? {
+        Entry::Missing if wanted.is_empty() => {
+            return Ok((preserved("hook file already absent"), Groups::new()));
+        }
         Entry::Missing => (None, CONFIG_MODE),
         Entry::File { bytes, mode } => (Some(bytes), mode),
         Entry::Link => return Ok((preserved("a symbolic link"), before.clone())),
@@ -448,6 +454,8 @@ fn merge_hooks(
         } else {
             Status::Preserved
         }
+    } else if command == Command::Preview {
+        Status::WouldUpdate
     } else {
         let mut bytes = serde_json::to_vec_pretty(&merged.document)
             .map_err(|source| Error::new(cw_base::Kind::Internal, "init_hooks", source))?;
@@ -558,8 +566,13 @@ fn antigravity_plugin(roots: &InitRoots) -> PathBuf {
         .join("formation")
 }
 
-fn embedded(text: &str) -> Result<Groups, Error> {
-    hook::embedded(text).ok_or_else(|| {
+fn embedded(provider: HookProvider, payload: &Payload<'_>) -> Result<Option<Groups>, Error> {
+    let text = match provider {
+        HookProvider::Claude => payload.claude_hooks,
+        HookProvider::Codex => payload.codex_hooks,
+        HookProvider::Antigravity => return Ok(None),
+    };
+    hook::embedded(text).map(Some).ok_or_else(|| {
         Error::new(
             cw_base::Kind::Internal,
             "init_payload",

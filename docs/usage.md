@@ -28,6 +28,7 @@ For other Formation topics, see the [documentation map](https://github.com/const
 - [Watching](#watching)
 - [Hooks](#hooks)
 - [Plugin package](#plugin-package)
+- [Removing Formation](#removing-formation)
 - [Older closed groups](#older-closed-groups)
 - [When something refuses](#when-something-refuses)
 - [Reference](#reference)
@@ -62,7 +63,7 @@ Status reads the selected group's current revision. It shows each platoon's repo
 
 **Which group a command uses.** Pass `--group <name>` before or after the subcommand to name it. Without that, a command uses `FORMATION_GROUP`, then the group this session has joined, then, from a terminal with no agent session, the only group that is not closed: a suspended group counts, and a closed one does not. A group from an older release is never picked this way, so name it, or give its directory path, to read it. With several groups that are not closed, or none, the command refuses with `room_required` and lists them. Run `formation group list` to see every group and `formation group show <group>` to inspect one.
 
-Commands that act on no group, such as `init`, `update`, `completions`, `hook`, `rank`, `unit kinds`, `group list`, `group add`, `group check`, `house check`, `duty check` and the offline `duty list` and `duty show`, refuse `--group`. A repeated `--group` is refused too. Both happen before a command reads stdin or opens storage.
+Commands that act on no group, such as `init`, `update`, `uninstall`, `completions`, `hook`, `rank`, `unit kinds`, `group list`, `group add`, `group check`, `house check`, `duty check` and the offline `duty list` and `duty show`, refuse `--group`. A repeated `--group` is refused too. Both happen before a command reads stdin or opens storage.
 
 **Definitions you can read offline.** `formation rank list` and `formation rank show <rank>` print each rank's duties, limits and commands (`general`, `colonel`, `major`, `captain`, `lieutenant`, `sergeant`, `private`; there is no `aide`). `formation unit kinds` and `formation unit show <kind>` explain the unit kinds (`army-group`, `battalion`, `company`, `platoon`, `squad`). Model line-ups stay external policy, and an offline check grants no routes.
 
@@ -891,6 +892,37 @@ A successful update does not always finish the skill and hook work. Only provide
 | `formation init did not run with the new binary` | Run `formation init`; the new binary stays installed |
 
 After any of these, open a new chat so the refreshed hooks load.
+
+## Removing Formation
+
+Finish your shift and quit the clients. Run cleanup **before removing the CLI**. Use the same home and client profiles as for `formation init`, including any overrides for `FORMATION_HOME`, `CLAUDE_CONFIG_DIR` or `CODEX_HOME`. If your version lacks `uninstall`, install a release that includes it first.
+
+### Installed with npm
+
+```sh
+formation uninstall            # preview only
+formation uninstall --confirm  # apply after reviewing the paths
+npm uninstall -g @orbit-tools/formation
+```
+
+### Installed with the standalone installer
+
+Use the install directory you chose. The default is `~/.local/bin`.
+
+```sh
+binary="${FORMATION_INSTALL_DIR:-$HOME/.local/bin}/formation"
+"$binary" uninstall
+"$binary" uninstall --confirm
+rm -- "$binary"
+```
+
+### What stays
+
+Review any preserved paths before removing the executable. Restart the clients to reload their settings. You can repeat cleanup safely. Add `--json` to either cleanup command for a machine-readable report.
+
+- **Skills and hooks.** Cleanup removes only unchanged files and hook groups that `init` recorded. It keeps edited files and groups, links, pre-existing hooks, unrelated settings and separate plugin installations. Claude Code's `settings.json` and Codex's `hooks.json` can retain an empty `hooks` object. Check any edited hooks yourself if you want to stop them calling Formation.
+- **Shift data.** Your Formation home (`~/.formation` or `$FORMATION_HOME`) keeps `duty.toml`, `formation.sqlite3` with groups, seats and mail, any older rooms, `init.lock` and the updated `init.json` receipt.
+- **Ownership.** With no receipt, cleanup leaves client files alone. If the receipt is invalid, restore a valid backup before retrying. If other profiles remain on the receipt, repeat cleanup with each profile before removing the CLI. The Codex skill is shared across Codex profiles under the same home.
 
 ## Older closed groups
 

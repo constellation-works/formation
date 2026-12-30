@@ -41,7 +41,7 @@ Each subject under `app/` keeps its command and outcome types beside its workflo
 | `app/duty/` | Offline reading and validation of the operator's duty file in the Formation home (`file.rs`: the global and rank tables, three phases, additive composition, reading `formation_store::contract::roster::Rank` directly) and the exact text and SHA-256 digest a group pins. `assigned.rs` checks occupant generations via `runtime::holds_session`, independent verification and stored evidence for phase events, without importing `app/roster/` |
 | `app/grant/` | Grants, withholds and reach over borrowed roster workspaces. House catalogs (`house.rs`) and rule evaluation (`rule.rs`) share this owner because both determine effective grant authority |
 | `app/hook.rs` | Mail delivery into client **hooks** (Claude Code, Codex and Antigravity callbacks), including generation-fenced Claude waiter leases across indexed `formation.sqlite3` session routes |
-| `app/init/` | Offline installation and reconciliation of the embedded skill, provider hooks and the init receipt |
+| `app/init/` | Offline installation, removal and reconciliation of the embedded skill, provider hooks and the init receipt |
 | `app/mail/` | Group join (including optional linked Scribe membership after commit) and leave for each **seat** (participant), the `who` workflow and recipient reach lookup, send, inbox polling, sent history, log, threads and acknowledgements |
 | `app/platoon/` | Offline plan decoding, validation and expansion (`plan.rs`) and the shared rank and unit definitions (`catalog.rs`). Roster re-exports their public items so existing Rust paths use the same definitions |
 | `app/rank/` | Offline rank list and show over the platoon catalog. Existing Rust roster commands use the same lookups within their own dispatch |
@@ -125,7 +125,7 @@ Public `exec` entry points per subject app:
 | `duty` | `app::duty::exec` |
 | `grant` | `app::grant::exec` |
 | `hook` | `app::hook::exec` |
-| `init` | `app::init::exec` |
+| `init` | `app::init::exec`, `app::init::uninstall::exec` |
 | `mail` | `app::mail::exec` |
 | `request` | `app::request::exec` |
 | `rank` | `app::rank::exec` |

@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use super::receipt::digest;
+use super::uninstall::Command;
 use super::{Item, Status};
 
 /// Mode for a file `init` writes.
@@ -75,20 +76,24 @@ pub(super) fn place(
     })
 }
 
-/// Remove a file an earlier `init` wrote that this payload no longer ships, if unedited.
-pub(super) fn retire(path: &Path, owned: &str) -> Result<Option<Item>, Error> {
+/// Retire a file an earlier `init` wrote, if unedited.
+pub(super) fn retire(path: &Path, owned: &str, command: Command) -> Result<Option<Item>, Error> {
     let (status, detail) = match scaffold::inspect(path)? {
         Entry::Missing => return Ok(None),
         Entry::File { bytes, .. } if digest(&bytes) == owned => {
-            scaffold::remove(path)?;
-            if let Some(parent) = path.parent() {
-                scaffold::remove_empty_dir(parent)?;
+            if command == Command::Preview {
+                (Status::WouldRemove, None)
+            } else {
+                scaffold::remove(path)?;
+                if let Some(parent) = path.parent() {
+                    scaffold::remove_empty_dir(parent)?;
+                }
+                (Status::Removed, None)
             }
-            (Status::Removed, None)
         }
         Entry::File { .. } | Entry::Link | Entry::Dir | Entry::Other => (
             Status::Preserved,
-            Some("no longer shipped, but edited since formation init wrote it"),
+            Some("changed since formation init wrote it"),
         ),
     };
     Ok(Some(Item {
