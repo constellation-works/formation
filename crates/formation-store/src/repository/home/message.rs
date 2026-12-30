@@ -10,7 +10,7 @@ use crate::contract::{
 use crate::error;
 use crate::error::Failure;
 use crate::repository::message::{
-    INBOX_PAGE_SIZE, LogQuery, PriorDelivery, envelope, log_message, sent_message,
+    INBOX_PAGE_SIZE, LogColumns, LogQuery, PriorDelivery, envelope, select_log, sent_message,
 };
 
 /// Envelopes visible in one group's committed snapshot.
@@ -107,53 +107,21 @@ impl GroupMessages<'_> {
     pub fn log_matching(
         &self,
         query: &LogQuery<'_>,
-        mut include: impl FnMut(i64) -> bool,
+        include: impl FnMut(i64) -> bool,
     ) -> Result<Vec<LogMessage>, Error> {
         if !self.available {
             return Ok(Vec::new());
         }
-        let receipts = query
-            .receipts
-            .map(|items| serde_json::json!(items).to_string());
-        let receipt_filter = if receipts.is_some() {
-            "AND receipt IN (SELECT value FROM json_each(?7))"
-        } else {
-            ""
+        let columns = LogColumns {
+            sent: "sent",
+            delivered: "delivered",
+            watch_name: "watch_name",
+            watch_added_by: "watch_added_by",
+            terminal: "terminal",
+            reply_to: "reply_to",
+            request_id: "request_id",
         };
-        let sql = format!(
-            "SELECT receipt, id, sender, recipient, body, sent, ack,
-                    delivered, watch_name, watch_added_by, terminal, reply_to, request_id
-               FROM group_message
-              WHERE group_id = ?1
-                AND (?2 IS NULL OR sender = ?2 OR recipient = ?2)
-                AND (?3 IS NULL OR sender = ?3 OR recipient = ?3)
-                AND (?4 IS NULL OR sender = ?4 OR recipient = ?4)
-                AND (?5 IS NULL OR sent >= ?5)
-                AND (?6 = 0 OR watch_name IS NULL)
-                {receipt_filter}
-              ORDER BY receipt DESC
-              LIMIT ?8"
-        );
-        let mut stmt = self.conn.prepare(&sql).map_err(error::sql)?;
-        let mut rows = stmt
-            .query(params![
-                self.group_id.as_str(),
-                query.caller,
-                query.seat,
-                query.with,
-                query.since,
-                query.no_watch,
-                receipts,
-                query.limit,
-            ])
-            .map_err(error::sql)?;
-        let mut messages = Vec::new();
-        while let Some(row) = rows.next().map_err(error::sql)? {
-            if include(row.get(0).map_err(error::sql)?) {
-                messages.push(log_message(row).map_err(error::sql)?);
-            }
-        }
-        Ok(messages)
+        select_log(self.conn, Some(self.group_id), &columns, query, include)
     }
 
     /// Mailbox counts for an implicit operator identity (such as `general`) strictly within this
