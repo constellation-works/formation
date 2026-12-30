@@ -93,16 +93,37 @@ impl GroupHookWaiter<'_> {
         )? {
             return Ok(None);
         }
-        claim_at_generation(
-            self.conn,
-            self.group_id,
-            seat_name,
-            current.generation,
-            session,
-            pid,
-            now,
-            expires_at,
-        )
+        let gen_sql = seat::generation_to_sql(current.generation)?;
+        self.conn
+            .query_row(
+                "INSERT INTO group_hook_waiter (
+                    group_id, seat, token, generation, session_id, pid, heartbeat, expires_at
+                 ) VALUES (?1, ?2, 1, ?3, ?4, ?5, ?6, ?7)
+                 ON CONFLICT(group_id, seat) DO UPDATE SET
+                    token = group_hook_waiter.token + 1,
+                    generation = excluded.generation,
+                    session_id = excluded.session_id,
+                    pid = excluded.pid,
+                    heartbeat = excluded.heartbeat,
+                    expires_at = excluded.expires_at
+                 WHERE group_hook_waiter.session_id IS NULL
+                    OR group_hook_waiter.expires_at <= excluded.heartbeat
+                    OR group_hook_waiter.session_id != excluded.session_id
+                    OR group_hook_waiter.generation != excluded.generation
+                 RETURNING token",
+                params![
+                    self.group_id.as_str(),
+                    seat_name,
+                    gen_sql,
+                    session.as_str(),
+                    i64::from(pid),
+                    now,
+                    expires_at,
+                ],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(error::sql)
     }
 
     /// Renew a live lease only when the seat is still at `expected_generation`.
@@ -115,16 +136,43 @@ impl GroupHookWaiter<'_> {
         now: i64,
         expires_at: i64,
     ) -> Result<bool, Error> {
-        renew_lease(
-            self.conn,
-            self.group_id,
-            seat_name,
-            token,
-            expected_generation,
-            session,
-            now,
-            expires_at,
-        )
+        self.conn
+            .execute(
+                "UPDATE group_hook_waiter
+                    SET heartbeat = ?5, expires_at = ?6
+                  WHERE group_id = ?1
+                    AND seat = ?2
+                    AND token = ?3
+                    AND session_id = ?4
+                    AND expires_at > ?5
+                    AND generation = ?7
+                    AND EXISTS (
+                        SELECT 1
+                          FROM group_session_route AS r
+                          JOIN group_seat AS s
+                            ON s.group_id = r.group_id AND s.name = r.seat
+                          JOIN group_record AS g ON g.group_id = s.group_id
+                         WHERE r.session_id = ?4
+                           AND r.group_id = ?1
+                           AND r.seat = ?2
+                           AND r.generation = group_hook_waiter.generation
+                           AND s.session_id = r.session_id
+                           AND s.generation = r.generation
+                           AND s.retired_at IS NULL
+                           AND g.lifecycle != 'closed'
+                    )",
+                params![
+                    self.group_id.as_str(),
+                    seat_name,
+                    token,
+                    session.as_str(),
+                    now,
+                    expires_at,
+                    seat::generation_to_sql(expected_generation)?,
+                ],
+            )
+            .map(|affected| affected == 1)
+            .map_err(error::sql)
     }
 
     /// Check the lease and occupant generation inside a write transaction before committing.
@@ -188,98 +236,6 @@ impl GroupHookWaiter<'_> {
             .map(|affected| affected == 1)
             .map_err(error::sql)
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn claim_at_generation(
-    conn: &Connection,
-    group_id: &GroupId,
-    seat_name: &str,
-    generation: u64,
-    session: &SessionId,
-    pid: u32,
-    now: i64,
-    expires_at: i64,
-) -> Result<Option<i64>, Error> {
-    let gen_sql = seat::generation_to_sql(generation)?;
-    conn.query_row(
-        "INSERT INTO group_hook_waiter (
-            group_id, seat, token, generation, session_id, pid, heartbeat, expires_at
-         ) VALUES (?1, ?2, 1, ?3, ?4, ?5, ?6, ?7)
-         ON CONFLICT(group_id, seat) DO UPDATE SET
-            token = group_hook_waiter.token + 1,
-            generation = excluded.generation,
-            session_id = excluded.session_id,
-            pid = excluded.pid,
-            heartbeat = excluded.heartbeat,
-            expires_at = excluded.expires_at
-         WHERE group_hook_waiter.session_id IS NULL
-            OR group_hook_waiter.expires_at <= excluded.heartbeat
-            OR group_hook_waiter.session_id != excluded.session_id
-            OR group_hook_waiter.generation != excluded.generation
-         RETURNING token",
-        params![
-            group_id.as_str(),
-            seat_name,
-            gen_sql,
-            session.as_str(),
-            i64::from(pid),
-            now,
-            expires_at,
-        ],
-        |row| row.get(0),
-    )
-    .optional()
-    .map_err(error::sql)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn renew_lease(
-    conn: &Connection,
-    group_id: &GroupId,
-    seat_name: &str,
-    token: i64,
-    expected_generation: u64,
-    session: &SessionId,
-    now: i64,
-    expires_at: i64,
-) -> Result<bool, Error> {
-    conn.execute(
-        "UPDATE group_hook_waiter
-            SET heartbeat = ?5, expires_at = ?6
-          WHERE group_id = ?1
-            AND seat = ?2
-            AND token = ?3
-            AND session_id = ?4
-            AND expires_at > ?5
-            AND generation = ?7
-            AND EXISTS (
-                SELECT 1
-                  FROM group_session_route AS r
-                  JOIN group_seat AS s
-                    ON s.group_id = r.group_id AND s.name = r.seat
-                  JOIN group_record AS g ON g.group_id = s.group_id
-                 WHERE r.session_id = ?4
-                   AND r.group_id = ?1
-                   AND r.seat = ?2
-                   AND r.generation = group_hook_waiter.generation
-                   AND s.session_id = r.session_id
-                   AND s.generation = r.generation
-                   AND s.retired_at IS NULL
-                   AND g.lifecycle != 'closed'
-            )",
-        params![
-            group_id.as_str(),
-            seat_name,
-            token,
-            session.as_str(),
-            now,
-            expires_at,
-            seat::generation_to_sql(expected_generation)?,
-        ],
-    )
-    .map(|affected| affected == 1)
-    .map_err(error::sql)
 }
 
 #[allow(clippy::too_many_arguments)]
