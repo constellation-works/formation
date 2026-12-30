@@ -163,7 +163,7 @@ pub fn installed_providers(path: &Path) -> Result<Vec<HookProvider>, Error> {
         HookProvider::Antigravity,
     ]
     .into_iter()
-    .filter(|provider| receipt.providers.contains_key(provider::name(*provider)))
+    .filter(|provider| receipt.providers.contains_key(provider.as_str()))
     .collect())
 }
 
@@ -204,9 +204,7 @@ fn install(roots: &InitRoots, cmd: &Command<'_>) -> Result<Report, Error> {
         for choice in &choices {
             if let Choice::Install(provider) = choice {
                 let owned = *provider == HookProvider::Antigravity
-                    && preflight_receipt
-                        .providers
-                        .contains_key(provider::name(*provider));
+                    && preflight_receipt.providers.contains_key(provider.as_str());
                 if provider::plugin_installed(roots, *provider, owned)?.is_none() {
                     can_install = true;
                     break;
@@ -328,7 +326,7 @@ fn select(roots: &InitRoots, named: &[HookProvider]) -> Result<Vec<Choice>, Erro
             Receipt::load(&roots.formation.join("init.json"))?
                 .0
                 .providers
-                .contains_key(provider::name(HookProvider::Antigravity))
+                .contains_key(HookProvider::Antigravity.as_str())
         } else {
             false
         };

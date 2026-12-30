@@ -55,6 +55,8 @@ repository/
 store.rs
 ```
 
+`HookProvider::as_str` in `contract/` owns the provider wire tokens (`claude`, `codex`, `antigravity`); every other layer uses that one spelling.
+
 `scripts/check-architecture-map.sh` fails when a unit's production code imports a unit or an external crate that its sentence does not name.
 
 ### What each unit holds
