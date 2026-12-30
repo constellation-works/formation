@@ -1,4 +1,4 @@
-use formation_store::contract::GENERAL;
+use formation_store::contract::{GENERAL, LogMessage, ThreadLink};
 use formation_store::{GroupId, GroupSnapshot, HomeStore, LogQuery, Snapshot};
 use std::collections::HashMap;
 use time::OffsetDateTime;
@@ -67,47 +67,17 @@ pub(super) fn run(
     seat: SeatRef<'_>,
     options: LogOptions,
 ) -> Result<Outcome, Error> {
-    if options.limit < 1 {
-        return Err(refused(
-            "invalid_limit",
-            "--limit must be a positive integer",
-        ));
-    }
-    let since = parse_since(options.since.as_deref())?;
+    let since = validate_log(&options)?;
     let caller = caller(snapshot, seat)?;
-    let query = LogQuery {
-        caller: caller.as_deref(),
-        seat: options.seat.as_deref(),
-        with: options.with.as_deref(),
-        since,
-        no_watch: options.no_watch,
-        limit: if options.threads {
-            i64::MAX
-        } else {
-            options.limit
-        },
-        receipts: None,
-    };
     let history = snapshot.messages();
-    if options.threads {
-        let threads = Threads::new(history.thread_links()?);
-        let limit = usize::try_from(options.limit).unwrap_or(usize::MAX);
-        let mut positions = HashMap::new();
-        // Count every matching thread, but only load envelopes from the newest ones.
-        let messages = history.log_matching(&query, |receipt| {
-            let next = positions.len();
-            *positions.entry(threads.root(receipt)).or_insert(next) < limit
-        })?;
-        return Ok(Outcome::Threads {
-            threads: threads.group(messages),
-            total: positions.len(),
-            full: options.full,
-        });
-    }
-    Ok(Outcome::Log {
-        messages: read_snapshot(snapshot, &query)?,
-        full: options.full,
-    })
+    log_visible(
+        &options,
+        since,
+        caller.as_deref(),
+        |query| read_snapshot(snapshot, query),
+        || history.thread_links(),
+        |query, include| history.log_matching(query, include),
+    )
 }
 
 pub(super) fn run_group(
@@ -116,18 +86,34 @@ pub(super) fn run_group(
     seat: SeatRef<'_>,
     options: LogOptions,
 ) -> Result<Outcome, Error> {
-    if options.limit < 1 {
-        return Err(refused(
-            "invalid_limit",
-            "--limit must be a positive integer",
-        ));
-    }
-    let since = parse_since(options.since.as_deref())?;
+    let since = validate_log(&options)?;
     let home_snap = home.read_strict()?;
     let snapshot = home_snap.group(group)?;
     let caller = group_caller(&snapshot, seat)?;
+    let history = snapshot.messages();
+    log_visible(
+        &options,
+        since,
+        caller.as_deref(),
+        |query| history.log(query),
+        || history.thread_links(),
+        |query, include| history.log_matching(query, include),
+    )
+}
+
+fn log_visible(
+    options: &LogOptions,
+    since: Option<i64>,
+    caller: Option<&str>,
+    log: impl FnOnce(&LogQuery<'_>) -> Result<Vec<LogMessage>, Error>,
+    thread_links: impl FnOnce() -> Result<Vec<ThreadLink>, Error>,
+    log_matching: impl FnOnce(
+        &LogQuery<'_>,
+        &mut dyn FnMut(i64) -> bool,
+    ) -> Result<Vec<LogMessage>, Error>,
+) -> Result<Outcome, Error> {
     let query = LogQuery {
-        caller: caller.as_deref(),
+        caller,
         seat: options.seat.as_deref(),
         with: options.with.as_deref(),
         since,
@@ -139,12 +125,12 @@ pub(super) fn run_group(
         },
         receipts: None,
     };
-    let history = snapshot.messages();
     if options.threads {
-        let threads = Threads::new(history.thread_links()?);
+        let threads = Threads::new(thread_links()?);
         let limit = usize::try_from(options.limit).unwrap_or(usize::MAX);
         let mut positions = HashMap::new();
-        let messages = history.log_matching(&query, |receipt| {
+        // Count every matching thread, but only load envelopes from the newest ones.
+        let messages = log_matching(&query, &mut |receipt| {
             let next = positions.len();
             *positions.entry(threads.root(receipt)).or_insert(next) < limit
         })?;
@@ -155,7 +141,7 @@ pub(super) fn run_group(
         });
     }
     Ok(Outcome::Log {
-        messages: history.log(&query)?,
+        messages: log(&query)?,
         full: options.full,
     })
 }
@@ -163,40 +149,12 @@ pub(super) fn run_group(
 pub(super) fn show(snapshot: &Snapshot, seat: SeatRef<'_>, receipt: i64) -> Result<Outcome, Error> {
     let caller = caller(snapshot, seat)?;
     let history = snapshot.messages();
-    let mut query = LogQuery {
-        caller: None,
-        seat: None,
-        with: None,
-        since: None,
-        no_watch: false,
-        limit: 1,
-        receipts: Some(std::slice::from_ref(&receipt)),
-    };
-    let message = history
-        .log(&query)?
-        .pop()
-        .ok_or_else(|| refused("unknown_receipt", "receipt not found"))?;
-    if caller
-        .as_ref()
-        .is_some_and(|seat| seat != &message.sender && seat != &message.recipient)
-    {
-        return Err(refused(
-            "mail_forbidden",
-            "receipt is not addressed to or sent by this seat",
-        ));
-    }
-    let others = Threads::new(history.thread_links()?).others(receipt);
-    let mut thread = Vec::new();
-    if !others.is_empty() {
-        query.caller = caller.as_deref();
-        query.receipts = Some(&others);
-        query.limit = i64::MAX;
-        thread = history.log(&query)?;
-        thread.reverse();
-    }
-    let selected = thread.partition_point(|message| message.receipt < receipt);
-    thread.insert(selected, message);
-    Ok(Outcome::Show { selected, thread })
+    show_visible(
+        receipt,
+        caller.as_deref(),
+        |query| history.log(query),
+        || history.thread_links(),
+    )
 }
 
 pub(super) fn show_group(
@@ -209,6 +167,20 @@ pub(super) fn show_group(
     let snapshot = home_snap.group(group)?;
     let caller = group_caller(&snapshot, seat)?;
     let history = snapshot.messages();
+    show_visible(
+        receipt,
+        caller.as_deref(),
+        |query| history.log(query),
+        || history.thread_links(),
+    )
+}
+
+fn show_visible(
+    receipt: i64,
+    caller: Option<&str>,
+    log: impl Fn(&LogQuery<'_>) -> Result<Vec<LogMessage>, Error>,
+    thread_links: impl FnOnce() -> Result<Vec<ThreadLink>, Error>,
+) -> Result<Outcome, Error> {
     let mut query = LogQuery {
         caller: None,
         seat: None,
@@ -218,31 +190,37 @@ pub(super) fn show_group(
         limit: 1,
         receipts: Some(std::slice::from_ref(&receipt)),
     };
-    let message = history
-        .log(&query)?
+    let message = log(&query)?
         .pop()
         .ok_or_else(|| refused("unknown_receipt", "receipt not found"))?;
-    if caller
-        .as_ref()
-        .is_some_and(|seat| seat != &message.sender && seat != &message.recipient)
-    {
+    if caller.is_some_and(|seat| seat != message.sender && seat != message.recipient) {
         return Err(refused(
             "mail_forbidden",
             "receipt is not addressed to or sent by this seat",
         ));
     }
-    let others = Threads::new(history.thread_links()?).others(receipt);
+    let others = Threads::new(thread_links()?).others(receipt);
     let mut thread = Vec::new();
     if !others.is_empty() {
-        query.caller = caller.as_deref();
+        query.caller = caller;
         query.receipts = Some(&others);
         query.limit = i64::MAX;
-        thread = history.log(&query)?;
+        thread = log(&query)?;
         thread.reverse();
     }
     let selected = thread.partition_point(|message| message.receipt < receipt);
     thread.insert(selected, message);
     Ok(Outcome::Show { selected, thread })
+}
+
+fn validate_log(options: &LogOptions) -> Result<Option<i64>, Error> {
+    if options.limit < 1 {
+        return Err(refused(
+            "invalid_limit",
+            "--limit must be a positive integer",
+        ));
+    }
+    parse_since(options.since.as_deref())
 }
 
 fn parse_since(raw: Option<&str>) -> Result<Option<i64>, Error> {
@@ -258,6 +236,6 @@ fn parse_since(raw: Option<&str>) -> Result<Option<i64>, Error> {
 pub(crate) fn read_snapshot(
     snapshot: &Snapshot,
     query: &LogQuery<'_>,
-) -> Result<Vec<formation_store::contract::LogMessage>, Error> {
+) -> Result<Vec<LogMessage>, Error> {
     snapshot.messages().log(query)
 }
