@@ -111,6 +111,12 @@ A version 1 catalog can still declare classes and withholds.
 
 `grant list --history` uses the same caller and group checks as the active list. Its separate read includes revoked and replaced rows in ID order. It exposes the stored writer and remover separately, distinguishing a terminal, a relay, an unknown older actor and the migration that retired standing grants. The history view never feeds the effective authority calculation. Empty history prints a diagnostic on stderr and an empty `grants` array in JSON mode.
 
+Seat retirement ends that seat's authority. `grant check`, `grant add` and
+`grant withhold` refuse a retired seat target with `seat_retired`. Rank
+entries still apply to eligible seats of that rank. The active record list
+omits entries targeting retired seats and effective views give retired seats
+no entries. The history read keeps the recorded rows.
+
 ### Effective authority
 
 `formation grant list --seat <seat>` prints what that seat settles now and where each line came from.

@@ -3,13 +3,15 @@
 use cw_base::Error;
 use formation_store::contract::roster::Rank;
 use formation_store::contract::{
-    ADMIRAL, GENERAL, GrantLifetime, GrantRecord, GroupLifecycle, HouseClass, rfc3339,
+    ADMIRAL, GENERAL, GrantLifetime, GrantRecord, GrantTargetKind, GroupLifecycle, HouseClass,
+    rfc3339,
 };
 use formation_store::{GroupId, GroupSnapshot, HomeStore, RosterSeat, Snapshot, Store};
 
 use super::guard::{
-    authorizing, find_roster_seat, listed_roster_snapshot, require_roster_group_snapshot,
-    require_roster_snapshot, validate_caller_group_snapshot, validate_caller_snapshot,
+    GrantRoster, authorizing, find_roster_seat, listed_roster_snapshot,
+    require_roster_group_snapshot, require_roster_snapshot, retired_target,
+    validate_caller_group_snapshot, validate_caller_snapshot,
 };
 use super::write::grant_view;
 use super::{
@@ -96,7 +98,14 @@ pub(super) fn list_grants(
     let closed = snapshot.closure()?.is_some();
     let active = snapshot.grants().active()?;
     let house = snapshot.grants().house_classes()?;
-    render_grant_list(version, &roster, active, house, closed, query)
+    render_grant_list(
+        version,
+        &GrantRoster::new(&roster),
+        active,
+        house,
+        closed,
+        query,
+    )
 }
 
 pub(super) fn list_grants_group(
@@ -116,6 +125,7 @@ pub(super) fn list_grants_group(
     let closed = matches!(snapshot.record().lifecycle, GroupLifecycle::Closed(_));
     let active = snapshot.grants().active()?;
     let house = snapshot.grants().house_classes()?;
+    let roster = GrantRoster::group(&roster, &snapshot)?;
     render_grant_list(version, &roster, active, house, closed, query)
 }
 
@@ -141,7 +151,7 @@ fn history(records: Vec<GrantRecord>, roster: &[RosterSeat]) -> Outcome {
 
 fn render_grant_list(
     version: GroupVersion,
-    roster: &[RosterSeat],
+    roster: &GrantRoster<'_>,
     active: Vec<GrantRecord>,
     house: Vec<HouseClass>,
     closed: bool,
@@ -157,21 +167,27 @@ fn render_grant_list(
         if version.is_platoon() && seat_name == Rank::Private.as_str() {
             return Err(rule::private_no_seat());
         }
-        let roster_seat = find_roster_seat(roster, seat_name)?;
+        let roster_seat = find_roster_seat(roster.seats, seat_name)?;
+        if roster.is_retired(seat_name) {
+            return Ok(Outcome::SeatList(EffectiveSeat::empty(roster_seat)));
+        }
         let grants = authorizing(active, closed);
         let classes = catalog::with_house(&house);
         Ok(Outcome::SeatList(rule::effective_for_seat_for(
             version,
             roster_seat,
-            roster,
+            roster.seats,
             &grants,
             &classes,
         )))
     } else {
         let views = active
             .into_iter()
+            .filter(|record| {
+                record.target_kind != GrantTargetKind::Seat || !roster.is_retired(&record.target)
+            })
             .map(|record| {
-                let self_entered = rule::is_self_entered(&record, roster);
+                let self_entered = rule::is_self_entered(&record, roster.seats);
                 grant_view(record, self_entered)
             })
             .filter(|view| !query.relayed || view.relayed_by().is_some())
@@ -248,7 +264,15 @@ pub(super) fn check_grant(
     validate_caller_snapshot(&snapshot, caller, &roster)?;
     let grants = authorizing(snapshot.grants().active()?, snapshot.closure()?.is_some());
     let house = snapshot.grants().house_classes()?;
-    run_check_grant(version, &roster, &grants, &house, seat, class, workspace)
+    run_check_grant(
+        version,
+        &GrantRoster::new(&roster),
+        &grants,
+        &house,
+        seat,
+        class,
+        workspace,
+    )
 }
 
 pub(super) fn check_grant_group(
@@ -264,6 +288,10 @@ pub(super) fn check_grant_group(
     let version = GroupVersion::from_format(snapshot.record().format_version);
     let roster = require_roster_group_snapshot(&snapshot)?;
     validate_caller_group_snapshot(&snapshot, caller, &roster)?;
+    let roster = GrantRoster::group(&roster, &snapshot)?;
+    if roster.is_retired(seat) {
+        return Err(retired_target(seat, group));
+    }
     let closed = matches!(snapshot.record().lifecycle, GroupLifecycle::Closed(_));
     let grants = authorizing(snapshot.grants().active()?, closed);
     let house = snapshot.grants().house_classes()?;
@@ -272,7 +300,7 @@ pub(super) fn check_grant_group(
 
 fn run_check_grant(
     version: GroupVersion,
-    roster: &[RosterSeat],
+    roster: &GrantRoster<'_>,
     grants: &[GrantRecord],
     house: &[HouseClass],
     seat: &str,
@@ -282,13 +310,13 @@ fn run_check_grant(
     if version.is_platoon() && seat == Rank::Private.as_str() {
         return Err(rule::private_no_seat());
     }
-    let roster_seat = find_roster_seat(roster, seat)?;
+    let roster_seat = find_roster_seat(roster.seats, seat)?;
     let assigned = roster_seat.assigned_workspaces();
     let workspace = match workspace {
         Some(value) => rule::validate_workspace(value)?,
         None => assigned.first().map_or(ALL_WORKSPACES, String::as_str),
     };
-    let entry = check_authority_for(
+    let entry = check_authority(
         version,
         roster_seat,
         class,
@@ -426,18 +454,52 @@ pub(in crate::app) fn check_authority_for(
     grants: &[GrantRecord],
     house: &[HouseClass],
 ) -> Result<EffectiveEntry, Error> {
+    check_authority(
+        version,
+        seat,
+        class,
+        workspace,
+        &GrantRoster::new(roster),
+        grants,
+        house,
+    )
+}
+
+fn check_authority(
+    version: GroupVersion,
+    seat: &RosterSeat,
+    class: &str,
+    workspace: &str,
+    roster: &GrantRoster<'_>,
+    grants: &[GrantRecord],
+    house: &[HouseClass],
+) -> Result<EffectiveEntry, Error> {
     if version.is_platoon() && seat.role == Rank::Private.as_str() {
         return Err(rule::private_no_seat());
     }
     let classes = catalog::with_house(house);
     let spec = rule::validate_class_for_check(class, &classes, grants)?;
-    let winner = rule::evaluate_one_for(version, seat, class, workspace, roster, grants, &classes);
+    let winner = rule::evaluate_one_for(
+        version,
+        seat,
+        class,
+        workspace,
+        roster.seats,
+        grants,
+        &classes,
+    );
     match winner {
         Some(entry) if entry.effect == GrantEffect::Grant => Ok(entry),
         other => {
-            let holders = roster.iter().filter(|candidate| {
+            let holders = roster.current_seats().filter(|candidate| {
                 rule::evaluate_one_for(
-                    version, candidate, class, workspace, roster, grants, &classes,
+                    version,
+                    candidate,
+                    class,
+                    workspace,
+                    roster.seats,
+                    grants,
+                    &classes,
                 )
                 .is_some_and(|entry| entry.effect == GrantEffect::Grant)
             });

@@ -12,6 +12,7 @@ use crate::output;
 #[command(after_help = "\
 Without a view option, lists every active grant and withhold recorded in the group. `--relayed`
 keeps those a seat recorded for the general, which are that seat's report of the general's words.
+Active lists omit entries for retired seats.
 Use `--history` alone to include revoked and replaced entries and see who removed them.
 With `--seat` alone, lists what that seat settles now and where each line came from. The
 colonel settles in `all`.

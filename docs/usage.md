@@ -556,6 +556,12 @@ Every record is keyed by its group, so equal seat, request, receipt, grant or ru
 
 Every `grant list` form uses the flags below to ask either what is entered or who settles what. In the grouped view, a grant entered for `all` reads `all` on every seat it reaches; the seat-only view shows the workspace each seat settles it in instead. [JSON fields](#json-fields-for-grant-lists) names the workspace field each form gives.
 
+Retired seats hold no authority. `grant check`, `grant add` and `grant withhold`
+refuse a retired seat target with `seat_retired`. Rank targets skip retired
+seats. Active lists omit entries for retired seats, and
+`grant list --seat <seat>` returns no authority entries for a retired seat.
+`grant list --history` keeps its recorded grants and withholds.
+
 | Command | What it shows |
 | --- | --- |
 | `formation grant list` | Every active day grant or **withhold** (an explicit removal of authority). A day grant ends when the group closes: a closed group still lists it, but it no longer authorizes |

@@ -68,6 +68,18 @@ pub struct EffectiveSeat {
     pub withheld: Vec<EffectiveEntry>,
 }
 
+impl EffectiveSeat {
+    pub(super) fn empty(seat: &RosterSeat) -> Self {
+        Self {
+            seat: seat.name.clone(),
+            role: seat.role.clone(),
+            workspace: seat.workspace.clone(),
+            settles: Vec::new(),
+            withheld: Vec::new(),
+        }
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
 struct Refusal(String);
@@ -436,13 +448,7 @@ pub(super) fn effective_for_seat_for(
     catalog: &[ClassSpec<'_>],
 ) -> EffectiveSeat {
     if version.is_platoon() && seat.role == Rank::Private.as_str() {
-        return EffectiveSeat {
-            seat: seat.name.clone(),
-            role: seat.role.clone(),
-            workspace: seat.workspace.clone(),
-            settles: Vec::new(),
-            withheld: Vec::new(),
-        };
+        return EffectiveSeat::empty(seat);
     }
     let reach = reach_for(version, seat, roster);
     let base_workspaces: Vec<&str> = match &reach {
