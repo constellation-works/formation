@@ -13,7 +13,7 @@
 //! request alone. A new request supersedes a `starting` one only by naming its token. Retirement
 //! probes the same lock, so no host start follows a seat's retirement.
 
-use cw_base::{Error, Kind};
+use cw_base::Error;
 use formation_store::contract::roster::Rank;
 use formation_store::contract::{
     BeginSeatStart, ConfirmSeatStart, GroupId, GroupLifecycle, GroupPlanRecord, GroupRecord,
@@ -28,7 +28,7 @@ use std::time::Duration;
 use super::plan::ExpandedSeat;
 use super::seat;
 use super::staffing::{self, Checked};
-use super::{AssignableKind, check_assignable};
+use super::{AssignableKind, Failure, check_assignable};
 use crate::composition;
 use crate::runtime::{Ctx, holds_session};
 
@@ -188,24 +188,6 @@ pub struct StartReport {
     pub grants_authority: bool,
     /// Always `false`: a pickup grants no routes.
     pub grants_routes: bool,
-}
-
-#[derive(Debug, thiserror::Error)]
-enum Failure {
-    #[error("{1}")]
-    Usage(&'static str, String),
-    #[error("{1}")]
-    Refused(&'static str, String),
-}
-
-impl From<Failure> for Error {
-    fn from(error: Failure) -> Self {
-        let (kind, code) = match &error {
-            Failure::Usage(code, _) => (Kind::Usage, *code),
-            Failure::Refused(code, _) => (Kind::Refused, *code),
-        };
-        Self::new(kind, code, error)
-    }
 }
 
 /// A host session identity as the adapter reported it.

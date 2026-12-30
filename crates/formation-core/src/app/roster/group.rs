@@ -18,7 +18,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use super::unit::{UnitPickupRecord, UnitPrivateSummary, private_summary};
-use super::{SeatCounts, Unreadable, catalog, lifecycle};
+use super::{Failure as RosterFailure, SeatCounts, Unreadable, catalog, lifecycle};
 use crate::composition::{self, ReadTarget};
 use crate::runtime::presence::{SeatStatus, mailbox_statuses};
 use crate::runtime::{Ctx, held};
@@ -334,8 +334,6 @@ pub struct DeployedUnitListing {
 
 #[derive(Debug, thiserror::Error)]
 enum Failure {
-    #[error("group `{0}` not found")]
-    GroupNotFound(String),
     #[error("{0}")]
     AmbiguousGroupId(String),
     #[error("group `{0}` has an invalid opening timestamp")]
@@ -345,7 +343,6 @@ enum Failure {
 impl From<Failure> for Error {
     fn from(error: Failure) -> Self {
         let (kind, code) = match &error {
-            Failure::GroupNotFound(_) => (Kind::NotFound, "group_not_found"),
             Failure::AmbiguousGroupId(_) => (Kind::Refused, "ambiguous_group_id"),
             Failure::InvalidOpenTime(..) => (Kind::Io, "invalid_open_time"),
         };
@@ -505,7 +502,7 @@ fn load_named_group(env: &crate::Env, target: &str, now: i64) -> Result<LoadedGr
     if let Some(bad) = unreadable.into_iter().find(|entry| entry.room == target) {
         return Err(bad.error);
     }
-    Err(Failure::GroupNotFound(target.to_owned()).into())
+    Err(RosterFailure::GroupNotFound(target.to_owned()).into())
 }
 
 fn ambiguous(name: &str) -> Failure {
@@ -525,7 +522,7 @@ fn load_sole_active_group(env: &crate::Env, now: i64) -> Result<LoadedGroup, Err
             return load_home_snapshot(&snapshot, &record, now);
         }
     }
-    Err(Failure::GroupNotFound(id.to_string()).into())
+    Err(RosterFailure::GroupNotFound(id.to_string()).into())
 }
 
 fn scan_compat_rooms(env: &crate::Env) -> Result<(Vec<CompatEntry>, Vec<Unreadable>), Error> {

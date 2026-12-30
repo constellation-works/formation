@@ -12,7 +12,7 @@ mod pickup;
 mod retire;
 mod sync;
 
-use cw_base::{Error, Kind};
+use cw_base::Error;
 use formation_store::contract::roster::{
     GENERAL, PlanPrivate, PlanUnit, PlatoonMode, PlatoonPlan, Rank, UnitKind,
 };
@@ -33,9 +33,9 @@ use super::plan::{self, ExpandedPlan, ExpandedPrivate, ExpandedUnit};
 use super::seat::guard_start_in_flight;
 use super::staffing::{Checked, DutyPin, start_action, start_view};
 use super::{
-    AssignableKind, authorize_structural, check_assignable, check_not_closed, decode_stored_plan,
-    expand_stored_plan, occupied_obligations, retired_set_tx, validate_optional_text,
-    validate_seat_id, validate_unit_id,
+    AssignableKind, Failure, authorize_structural, check_assignable, check_not_closed,
+    decode_stored_plan, expand_stored_plan, occupied_obligations, retired_set_tx,
+    validate_identifier, validate_optional_text, validate_seat_id, validate_unit_id,
 };
 use crate::composition;
 use crate::runtime::{self, Ctx};
@@ -339,27 +339,6 @@ pub struct UnitRetirement {
     pub grants_authority: bool,
     /// Retiring a unit grants no routes (always `false`).
     pub grants_routes: bool,
-}
-
-#[derive(Debug, thiserror::Error)]
-enum Failure {
-    #[error("{1}")]
-    Usage(&'static str, String),
-    #[error("{1}")]
-    Refused(&'static str, String),
-    #[error("group `{0}` not found")]
-    GroupNotFound(String),
-}
-
-impl From<Failure> for Error {
-    fn from(error: Failure) -> Self {
-        let (kind, code) = match &error {
-            Failure::Usage(code, _) => (Kind::Usage, *code),
-            Failure::Refused(code, _) => (Kind::Refused, *code),
-            Failure::GroupNotFound(_) => (Kind::NotFound, "group_not_found"),
-        };
-        Self::new(kind, code, error)
-    }
 }
 
 /// The validated flags of `unit add platoon`.
@@ -778,7 +757,7 @@ fn parse_platoon(request: &AddUnitRequest) -> Result<PlatoonInput, Error> {
     validate_optional_text(request.reason.as_deref(), "reason")?;
     validate_optional_text(request.worktree.as_deref(), "worktree")?;
     if let Some(req_id) = request.request_id.as_deref() {
-        validate_request_id(req_id)?;
+        validate_identifier(req_id, "request ID")?;
     }
     let scopes = normalize_scopes(&request.scopes)?;
     Ok(PlatoonInput {
@@ -844,7 +823,7 @@ fn parse_squad(request: &AddUnitRequest) -> Result<SquadInput, Error> {
     validate_optional_text(request.effort.as_deref(), "effort")?;
     validate_optional_text(request.worktree.as_deref(), "worktree")?;
     if let Some(req_id) = request.request_id.as_deref() {
-        validate_request_id(req_id)?;
+        validate_identifier(req_id, "request ID")?;
     }
 
     if request.privates.len() > catalog::SQUAD_MAX_PRIVATES {
@@ -2101,18 +2080,7 @@ fn validate_private_id(id: &str) -> Result<(), Error> {
         )
         .into());
     }
-    if !formation_store::contract::bounded_identifier(id) {
-        return Err(Failure::Usage(
-            "invalid_identifier",
-            format!(
-                "invalid private helper ID {id:?} (use 1-{} ASCII letters, digits, hyphens or \
-                 underscores)",
-                formation_store::contract::MAX_IDENTIFIER_LEN
-            ),
-        )
-        .into());
-    }
-    Ok(())
+    validate_identifier(id, "private helper ID")
 }
 
 fn validate_provider(owner: &str, provider: &str) -> Result<(), Error> {
@@ -2124,21 +2092,6 @@ fn validate_provider(owner: &str, provider: &str) -> Result<(), Error> {
             format!(
                 "{owner:?} has invalid provider family {provider:?} (use lowercase ASCII letters, \
                  digits, hyphens or underscores)"
-            ),
-        )
-        .into());
-    }
-    Ok(())
-}
-
-fn validate_request_id(request_id: &str) -> Result<(), Error> {
-    if !formation_store::contract::bounded_identifier(request_id) {
-        return Err(Failure::Usage(
-            "invalid_identifier",
-            format!(
-                "invalid request ID {request_id:?} (use 1-{} ASCII letters, digits, hyphens or \
-                 underscores)",
-                formation_store::contract::MAX_IDENTIFIER_LEN
             ),
         )
         .into());

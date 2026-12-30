@@ -5,7 +5,7 @@
 //! starts in one transaction. Nothing here starts a host, binds a session or creates a group
 //! directory: pending starts stay recorded until a seat joins.
 
-use cw_base::{Error, Kind};
+use cw_base::Error;
 use formation_store::contract::roster::{PlatoonPlan, Rank, UnitKind};
 use formation_store::contract::{
     GENERAL, GROUP_FORMAT_VERSION, GroupChangeKind, GroupId, GroupIdOrigin, GroupIdentityRequest,
@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::group::GroupStatus;
 use super::plan::{self, ExpandedPlan, ExpandedSeat};
 use super::predecessor::{self, PredecessorBrief};
-use super::{AssignableKind, check_assignable, decode_stored_plan, retired_among_tx};
+use super::{AssignableKind, Failure, check_assignable, decode_stored_plan, retired_among_tx};
 use crate::app::duty;
 use crate::composition;
 use crate::runtime::{Ctx, holds_session};
@@ -233,30 +233,6 @@ pub struct GroupChangeReport {
     pub grants_authority: bool,
     /// Always `false`: an update grants no routes.
     pub grants_routes: bool,
-}
-
-#[derive(Debug, thiserror::Error)]
-enum Failure {
-    #[error("{1}")]
-    Usage(&'static str, String),
-    #[error("{1}")]
-    Refused(&'static str, String),
-    #[error("group `{0}` not found")]
-    NotFound(String),
-    #[error("group `{0}` has an unreadable staffing plan: {1}")]
-    CorruptPlan(String, String),
-}
-
-impl From<Failure> for Error {
-    fn from(error: Failure) -> Self {
-        let (kind, code) = match &error {
-            Failure::Usage(code, _) => (Kind::Usage, *code),
-            Failure::Refused(code, _) => (Kind::Refused, *code),
-            Failure::NotFound(_) => (Kind::NotFound, "group_not_found"),
-            Failure::CorruptPlan(..) => (Kind::Corrupt, "group_corrupt"),
-        };
-        Self::new(kind, code, error)
-    }
 }
 
 /// A validated plan with its canonical text and digest.
@@ -636,7 +612,7 @@ pub(super) fn apply(ctx: &Ctx<'_>, request: ApplyRequest) -> Result<PlanApplicat
         let record = tx
             .groups()
             .get(&id)?
-            .ok_or_else(|| Failure::NotFound(id.to_string()))?;
+            .ok_or_else(|| Failure::GroupNotFound(id.to_string()))?;
         check_revision(request.revision, record.revision)?;
         check_assignable(&record, AssignableKind::Staffing)?;
         let group = tx.group(&id)?;
@@ -915,7 +891,7 @@ fn resume(
     let recorded = tx
         .groups()
         .opening_attempt(attempt)?
-        .ok_or_else(|| Failure::NotFound(attempt.to_string()))?;
+        .ok_or_else(|| Failure::GroupNotFound(attempt.to_string()))?;
     let same_identity = match identity {
         GroupIdentityRequest::Scribe(id) => {
             recorded.id_origin == GroupIdOrigin::Scribe && recorded.group_id == *id
@@ -1429,7 +1405,7 @@ pub(super) fn existing_group(env: &crate::Env, id: &GroupId) -> Result<HomeStore
         )
         .into());
     }
-    Err(Failure::NotFound(id.to_string()).into())
+    Err(Failure::GroupNotFound(id.to_string()).into())
 }
 
 pub(super) fn group_id(raw: &str) -> Result<GroupId, Error> {

@@ -21,7 +21,8 @@ mod unit;
 use cw_base::Kind;
 use formation_store::contract::roster::{GENERAL, PlatoonPlan, Rank};
 use formation_store::contract::{
-    GroupLifecycle, GroupPlanRecord, GroupRecord, GroupSeatState, RequestState,
+    GroupLifecycle, GroupPlanRecord, GroupRecord, GroupSeatState, MAX_IDENTIFIER_LEN, RequestState,
+    bounded_identifier,
 };
 use formation_store::{GroupId, GroupTx, RosterSeat, SessionId};
 use std::collections::{BTreeSet, HashSet};
@@ -239,20 +240,26 @@ enum AssignableKind {
     Staffing,
 }
 
-/// Refusals shared by the seat, unit and staffing commands.
+/// Refusals shared by roster commands.
 #[derive(Debug, thiserror::Error)]
-enum GuardFailure {
+enum Failure {
     #[error("{1}")]
     Usage(&'static str, String),
     #[error("{1}")]
     Refused(&'static str, String),
+    #[error("group `{0}` not found")]
+    GroupNotFound(String),
+    #[error("group `{0}` has an unreadable staffing plan: {1}")]
+    CorruptPlan(String, String),
 }
 
-impl From<GuardFailure> for cw_base::Error {
-    fn from(error: GuardFailure) -> Self {
+impl From<Failure> for cw_base::Error {
+    fn from(error: Failure) -> Self {
         let (kind, code) = match &error {
-            GuardFailure::Usage(code, _) => (Kind::Usage, *code),
-            GuardFailure::Refused(code, _) => (Kind::Refused, *code),
+            Failure::Usage(code, _) => (Kind::Usage, *code),
+            Failure::Refused(code, _) => (Kind::Refused, *code),
+            Failure::GroupNotFound(_) => (Kind::NotFound, "group_not_found"),
+            Failure::CorruptPlan(..) => (Kind::Corrupt, "group_corrupt"),
         };
         Self::new(kind, code, error)
     }
@@ -499,11 +506,9 @@ pub(crate) fn view_snapshot(
 
 fn check_not_closed(record: &GroupRecord) -> Result<(), cw_base::Error> {
     if matches!(record.lifecycle, GroupLifecycle::Closed(_)) {
-        return Err(GuardFailure::Refused(
-            "group_state",
-            format!("group `{}` is closed", record.id),
-        )
-        .into());
+        return Err(
+            Failure::Refused("group_state", format!("group `{}` is closed", record.id)).into(),
+        );
     }
     Ok(())
 }
@@ -528,7 +533,7 @@ fn check_assignable(record: &GroupRecord, kind: AssignableKind) -> Result<(), cw
         }
         (GroupLifecycle::Closed(_), AssignableKind::Staffing) => format!("group {id} is closed"),
     };
-    Err(GuardFailure::Refused("group_state", message).into())
+    Err(Failure::Refused("group_state", message).into())
 }
 
 /// Authorize structural writes to a group's membership or units.
@@ -547,7 +552,7 @@ fn authorize_structural(
         return Ok(GENERAL.to_owned());
     };
     let Some(bound) = route(session)? else {
-        return Err(GuardFailure::Refused(
+        return Err(Failure::Refused(
             "unauthorized_session",
             "session is not bound to an active seat".to_owned(),
         )
@@ -560,7 +565,7 @@ fn authorize_structural(
     if is_colonel {
         return Ok(bound.name);
     }
-    Err(GuardFailure::Refused(
+    Err(Failure::Refused(
         "colonel_required",
         format!(
             "this session holds seat `{}` in group `{}`; {rule} in group `{group_id}`",
@@ -681,18 +686,37 @@ fn retired_among_tx<'a>(
 /// `reserved` completes the refusal of a unit kind name used as a unit ID.
 fn validate_unit_id(unit: &str, reserved: &str) -> Result<(), cw_base::Error> {
     if catalog::is_reserved_id(unit) {
-        return Err(GuardFailure::Usage(
+        return Err(Failure::Usage(
             "reserved_id",
             format!("unit ID `{unit}` is reserved {reserved}"),
         )
         .into());
     }
-    if !formation_store::contract::bounded_identifier(unit) {
-        return Err(GuardFailure::Usage(
+    validate_identifier(unit, "unit ID")
+}
+
+/// `example` is the stable instance ID suggested in place of a reserved one.
+fn validate_seat_id(seat: &str, example: &str) -> Result<(), cw_base::Error> {
+    if seat == Rank::Private.as_str() {
+        return Err(private_no_seat().into());
+    }
+    if catalog::is_reserved_id(seat) || Rank::from_wire(seat).is_some() {
+        return Err(Failure::Usage(
+            "reserved_id",
+            format!("seat ID `{seat}` is reserved; use a stable instance ID such as `{example}`"),
+        )
+        .into());
+    }
+    validate_identifier(seat, "seat ID")
+}
+
+fn validate_identifier(value: &str, subject: &str) -> Result<(), cw_base::Error> {
+    if !bounded_identifier(value) {
+        return Err(Failure::Usage(
             "invalid_identifier",
             format!(
-                "invalid unit ID {unit:?} (use 1-{} ASCII letters, digits, hyphens or underscores)",
-                formation_store::contract::MAX_IDENTIFIER_LEN
+                "invalid {subject} {value:?} (use 1-{MAX_IDENTIFIER_LEN} ASCII letters, digits, \
+                 hyphens or underscores)"
             ),
         )
         .into());
@@ -700,34 +724,12 @@ fn validate_unit_id(unit: &str, reserved: &str) -> Result<(), cw_base::Error> {
     Ok(())
 }
 
-/// `example` is the stable instance ID suggested in place of a reserved one.
-fn validate_seat_id(seat: &str, example: &str) -> Result<(), cw_base::Error> {
-    if seat == Rank::Private.as_str() {
-        return Err(GuardFailure::Refused(
-            "private_no_seat",
-            "private subagents hold no Formation seat, mailbox, grant or independent assignment"
-                .to_owned(),
-        )
-        .into());
-    }
-    if catalog::is_reserved_id(seat) || Rank::from_wire(seat).is_some() {
-        return Err(GuardFailure::Usage(
-            "reserved_id",
-            format!("seat ID `{seat}` is reserved; use a stable instance ID such as `{example}`"),
-        )
-        .into());
-    }
-    if !formation_store::contract::bounded_identifier(seat) {
-        return Err(GuardFailure::Usage(
-            "invalid_identifier",
-            format!(
-                "invalid seat ID {seat:?} (use 1-{} ASCII letters, digits, hyphens or underscores)",
-                formation_store::contract::MAX_IDENTIFIER_LEN
-            ),
-        )
-        .into());
-    }
-    Ok(())
+fn private_no_seat() -> Failure {
+    Failure::Refused(
+        "private_no_seat",
+        "private subagents hold no Formation seat, mailbox, grant or independent assignment"
+            .to_owned(),
+    )
 }
 
 fn validate_optional_text(value: Option<&str>, field: &str) -> Result<(), cw_base::Error> {
@@ -735,7 +737,7 @@ fn validate_optional_text(value: Option<&str>, field: &str) -> Result<(), cw_bas
         return Ok(());
     };
     if value.trim().is_empty() || value.chars().any(char::is_control) {
-        return Err(GuardFailure::Usage(
+        return Err(Failure::Usage(
             "invalid_text",
             format!("field `{field}` must be non-empty single-line text"),
         )
