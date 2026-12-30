@@ -516,3 +516,84 @@ fn module_boundaries() {
         "contracts must not",
     );
 }
+
+#[test]
+fn intermediate_aliases() {
+    let file = &format!("{CORE}x.rs");
+    check(
+        file,
+        "mod m { pub(super) use std as s; } type T = m::s::net::TcpStream;",
+        NETWORK,
+    );
+    check(
+        file,
+        "mod m { pub(super) use std as s; } type T = m::s::fmt::Error;",
+        "",
+    );
+    check(
+        file,
+        "mod m { pub(super) use super::m as s; } type T = m::s::net::TcpStream;",
+        "",
+    );
+    let roster = &format!("{CORE}app/roster/mod.rs");
+    check(
+        roster,
+        "mod m { pub(super) use crate::app as a; } type T = m::a::grant::Token;",
+        "roster must not import grant",
+    );
+    check(
+        roster,
+        "mod m { pub(super) use crate::app as a; } type T = m::a::rank::Token;",
+        "",
+    );
+    let repository = &format!("{STORE}repository/card.rs");
+    check(
+        repository,
+        &format!("mod m {{ pub(super) use {SQLITE} as s; }} type T = m::s::Row;"),
+        "kit re-export",
+    );
+    check(
+        repository,
+        &format!("mod m {{ pub(super) use {KIT}::{SQLITE} as s; }} type T = m::s::Row;"),
+        "",
+    );
+    check(
+        repository,
+        &format!("mod m {{ pub(super) use {KIT} as k; }} pub use m::k::{SQLITE}::Row;"),
+        "must not re-export",
+    );
+}
+
+#[test]
+fn shared_name_bindings() {
+    let file = &format!("{CORE}x.rs");
+    for source in [
+        "use std as s; use core::mem::drop as s; type T = s::net::TcpStream;",
+        "use core::mem::drop as s; use std as s; type T = s::net::TcpStream;",
+    ] {
+        check(file, source, NETWORK);
+    }
+    for source in [
+        "use std as s; use core::mem::drop as s; type T = s::fmt::Error;",
+        "use core::mem::drop as s; use std as s; type T = s::fmt::Error;",
+    ] {
+        check(file, source, "");
+    }
+}
+
+#[test]
+fn macro_extern_crate() {
+    let repository = &format!("{STORE}repository/card.rs");
+    check(
+        repository,
+        &format!("emit!(extern crate {SQLITE};);"),
+        "kit re-export",
+    );
+    check(
+        repository,
+        &format!("emit!(extern crate {SQLITE} as db;);"),
+        "kit re-export",
+    );
+    check(repository, "emit!(extern crate std;);", "");
+    check(repository, "emit!(extern crate std as standard;);", "");
+}
