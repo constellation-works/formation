@@ -94,7 +94,7 @@ and must not import the hook app directly.
 
 ### Internal boundaries
 
-[The dependency gate](../../scripts/check-dependency-direction.sh) and `clippy.toml` enforce these boundaries inside `formation-core`:
+[The Rust dependency test](../../crates/formation/tests/dependency_direction.rs) checks runtime direction, the application import order, store access, imports in pure rules and direct calls to `Runtime::start`. [The shell script](../../scripts/check-dependency-direction.sh) checks crate edges, layout, forwarding to `runtime::exec` and forbidden type names. Clippy enforces the environment and file boundaries.
 
 | Boundary | Rule |
 | --- | --- |

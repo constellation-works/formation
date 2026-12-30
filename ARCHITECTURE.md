@@ -11,7 +11,9 @@ This page maps Formation's three crate layers, their dependency boundaries and t
 
 Formation follows the app layout in the [Constellation Rust CLI template](https://github.com/constellation-works/rust-cli-template/tree/e67dfde) and pins its shared kit crates (`cw-*`) to the exact versions declared in the workspace manifest, `Cargo.toml`. Read the [architecture overview](docs/architecture/README.md) for the end-to-end message flow, and the component pages below for each crate's module map (STD-09 §R21, §R23).
 
-[The dependency gate](scripts/check-dependency-direction.sh) checks the workspace and kit crate edges and selected internal module boundaries below. [The architecture-map gate](scripts/check-architecture-map.sh) verifies each component page's unit map and `//!` import sentences against the source (STD-02 §R43).
+`make structure` runs two dependency checks. [The shell script](scripts/check-dependency-direction.sh) checks Cargo edges, layout, schema ownership and naming rules. [The Rust test](crates/formation/tests/dependency_direction.rs) uses `syn` to check module imports, application order and paths such as `std::net`, including paths written in macro arguments.
+
+[The architecture-map gate](scripts/check-architecture-map.sh) verifies each component page's unit map and `//!` import sentences against the source (STD-02 §R43).
 
 ## Layering rules
 

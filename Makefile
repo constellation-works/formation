@@ -41,12 +41,12 @@ endef
 help:
 	@echo "formation make targets"
 	@echo ""
-	@echo "  make ci-fast          Iteration gate, no compile: fmt, structure, docs and standards (handoff needs make ci)"
+	@echo "  make ci-fast          Format, structure (builds the import check), docs and standards"
 	@echo "  make ci-lint          clippy -D warnings (lib/bins + all-targets) + cargo-deny (skipped locally if not installed)"
 	@echo "  make test             All tests (nextest when installed, else cargo test) + doctests"
 	@echo "  make goldens          Compare --help and output goldens with the built binary"
 	@echo "  make goldens UPDATE=1 Regenerate goldens after an intended surface change"
-	@echo "  make structure        Source-only layering, guard and singular-name checks (STD-12 R1)"
+	@echo "  make structure        Layering, guard and singular-name checks (STD-12 R1)"
 	@echo "  make standards-check  Vendored standards and shared Rust layout checks (sh docs/standards/check.sh)"
 	@echo "  make feature-board    Regenerate the design feature board"
 	@echo "  make docs-index       Regenerate docs/INDEX.md from document summaries"
@@ -68,7 +68,7 @@ fmt:
 fmt-check:
 	$(CARGO) fmt --all -- --check
 
-# Source-only structure checks: dependency direction (STD-02 R1-R6), unit-test
+# Structure checks: dependency direction (STD-02 R1-R6), unit-test
 # module reachability (STD-02 R19), terminal/stream ownership (STD-01 R17),
 # and singular Rust names (STD-12 R1). Repository Rust layout runs once via
 # standards-check (sh docs/standards/check.sh).
@@ -85,10 +85,7 @@ structure:
 	bash scripts/test-release.sh
 	./scripts/check-architecture-map.sh
 	./scripts/check-dependency-direction.sh
-# Linux exercises every import fixture. Both runners check the actual tree.
-ifneq ($(GITHUB_ACTIONS)-$(RUNNER_OS),true-macOS)
-	bash scripts/test-check-dependency-direction.sh
-endif
+	$(CARGO) test -p $(BINARY) --test dependency_direction $(LOCKED)
 	./scripts/check-test-modules.sh
 	./scripts/check-test-processes.sh
 	bash scripts/test-check-test-processes.sh
@@ -201,9 +198,6 @@ standards-check:
 		echo "         from the repository root: canon fetch && canon sync" >&2; \
 	fi
 
-# Iteration gate for agents: no compile, and every parity check CI runs
-# that needs no build (STD-04 R12). Goldens need the binary, so they are
-# their own target. Handoff still needs `make ci` (see docs/development.md).
 docs-check:
 	python3 -B -I scripts/test-check-doc-frontmatter.py
 	python3 -B scripts/check-doc-frontmatter.py
