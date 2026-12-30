@@ -1,10 +1,11 @@
 //! Group-scoped filed seat cards.
 
 use cw_base::Error;
-use cw_sqlite::rusqlite::{Connection, OptionalExtension, params};
+use cw_sqlite::rusqlite::{Connection, params};
 
 use crate::contract::{CardLine, FiledCard, GroupId};
 use crate::error;
+use crate::repository::card::read_filed_card;
 
 /// Seat card records visible in one group's snapshot.
 pub struct GroupCardRead<'a> {
@@ -83,38 +84,12 @@ impl GroupCardMut<'_> {
 }
 
 fn get(conn: &Connection, group_id: &GroupId, seat: &str) -> Result<Option<FiledCard>, Error> {
-    let stamp = conn
-        .query_row(
-            "SELECT filed_at, filed_by FROM group_seat_card WHERE group_id = ?1 AND seat = ?2",
-            params![group_id.as_str(), seat],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()
-        .map_err(error::sql)?;
-    let Some((filed_at, filed_by)) = stamp else {
-        return Ok(None);
-    };
-    let mut query = conn
-        .prepare(
-            "SELECT position, label, text FROM group_seat_card_line
-              WHERE group_id = ?1 AND seat = ?2
-              ORDER BY position ASC",
-        )
-        .map_err(error::sql)?;
-    let lines = query
-        .query_map(params![group_id.as_str(), seat], |row| {
-            Ok(CardLine {
-                position: row.get(0)?,
-                label: row.get(1)?,
-                text: row.get(2)?,
-            })
-        })
-        .map_err(error::sql)?
-        .collect::<Result<_, _>>()
-        .map_err(error::sql)?;
-    Ok(Some(FiledCard {
-        filed_at,
-        filed_by,
-        lines,
-    }))
+    read_filed_card(
+        conn,
+        "SELECT filed_at, filed_by FROM group_seat_card WHERE group_id = ?1 AND seat = ?2",
+        "SELECT position, label, text FROM group_seat_card_line
+          WHERE group_id = ?1 AND seat = ?2
+          ORDER BY position ASC",
+        params![group_id.as_str(), seat],
+    )
 }
