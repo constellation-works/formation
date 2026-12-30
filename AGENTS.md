@@ -8,7 +8,7 @@ Keep the template architecture: the CLI maps arguments and outcomes, core apps o
 
 ## Rules
 
-- A roster check grants no routes. Qualify wake on the exact receiving host before exposing it as a capability.
+- A group check grants no routes. Qualify wake on the exact receiving host before exposing it as a capability.
 - Start with the [Formation overview](docs/design/platoon-command/1_overview.md) for ranks, units and the map of designs. Update the [shift-messaging design](docs/design/shift-messaging/2_design.md) once a proposed delivery capability is verified.
 - Never commit secrets: not in code, docs, records, commit messages or filenames.
 
