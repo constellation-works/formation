@@ -666,6 +666,29 @@ fn occupied_obligations(
     Ok(blockers)
 }
 
+fn retire_seat_tx(
+    group: &GroupTx<'_>,
+    seat: &str,
+    state: Option<GroupSeatState>,
+    at: i64,
+) -> Result<(GroupSeatState, bool), cw_base::Error> {
+    let (retired, session_released) = match state {
+        Some(state) => (
+            group.seats().retire(seat, state.generation, at)?,
+            state.session_id.is_some(),
+        ),
+        None => (group.seats().retire_planned(seat, at)?, false),
+    };
+    clear_retired_start_tx(group, seat)?;
+    Ok((retired, session_released))
+}
+
+fn clear_retired_start_tx(group: &GroupTx<'_>, seat: &str) -> Result<(), cw_base::Error> {
+    let seats = [seat.to_owned()];
+    group.drop_planned_starts(&seats)?;
+    group.invalidate_start_assignments(&seats)
+}
+
 fn retired_set_tx(group: &GroupTx<'_>) -> Result<BTreeSet<String>, cw_base::Error> {
     retired_among_tx(group, &group.seats().all_names()?)
 }

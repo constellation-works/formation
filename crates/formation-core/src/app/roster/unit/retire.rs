@@ -8,6 +8,7 @@ use super::{
     guard_start_in_flight, mode, occupied_obligations, retired_set_tx, rfc3339, runtime,
     seed_units_from_plan_tx, snapshot_units, validate_optional_text, validate_unit_id,
 };
+use crate::app::roster::{clear_retired_start_tx, retire_seat_tx};
 
 /// Permanently retire an active platoon or squad after confirming pickup and non-abandonment.
 pub(crate) fn retire(ctx: &Ctx<'_>, request: RetireUnitRequest) -> Result<UnitRetirement, Error> {
@@ -212,20 +213,14 @@ pub(crate) fn retire(ctx: &Ctx<'_>, request: RetireUnitRequest) -> Result<UnitRe
 
             if let Some(seat_name) = unit.commander_seat.as_deref() {
                 let state = group.seats().get(seat_name)?;
-                match state {
-                    Some(existing) if existing.retired_at.is_some() => {}
-                    Some(existing) => {
-                        if existing.session_id.is_some() {
-                            sessions_released += 1;
-                        }
-                        let _ = group.seats().retire(seat_name, existing.generation, at)?;
-                    }
-                    None => {
-                        let _ = group.seats().retire_planned(seat_name, at)?;
-                    }
+                if state.as_ref().is_some_and(|seat| seat.retired_at.is_some()) {
+                    // The seat transition already happened, but an older retirement may have
+                    // left its start assignment current.
+                    clear_retired_start_tx(&group, seat_name)?;
+                } else {
+                    let (_, released) = retire_seat_tx(&group, seat_name, state, at)?;
+                    sessions_released += usize::from(released);
                 }
-                group.drop_planned_starts(&[seat_name.to_owned()])?;
-                group.invalidate_start_assignments(&[seat_name.to_owned()])?;
                 retired_seat_ids.push(seat_name.to_owned());
             }
         }

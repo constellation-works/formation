@@ -27,8 +27,8 @@ use super::plan::ExpandedPlan;
 use super::staffing::start_action;
 use super::{
     AssignableKind, Failure, authorize_structural, check_assignable, check_not_closed,
-    expand_stored_plan, occupied_obligations, private_no_seat, retired_set_tx, validate_identifier,
-    validate_optional_text, validate_seat_id, validate_unit_id,
+    expand_stored_plan, occupied_obligations, private_no_seat, retire_seat_tx, retired_set_tx,
+    validate_identifier, validate_optional_text, validate_seat_id, validate_unit_id,
 };
 use crate::composition;
 use crate::runtime::{self, Ctx, held};
@@ -1068,14 +1068,8 @@ pub(super) fn retire(ctx: &Ctx<'_>, request: RetireSeatRequest) -> Result<SeatRe
             .units()?
             .remove(&target.name)
             .or_else(|| plan_unit_for_tx(&group, &target.name));
-        let session_released = current_state
-            .as_ref()
-            .is_some_and(|state| state.session_id.is_some());
-        let retired_state = match current_state {
-            Some(state) => group.seats().retire(&target.name, state.generation, at)?,
-            None => group.seats().retire_planned(&target.name, at)?,
-        };
-        group.drop_planned_starts(std::slice::from_ref(&target.name))?;
+        let (retired_state, session_released) =
+            retire_seat_tx(&group, &target.name, current_state, at)?;
 
         let reason_text = request.reason.as_deref().unwrap_or("roster retire");
         let affected = [target.name.clone()];

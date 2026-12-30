@@ -2575,6 +2575,27 @@ fn a_reserved_host_start_blocks_retirement_until_its_run_ends() {
     // The run is gone, so its leftover reservation no longer blocks retirement, and no later run
     // launches the retired seat.
     home.ok(&retire_seat, b"");
+    let late_confirmation = store
+        .write_group(&id, |tx| {
+            tx.confirm_start(&ConfirmSeatStart {
+                seat: "canon-lt",
+                token: "reserved",
+                session: &SessionId::try_new("late-canon-lt").unwrap(),
+                provider: "codex",
+                model: None,
+                effort: None,
+                headless: false,
+                at: 1_700_000_001,
+            })
+        })
+        .unwrap_err();
+    assert_eq!(late_confirmation.code(), "stale_seat_start");
+    assert!(
+        late_confirmation
+            .to_string()
+            .contains("the seat assignment changed after the host request"),
+        "{late_confirmation}"
+    );
     let report = home.start();
     assert_eq!(pickup(&report, "orbit-lt")["outcome"], "launched");
     assert!(home.requests("start", "canon-lt").is_empty());
