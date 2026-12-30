@@ -25,7 +25,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -137,30 +137,16 @@ def check_interrupted():
         raise SystemExit(128 + interrupted_by)
 
 
-class OwnedMake:
-    """A `make` child owned by this driver: bounded wait, group kill and
-    reap on every exit path (STD-03 section R17/R18)."""
+class OwnedGroup:
+    """Keep the process group anchored until its final sweep."""
 
-    def __init__(self, scratch, name, env, args, pass_fds=()):
+    def __init__(self, name, child):
         self.name = name
-        self.dir = scratch / name
-        self.dir.mkdir(parents=True, exist_ok=True)
-        self.log = self.dir / "log"
-        self.log.touch()
-        with (
-            (self.dir / "stdout").open("wb") as stdout,
-            (self.dir / "stderr").open("wb") as stderr,
-        ):
-            self.child = subprocess.Popen(
-                ["make", "-C", str(ROOT), *args],
-                env=env,
-                stdout=stdout,
-                stderr=stderr,
-                start_new_session=True,
-                pass_fds=pass_fds,
-            )
+        self.child = child
 
     def has_exited(self):
+        if self.child.returncode is not None:
+            return True
         # Keep the leader waitable so its PID anchors the group ID until
         # the final sweep. Popen.poll() would reap it.
         if hasattr(os, "waitid"):
@@ -169,7 +155,7 @@ class OwnedMake:
             ) is not None
 
         # macOS before Python 3.13 does not expose waitid.
-        with select.kqueue() as queue:
+        with closing(select.kqueue()) as queue:
             note = select.kevent(
                 self.child.pid,
                 filter=select.KQ_FILTER_PROC,
@@ -190,16 +176,40 @@ class OwnedMake:
                 return self.sweep_and_reap()
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                fail(f"{self.name}: make did not finish within {timeout:.0f}s")
+                fail(f"{self.name}: child did not finish within {timeout:.0f}s")
             time.sleep(min(POLL_SECONDS, remaining))
 
     def signal_group(self, number):
+        if self.child.returncode is not None:
+            return
         try:
             os.killpg(self.child.pid, number)
         except ProcessLookupError:
             pass
+        except PermissionError:
+            if sys.platform != "darwin" or not self.only_exited_leader():
+                raise
+
+    def only_exited_leader(self):
+        # Darwin can return EPERM for a group containing just the unreaped
+        # leader. Require a positive group listing as well as the exit event.
+        import ctypes
+
+        if not self.has_exited():
+            return False
+        proc = ctypes.CDLL("/usr/lib/libproc.dylib")
+        members = (ctypes.c_int * 2)()
+        # PROC_PGRP_ONLY from <sys/proc_info.h>. A second PID, an empty
+        # result or a failed query cannot establish that we are alone.
+        proc_pgrp_only = 2
+        size = proc.proc_listpids(
+            proc_pgrp_only, self.child.pid, members, ctypes.sizeof(members)
+        )
+        return size == ctypes.sizeof(ctypes.c_int) and members[0] == self.child.pid
 
     def group_exists(self):
+        if self.child.returncode is not None:
+            return False
         try:
             os.killpg(self.child.pid, 0)
         except ProcessLookupError:
@@ -219,12 +229,38 @@ class OwnedMake:
             self.sweep_and_reap()
 
     def sweep_and_reap(self):
+        if self.child.returncode is not None:
+            return self.child.returncode
         try:
             if self.group_exists():
                 self.signal_group(signal.SIGKILL)
         finally:
             status = self.child.wait(timeout=REAP_DEADLINE_SECONDS)
         return status
+
+
+class OwnedMake(OwnedGroup):
+    """A `make` child owned by this driver: bounded wait, group kill and
+    reap on every exit path (STD-03 section R17/R18)."""
+
+    def __init__(self, scratch, name, env, args, pass_fds=()):
+        self.dir = scratch / name
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self.log = self.dir / "log"
+        self.log.touch()
+        with (
+            (self.dir / "stdout").open("wb") as stdout,
+            (self.dir / "stderr").open("wb") as stderr,
+        ):
+            child = subprocess.Popen(
+                ["make", "-C", str(ROOT), *args],
+                env=env,
+                stdout=stdout,
+                stderr=stderr,
+                start_new_session=True,
+                pass_fds=pass_fds,
+            )
+        super().__init__(name, child)
 
     def stderr_text(self):
         return (self.dir / "stderr").read_text(encoding="utf-8", errors="replace")

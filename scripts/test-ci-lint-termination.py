@@ -11,9 +11,10 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 DRIVER = Path(__file__).with_name("test-ci-lint.py")
+DRIVER_CODE = runpy.run_path(str(DRIVER))
 GATED_RUN = "formation-test-ci-lint.*/ci-lint-serial"
 TIMEOUT = 5
 interrupted_by = None
@@ -88,7 +89,7 @@ class TerminationCases(unittest.TestCase):
 
     def wait_for_gate(self, driver):
         deadline = time.monotonic() + TIMEOUT
-        while time.monotonic() < deadline and driver.poll() is None:
+        while time.monotonic() < deadline and not driver.has_exited():
             self.check_interrupted()
             if any(self.scratch.glob(f"{GATED_RUN}/clippy-started")):
                 return
@@ -99,7 +100,7 @@ class TerminationCases(unittest.TestCase):
         reader, writer = os.pipe()
         try:
             try:
-                driver = subprocess.Popen(
+                child = subprocess.Popen(
                     [sys.executable, "-I", "-c", GATED_DRIVER, str(DRIVER), str(writer)],
                     env=self.env,
                     pass_fds=(writer,),
@@ -107,9 +108,10 @@ class TerminationCases(unittest.TestCase):
                 )
             finally:
                 os.close(writer)
+            driver = DRIVER_CODE["OwnedGroup"]("gated driver", child)
             try:
                 self.wait_for_gate(driver)
-                os.killpg(driver.pid, number)
+                driver.signal_group(number)
                 status = driver.wait(timeout=TIMEOUT)
                 stopped = reaches_eof(reader)
                 if number == signal.SIGTERM:
@@ -123,18 +125,13 @@ class TerminationCases(unittest.TestCase):
                     self.assertEqual(status, -signal.SIGKILL)
                     self.assertTrue(stopped, "make tree stayed gated after driver SIGKILL")
             finally:
-                if driver.returncode is None:
-                    os.killpg(driver.pid, signal.SIGTERM)
-                    try:
-                        driver.wait(timeout=TIMEOUT)
-                    except subprocess.TimeoutExpired:
-                        os.killpg(driver.pid, signal.SIGKILL)
-                        driver.wait(timeout=TIMEOUT)
-                # Release a leaked tree on the broken base so the test can
-                # return without leaving processes behind.
-                for release_dir in self.scratch.glob(GATED_RUN):
-                    (release_dir / "release-clippy").touch(exist_ok=True)
-                self.assertTrue(reaches_eof(reader), "could not drain the make tree")
+                try:
+                    driver.terminate()
+                finally:
+                    # Release an orphaned gate even if cleanup raised.
+                    for release_dir in self.scratch.glob(GATED_RUN):
+                        (release_dir / "release-clippy").touch(exist_ok=True)
+                    self.assertTrue(reaches_eof(reader), "could not drain the make tree")
         finally:
             os.close(reader)
 
@@ -144,8 +141,22 @@ class TerminationCases(unittest.TestCase):
     def test_sigkill_releases_gated_standin(self):
         self.check_driver_signal(signal.SIGKILL)
 
+    def test_clean_exit_cannot_signal_a_reused_group(self):
+        run = DRIVER_CODE["OwnedMake"](self.scratch, "clean", self.env, ["-v"])
+        try:
+            self.assertEqual(run.wait(timeout=TIMEOUT), 0)
+            with patch.object(os, "killpg") as send:
+                self.assertTrue(run.has_exited())
+                self.assertFalse(run.group_exists())
+                run.signal_group(signal.SIGTERM)
+                run.terminate()
+                self.assertEqual(run.sweep_and_reap(), 0)
+                send.assert_not_called()
+        finally:
+            run.terminate()
+
     def test_terminate_sweeps_surviving_descendant(self):
-        owned_make = runpy.run_path(str(DRIVER))["OwnedMake"]
+        owned_make = DRIVER_CODE["OwnedMake"]
         popen = subprocess.Popen
 
         def start_stubborn_make(_command, **kwargs):
@@ -159,8 +170,10 @@ class TerminationCases(unittest.TestCase):
             try:
                 self.assertTrue(select.select([stdout], [], [], TIMEOUT)[0])
                 self.assertEqual(os.read(stdout, 5), b"ready")
-                run.terminate()
-                self.assertEqual(run.child.returncode, -signal.SIGTERM)
+                with patch.object(run, "signal_group", wraps=run.signal_group) as send:
+                    run.terminate()
+                self.assertEqual(send.call_args_list, [call(signal.SIGTERM), call(signal.SIGKILL)])
+                self.assertIn(run.child.returncode, (-signal.SIGTERM, -signal.SIGKILL))
                 self.assertTrue(reaches_eof(stdout), "SIGTERM-resistant descendant survived")
             finally:
                 run.child.stdin.close()
