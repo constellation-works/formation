@@ -19,8 +19,10 @@ mod tests;
 mod unit;
 
 use cw_base::Kind;
-use formation_store::contract::roster::{GENERAL, Rank};
-use formation_store::contract::{GroupLifecycle, GroupRecord, GroupSeatState, RequestState};
+use formation_store::contract::roster::{GENERAL, PlatoonPlan, Rank};
+use formation_store::contract::{
+    GroupLifecycle, GroupPlanRecord, GroupRecord, GroupSeatState, RequestState,
+};
 use formation_store::{GroupId, GroupTx, RosterSeat, SessionId};
 use std::collections::{BTreeSet, HashSet};
 
@@ -407,6 +409,19 @@ pub fn exec<R>(
 fn check_plan(bytes: &[u8]) -> Result<ExpandedPlan, cw_base::Error> {
     let plan = plan::decode_plan(bytes).map_err(plan_error)?;
     plan::validate_plan(&plan).map_err(plan_error)
+}
+
+fn decode_stored_plan(stored: Option<GroupPlanRecord>) -> Result<Option<PlatoonPlan>, PlanError> {
+    stored
+        .map(|record| plan::decode_plan(record.plan.as_bytes()))
+        .transpose()
+}
+
+fn expand_stored_plan(stored: Option<GroupPlanRecord>) -> Result<Option<ExpandedPlan>, PlanError> {
+    decode_stored_plan(stored)?
+        .as_ref()
+        .map(plan::validate_plan)
+        .transpose()
 }
 
 fn plan_error(error: PlanError) -> cw_base::Error {

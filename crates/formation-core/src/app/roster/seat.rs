@@ -23,11 +23,12 @@ use super::brief::rule::OwnedEdit;
 use super::catalog;
 use super::group::GroupStatus;
 use super::legacy;
-use super::plan::{self, ExpandedPlan};
+use super::plan::ExpandedPlan;
 use super::staffing::start_action;
 use super::{
-    AssignableKind, authorize_structural, check_assignable, check_not_closed, occupied_obligations,
-    retired_set_tx, validate_optional_text, validate_seat_id, validate_unit_id,
+    AssignableKind, authorize_structural, check_assignable, check_not_closed, expand_stored_plan,
+    occupied_obligations, retired_set_tx, validate_optional_text, validate_seat_id,
+    validate_unit_id,
 };
 use crate::composition;
 use crate::runtime::{self, Ctx, held};
@@ -1929,15 +1930,11 @@ pub(super) fn guard_start_in_flight(
 }
 
 fn load_expanded_plan(group: &GroupSnapshot<'_>) -> Option<ExpandedPlan> {
-    let stored = group.plan().ok().flatten()?;
-    let decoded = plan::decode_plan(stored.plan.as_bytes()).ok()?;
-    plan::validate_plan(&decoded).ok()
+    expand_stored_plan(group.plan().ok()?).ok().flatten()
 }
 
 fn plan_unit_for_tx(group: &GroupTx<'_>, seat: &str) -> Option<String> {
-    let stored = group.plan().ok().flatten()?;
-    let decoded = plan::decode_plan(stored.plan.as_bytes()).ok()?;
-    let expanded = plan::validate_plan(&decoded).ok()?;
+    let expanded = expand_stored_plan(group.plan().ok()?).ok().flatten()?;
     expanded
         .seats
         .into_iter()

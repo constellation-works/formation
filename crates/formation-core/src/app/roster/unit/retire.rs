@@ -4,8 +4,8 @@ use super::{
     GroupChangeKind, GroupTx, GroupUnitRecord, GroupUpdate, HOME_GROUP, HashSet, Instant,
     PlatoonMode, PrivateStatus, RetireGroupUnit, RetireUnitRequest, RosterSeat, STRUCTURAL_RULE,
     UNIT_ID_RESERVED, UnitKind, UnitPickupRecord, UnitRetirement, authorize_structural, catalog,
-    check_not_closed, check_unit_kind, commit_plan_tx, composition, find_unit,
-    guard_start_in_flight, mode, occupied_obligations, plan, retired_set_tx, rfc3339, runtime,
+    check_not_closed, check_unit_kind, commit_plan_tx, composition, decode_unit_plan_tx, find_unit,
+    guard_start_in_flight, mode, occupied_obligations, retired_set_tx, rfc3339, runtime,
     seed_units_from_plan_tx, snapshot_units, validate_optional_text, validate_unit_id,
 };
 
@@ -484,15 +484,9 @@ fn remove_units_from_plan_tx(
     retired_ids: &[String],
     revision: u64,
 ) -> Result<(), Error> {
-    let Some(stored) = group.plan()? else {
+    let Some(mut plan) = decode_unit_plan_tx(group)? else {
         return Ok(());
     };
-    let mut plan = plan::decode_plan(stored.plan.as_bytes()).map_err(|error| {
-        Failure::Refused(
-            "group_corrupt",
-            format!("stored group plan is unreadable: {error}"),
-        )
-    })?;
     let removed: HashSet<&str> = retired_ids.iter().map(String::as_str).collect();
     plan.units
         .retain(|unit| !removed.contains(unit.id.as_str()));
