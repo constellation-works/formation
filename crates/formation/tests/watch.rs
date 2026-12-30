@@ -2537,18 +2537,21 @@ fn reader_survives_transient_store_io_error_and_resumes_delivering() {
     let _restore = RestoreMode(db.clone());
     std::fs::set_permissions(&db, std::fs::Permissions::from_mode(0o000)).unwrap();
 
-    // Confirm the reader actually hit a store I/O error and chose to retry instead of exiting.
-    reader.until(Duration::from_secs(10), || {
+    // The third warning follows 100ms + 200ms of fixture backoff.
+    // Unscaled retries would take at least 1s + 2s while the store is unavailable.
+    reader.until(Duration::from_secs(2), || {
         let log = std::fs::read_to_string(&err_log).ok()?;
-        log.contains("watch reader store error; retrying within lease")
+        (log.matches("watch reader store error; retrying within lease")
+            .count()
+            >= 3)
             .then_some(())
     });
 
-    // Clear the fault and signal the probe to emit an item once polling resumes.
+    // A pending empty result can commit after recovery and start another watch cooldown.
     std::fs::set_permissions(&db, std::fs::Permissions::from_mode(0o600)).unwrap();
     std::fs::write(&recovered, "").unwrap();
 
-    let inbox = reader.until(Duration::from_secs(20), || {
+    let inbox = reader.until(Duration::from_secs(5), || {
         let inbox = group.inbox("captain");
         (inbox["messages"].as_array().unwrap().len() == 1).then_some(inbox)
     });
