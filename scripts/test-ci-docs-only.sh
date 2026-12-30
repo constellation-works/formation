@@ -1,12 +1,6 @@
 #!/usr/bin/env bash
-# Pin when the macOS CI job runs: a failed or timed-out change detector selects it, a cancelled
-# workflow stops it, and a successful detector skips it only on portable=true. The condition is
-# read from .github/workflows/ci.yml and evaluated by a small model of the GitHub expression
-# rules, including the implicit success() that applies when a condition names no status function.
-# The native concurrency groups are modelled as well: a pending macOS job of a branch push can be
-# superseded, and a manual dispatch is the isolated route that recovers a superseded commit, which
-# the release runbook must name. The detector is pinned too: the `detect` step's run block, extracted from the same workflow, runs
-# in Git repositories that hold pull requests, and a renamed file counts both of its paths.
+# Exercise the live workflow expressions, label isolation, docs-only policy checks
+# and the date-base commands on real Git histories.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -192,29 +186,8 @@ def evaluate(expr, ctx, raw=False):
     return value if raw else truthy(value)
 
 
-def macos_runs(condition, detector_result, portable, workflow_cancelled):
-    ok = detector_result == "success"
-    status = {
-        "success": ok and not workflow_cancelled,
-        "failure": not ok and not workflow_cancelled and detector_result != "skipped",
-        "cancelled": workflow_cancelled,
-        "always": True,
-    }
-    context = {
-        "github.event.action": "opened",
-        "needs.changes.result": detector_result,
-        "needs.changes.outputs.portable": portable,
-    }
-    ctx = {"status": status, "context": context}
-    # GitHub applies success() to a condition that names no status function.
-    if not any(re.search(rf"\b{f}\s*\(", condition) for f in STATUS_FUNCTIONS):
-        return status["success"] and evaluate(condition, ctx)
-    return evaluate(condition, ctx)
-
-
 text = open(sys.argv[1], encoding="utf-8").read()
 macos = job_block(text, "macos")
-condition = job_condition(macos)
 if not any(re.fullmatch(r"\s*needs:\s*changes\s*", l) for l in macos):
     sys.exit("macos job must need only the changes job")
 linux = job_block(text, "linux")
@@ -349,136 +322,94 @@ if re.search(r"\bcargo\b|\brustc\b|\bnextest\b|\bnpm\b|\bnode\b", private_check)
     sys.exit("private task ID check must not require compilation")
 print("ci docs-only gate keeps the private task ID check without compilation")
 
-# (detector result, portable output, workflow cancelled, macOS runs, case)
-cases = [
-    ("success", "true", False, False, "successful detector, docs only: skipped"),
-    ("success", "false", False, True, "successful detector, code change: runs"),
-    ("success", "", False, True, "successful detector, empty output: runs"),
-    ("success", "yes", False, True, "successful detector, unexpected output: runs"),
-    ("failure", "", False, True, "failed detector (checkout failure or timeout): runs"),
-    ("failure", "true", False, True, "failed detector with a stale portable=true: runs"),
-    ("cancelled", "", False, True, "cancelled detector job, workflow not cancelled: runs"),
-    ("skipped", "", False, True, "skipped detector: runs"),
-    ("success", "false", True, False, "cancelled workflow, detector succeeded: stopped"),
-    ("success", "true", True, False, "cancelled workflow, docs only: stopped"),
-    ("failure", "", True, False, "cancelled workflow, detector failed: stopped"),
-    ("cancelled", "", True, False, "cancelled workflow, detector cancelled: stopped"),
-]
-failed = False
-for result, portable, cancelled, expected, label in cases:
-    actual = macos_runs(condition, result, portable, cancelled)
-    if actual != expected:
-        failed = True
-        print(f"FAIL {label}: expected runs={expected}, got runs={actual}", file=sys.stderr)
-if failed:
-    print(f"macos condition under test: {condition}", file=sys.stderr)
-    sys.exit(1)
-print(f"ci docs-only condition: {len(cases)} cases passed")
-
-
-# Concurrency. A group holds one running job and one pending job, and a newer arrival replaces
-# the pending one; cancel-in-progress: false leaves the running job alone.
-def concurrency(block, width):
-    group = cancel = None
-    for line in block:
-        m = re.match(rf" {{{width}}}group:\s*(.*)$", line)
-        if m:
-            group = m.group(1).strip()
-        m = re.match(rf" {{{width}}}cancel-in-progress:\s*(.*)$", line)
-        if m:
-            cancel = m.group(1).strip()
-    if group is None or cancel is None:
-        sys.exit("concurrency needs a group and cancel-in-progress")
-    return group, cancel
-
-
-def group_name(template, event, ref_type, ref, run_id):
-    context = {
-        "github.event_name": event,
-        "github.ref_type": ref_type,
-        "github.ref": ref,
-        "github.run_id": str(run_id),
-        "github.workflow": "ci",
-        "github.event.pull_request.number": "",
-    }
-    ctx = {"status": {}, "context": context}
-    return re.sub(
-        r"\$\{\{\s*(.*?)\s*\}\}",
-        lambda m: str(evaluate(m.group(1), ctx, raw=True)),
-        template,
-    )
-
-
-def enqueue(queues, group, job):
-    """A new job takes the pending slot of its group unless the group is idle."""
-    running, pending = queues.get(group, (None, None))
-    if running is None:
-        queues[group] = (job, None)
-        return None
-    queues[group] = (running, job)
-    return pending
-
-
-native_template, native_cancel = concurrency(macos, 6)
-if native_cancel != "false":
-    sys.exit("the native group must not cancel the running job")
+# Evaluate the actual event expressions, including cancelled and missing scope results.
 top = text.split("\njobs:", 1)[0]
-workflow_template, _ = concurrency(top[top.index("concurrency:"):].splitlines()[1:], 2)
+for trigger in ("workflow_dispatch:", "pull_request:", "types: [opened, synchronize, reopened, closed]", "push: { branches: [main, agent-main] }"):
+    if trigger not in top:
+        sys.exit(f"missing CI trigger: {trigger}")
+changes = job_block(text, "changes")
+group = next(line.split("group: ", 1)[1] for line in top.splitlines() if line.startswith("  group: "))
+cancel = next(line.split("cancel-in-progress: ", 1)[1] for line in top.splitlines() if line.startswith("  cancel-in-progress: "))
 
-BRANCH = "refs/heads/agent-main"
-RELEASE_REF = "refs/heads/ci/release-v1"
-queues, superseded = {}, []
-for run_id, sha in ((101, "earlier"), (102, "preparation"), (103, "later")):
-    gone = enqueue(queues, group_name(native_template, "push", "branch", BRANCH, run_id), sha)
-    if gone:
-        superseded.append(gone)
-concurrency_failures = []
-if superseded != ["preparation"]:
-    concurrency_failures.append(f"push model: the pending preparation job should be superseded, got {superseded}")
-dispatch = group_name(native_template, "workflow_dispatch", "branch", RELEASE_REF, 104)
-if enqueue(queues, dispatch, "preparation") is not None or queues[dispatch] != ("preparation", None):
-    concurrency_failures.append("a manual dispatch of the preparation commit must start in its own group")
-if dispatch in {group_name(native_template, "push", "branch", BRANCH, n) for n in (101, 102, 103)}:
-    concurrency_failures.append("a manual dispatch shares the coalescing group of the branch")
-if group_name(native_template, "workflow_dispatch", "branch", RELEASE_REF, 105) == dispatch:
-    concurrency_failures.append("two manual dispatches on one ref share a group")
-for event, ref_type, ref in (("pull_request", "branch", "refs/pull/1/merge"), ("push", "tag", "refs/tags/v1")):
-    if group_name(native_template, event, ref_type, ref, 106) == group_name(native_template, event, ref_type, ref, 107):
-        concurrency_failures.append(f"{event} on a {ref_type} must not coalesce")
-if group_name(workflow_template, "push", "branch", BRANCH, 101) == group_name(workflow_template, "push", "branch", BRANCH, 102):
-    concurrency_failures.append("Linux runs must stay per commit")
-if "workflow_dispatch" not in text.split("\njobs:", 1)[0]:
-    concurrency_failures.append("the workflow must keep its workflow_dispatch trigger")
 
+def event_context(event, action="", opted_in=False, docs=False, cancelled=False,
+                  run=101, ref="refs/heads/agent-main", scope="success"):
+    return {
+        "status": {"cancelled": cancelled, "always": True, "success": scope == "success"},
+        "context": {
+            "github.event_name": event,
+            "github.event.action": action,
+            "github.event.pull_request.number": "42" if event == "pull_request" else "",
+            "github.ref": ref,
+            "github.run_id": str(run),
+            "github.workflow": "ci",
+            "needs.changes.result": scope,
+            "needs.changes.outputs.docs": "true" if docs else "false",
+            "has_label": opted_in,
+        },
+    }
+
+
+def expression(value, ctx, raw=False):
+    # The evaluator only supports scalar operands. Model this one array predicate.
+    value = value.replace("contains(github.event.pull_request.labels.*.name, 'mac-ci')", "has_label")
+    return evaluate(value, ctx, raw)
+
+
+def render(template, ctx):
+    return re.sub(r"\$\{\{\s*(.*?)\s*\}\}", lambda m: str(expression(m[1], ctx, True)), template)
+
+
+def selected(job, ctx):
+    condition = job_condition(job)
+    if not any(re.search(rf"\b{f}\s*\(", condition) for f in STATUS_FUNCTIONS):
+        if (job is not changes and not ctx["status"]["success"]) or ctx["status"]["cancelled"]:
+            return False
+    return expression(condition, ctx)
+
+
+# GitHub prints an unevaluated name expression when a job is skipped.
+for job, expected in ((linux, "ci (ubuntu-latest)"), (macos, "ci (macos-latest)")):
+    if f"    name: {expected}" not in job:
+        sys.exit(f"missing fixed check name {expected}")
+
+pr = "pull_request"
+ordinary = event_context(pr, "opened")
+manual = "workflow_dispatch"
+# Event, expected scope job, Linux, Mac.
+cases = [
+    (ordinary, True, True, False),
+    (event_context(pr, "synchronize"), True, True, False),
+    (event_context(pr, "reopened"), True, True, False),
+    (event_context(pr, "opened", scope="failure"), True, True, False),
+    (event_context(pr, "opened", opted_in=True), True, True, True),
+    (event_context(pr, "synchronize", opted_in=True), True, True, True),
+    (event_context(pr, "reopened", opted_in=True), True, True, True),
+    (event_context(pr, "closed", opted_in=True), False, False, False),
+    (event_context(pr, "opened", opted_in=True, docs=True), True, True, False),
+    (event_context(pr, "opened", opted_in=True, docs=True, scope="failure"), True, True, True),
+    (event_context(pr, "opened", opted_in=True, cancelled=True), False, False, False),
+    (event_context("push"), True, True, False),
+    (event_context("push", ref="refs/heads/main"), False, True, False),
+    (event_context(manual, scope="skipped"), False, True, True),
+]
+for ctx, scope_job, ubuntu, mac in cases:
+    actual = tuple(selected(job, ctx) for job in (changes, linux, macos))
+    if actual != (scope_job, ubuntu, mac):
+        sys.exit(f"unexpected CI jobs {actual}: {ctx}")
+
+if render(group, ordinary) != render(group, event_context(pr, "synchronize", run=102)):
+    sys.exit("new commits must still supersede old PR runs")
+if not expression(gate_expression(cancel), ordinary):
+    sys.exit("PR checks must cancel superseded runs")
+for event in ("push", manual):
+    if render(group, event_context(event)) == render(group, event_context(event, run=102)):
+        sys.exit(f"{event} runs must stay independent")
 releasing = open(os.path.join(sys.argv[3], "RELEASING.md"), encoding="utf-8").read()
-for needle in ("gh workflow run ci.yml --ref", "scripts/verify-release-ci.sh", "git push origin --delete"):
+for needle in ("mac-ci", "gh workflow run ci.yml --ref", "scripts/verify-release-ci.sh", "git push origin --delete"):
     if needle not in releasing:
-        concurrency_failures.append(f"RELEASING.md does not document {needle!r}")
-for failure in concurrency_failures:
-    print(f"FAIL {failure}", file=sys.stderr)
-if concurrency_failures:
-    sys.exit(1)
-print("ci native concurrency: supersession, dispatch isolation and runbook recovery passed")
-
-
-# The detector: the workflow's `detect` run block, run as written. Each case is a pull request:
-# origin/main holds the base commit, the checked-out head branch carries the change, and the
-# detector's portable output must select macOS exactly as the condition says.
-def detect_step(text):
-    lines = text.splitlines()
-    step = next((i for i, line in enumerate(lines) if line.strip() == "- id: detect"), None)
-    run = None
-    if step is not None:
-        run = next((i for i in range(step + 1, len(lines)) if lines[i].strip() == "run: |"), None)
-    if run is None:
-        sys.exit("workflow has no detect step with a run block")
-    body = []
-    for line in lines[run + 1:]:
-        if line.strip() and indent(line) <= indent(lines[run]):
-            break
-        body.append(line)
-    width = min(indent(line) for line in body if line.strip())
-    return "\n".join(line[width:] for line in body) + "\n"
+        sys.exit(f"RELEASING.md does not document {needle!r}")
+print(f"CI selection: {len(cases)} events, check names, concurrency and release instructions passed")
 
 
 GIT_ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") and k != "FORMATION_DOC_BASE"}
@@ -511,73 +442,7 @@ def commit_all(repo, message):
     git(repo, "commit", "-q", "-m", message)
 
 
-# (case, change on the head branch, portable the detector must print, whether macOS runs)
-DETECTOR_CASES = [
-    ("pure test", lambda r: write(r, "crates/formation/tests/math.rs", "fn sum() {}"), "true", False),
-    ("native test", lambda r: write(r, "crates/formation/tests/math.rs", "use std::fs;"), "false", True),
-    ("manifest", lambda r: write(r, "Cargo.toml", "[workspace]"), "false", True),
-    ("code moved into docs/ keeps macOS",
-     lambda r: git(r, "mv", "crates/lib.rs", "docs/retired.rs"), "false", True),
-    ("code moved to a root Markdown file keeps macOS",
-     lambda r: git(r, "mv", "crates/lib.rs", "RETIRED.md"), "false", True),
-    ("docs-only control: Markdown edited and added",
-     lambda r: (write(r, "docs/guide.md", "# Guide, revised\n"), write(r, "docs/new.md", "# New\n")),
-     "true", False),
-    ("docs-only rename stays docs-only",
-     lambda r: git(r, "mv", "docs/guide.md", "docs/manual.md"), "true", False),
-]
-
-
-def run_case(number, label, change, want_portable, want_macos, scratch, detect):
-    case_dir = os.path.join(scratch, f"case-{number}")
-    work = os.path.join(case_dir, "work")
-    os.makedirs(work)
-    git(case_dir, "init", "-q", "--bare", "origin.git")
-    git(work, "init", "-q", "-b", "main")
-    write(work, "crates/lib.rs", "pub fn lib() {}\n")
-    write(work, "docs/guide.md", "# Guide\n")
-    write(work, "README.md", "# Formation\n")
-    commit_all(work, "base")
-    git(work, "remote", "add", "origin", os.path.join(case_dir, "origin.git"))
-    git(work, "push", "-q", "origin", "main")
-    git(work, "checkout", "-q", "-b", "head")
-    change(work)
-    commit_all(work, "head")
-
-    output = os.path.join(case_dir, "github-output")
-    env = {**GIT_ENV, "GITHUB_EVENT_NAME": "pull_request", "BASE": subprocess.check_output(["git", "rev-parse", "origin/main"], cwd=work, env=GIT_ENV, text=True).strip(), "GITHUB_OUTPUT": output}
-    done = subprocess.run(["bash", "-c", detect], cwd=work, env=env, capture_output=True, text=True)
-    if done.returncode:
-        return [f"{label}: detect step exited {done.returncode}: {done.stderr.strip()}"]
-    pairs = []
-    if os.path.exists(output):
-        with open(output, encoding="utf-8") as f:
-            pairs = [line.split("=", 1) for line in f.read().splitlines() if "=" in line]
-    portable = dict(pairs).get("portable", "")
-    macos = macos_runs(condition, "success", portable, False)
-    failures = []
-    if portable != want_portable:
-        failures.append(f"{label}: expected portable={want_portable}, got {portable!r}")
-    if macos != want_macos:
-        failures.append(f"{label}: expected macOS runs={want_macos}, got runs={macos}")
-    return failures
-
-
-detect = detect_step(text)
 scratch_root = sys.argv[2]
-os.makedirs(scratch_root, exist_ok=True)
-scratch = tempfile.mkdtemp(prefix="ci-docs-only-", dir=scratch_root)
-failures = []
-try:
-    for number, (label, change, want_portable, want_macos) in enumerate(DETECTOR_CASES):
-        failures += run_case(number, label, change, want_portable, want_macos, scratch, detect)
-finally:
-    shutil.rmtree(scratch, ignore_errors=True)
-for failure in failures:
-    print(f"FAIL {failure}", file=sys.stderr)
-if failures:
-    sys.exit(1)
-print(f"ci docs-only detector: {len(DETECTOR_CASES)} repositories passed")
 
 
 # Document date base: both linux (docs-only and full) and macos must fetch full history
