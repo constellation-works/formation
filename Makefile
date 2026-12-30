@@ -42,7 +42,7 @@ help:
 	@echo "formation make targets"
 	@echo ""
 	@echo "  make ci-fast          Iteration gate, no compile: fmt, structure, docs and standards (handoff needs make ci)"
-	@echo "  make ci-lint          clippy -D warnings + cargo-deny (skipped locally if not installed)"
+	@echo "  make ci-lint          clippy -D warnings (lib/bins + all-targets) + cargo-deny (skipped locally if not installed)"
 	@echo "  make test             All tests (nextest when installed, else cargo test) + doctests"
 	@echo "  make goldens          Compare --help and output goldens with the built binary"
 	@echo "  make goldens UPDATE=1 Regenerate goldens after an intended surface change"
@@ -97,7 +97,12 @@ endif
 	python3 -I scripts/check-source-style.py names
 	sh scripts/check-private-task-ids.sh
 
+# `--all-targets` unifies dev-dependencies, so formation-core compiles there
+# only with `fixture-clock` (enabled by the CLI's dev-dependencies); the
+# shipped `build`/`install`/release configuration has no such feature. Lint
+# `--lib --bins` first so the default configuration is checked too.
 clippy:
+	$(CARGO) clippy --workspace --lib --bins $(LOCKED) -- -D warnings
 	$(CARGO) clippy --workspace --all-targets $(LOCKED) -- -D warnings
 
 # Supply chain (STD-02 R23, STD-05 R23/R24): advisories, licenses, sources.
