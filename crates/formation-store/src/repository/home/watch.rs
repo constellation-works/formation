@@ -82,8 +82,15 @@ pub struct GroupWatch<'a> {
 impl GroupWatch<'_> {
     /// Fence old reads and retain probe history when reporting responsibility moves.
     pub fn transfer(&self, old: &str, new: &str, name: &str) -> Result<(), Error> {
+        let revision = next_revision(self.conn, self.group_id)?;
+        self.conn
+            .execute(
+                "UPDATE group_watch_set SET recipient = ?4, revision = ?5
+                  WHERE group_id = ?1 AND recipient = ?2 AND name = ?3",
+                params![self.group_id.as_str(), old, name, new, revision],
+            )
+            .map_err(error::sql)?;
         for statement in [
-            "UPDATE group_watch_set SET recipient=?4, revision=revision+1 WHERE group_id=?1 AND recipient=?2 AND name=?3",
             "UPDATE group_watch_handover SET seat=?4 WHERE group_id=?1 AND seat=?2 AND probe=?3",
             "UPDATE group_watch_failure SET seat=?4 WHERE group_id=?1 AND seat=?2 AND probe=?3",
         ] {
@@ -591,8 +598,12 @@ fn ensure_reader_row(conn: &Connection, group_id: &GroupId) -> Result<(), Error>
 
 fn next_revision(conn: &Connection, group_id: &GroupId) -> Result<i64, Error> {
     ensure_reader_row(conn, group_id)?;
+    // Older transfers could leave live revisions ahead of the group counter.
     conn.query_row(
-        "UPDATE group_watch_reader SET revision = revision + 1
+        "UPDATE group_watch_reader
+            SET revision = max(revision, coalesce((
+                SELECT max(revision) FROM group_watch_set WHERE group_id = ?1
+            ), revision)) + 1
           WHERE group_id = ?1
           RETURNING revision",
         [group_id.as_str()],
