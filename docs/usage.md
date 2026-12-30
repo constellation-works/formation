@@ -4,7 +4,7 @@ summary: How an operator runs a shift in practice — what to say to the colonel
 reader: an operator who has never run a Formation shift
 question: how do I run a shift in practice?
 created_date: 2026-11-24
-updated_date: 2026-12-29
+updated_date: 2026-12-30
 last_validated: 2026-12-20
 ---
 
@@ -622,9 +622,10 @@ House files use TOML or JSON. Version 1 is the legacy grants format: it holds st
 All versions reject positive grants and rank holders on custom classes with
 `standing_grant_removed`. Remove positive entries, change custom holders to
 `general` or `nobody`, and keep withholds. Use `formation grant add` only for
-explicit day grants. The former holder `admiral` still loads as `general` and
-prints a warning; a later release refuses it. Rank names are the current ones,
-and an entry for `chief`, `advisor` or another former rank is refused.
+explicit day grants. `house check` and `house load` refuse `holder = "admiral"`
+with `invalid_class`. Write `holder = "general"` for the operator or
+`holder = "nobody"` for a class with no default holder. Use current rank names
+for targets. An entry for `chief`, `advisor` or another former rank is refused.
 
 A small version 2 TOML catalog looks like this:
 

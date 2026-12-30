@@ -19,7 +19,6 @@ pub(crate) use page::Filter;
 
 /// Render an offline `formation house check` summary.
 pub(crate) fn house_check(checked: &CheckedHouse, mode: Mode) -> ExitCode {
-    warn_renamed_holders(&checked.renamed_holders);
     if mode == Mode::Json {
         return super::common::json::write_json(&checked_house_payload(checked));
     }
@@ -36,7 +35,6 @@ pub(crate) fn house_check(checked: &CheckedHouse, mode: Mode) -> ExitCode {
 
 /// Render `formation house load` JSON output and any seat-list size warnings.
 pub(crate) fn house_load(loaded: &Loaded) -> ExitCode {
-    warn_renamed_holders(&loaded.renamed_holders);
     if !loaded.warnings.is_empty() {
         let mut err = io::stderr().lock();
         for warning in &loaded.warnings {
@@ -51,18 +49,6 @@ pub(crate) fn house_load(loaded: &Loaded) -> ExitCode {
         }
     }
     super::common::json::write_json(&loaded_payload(loaded))
-}
-
-/// Say on stderr which classes still call the operator `admiral`.
-fn warn_renamed_holders(classes: &[String]) {
-    for class in classes {
-        let _ = writeln!(
-            io::stderr().lock(),
-            "warning: class {} names holder `admiral`, read as `general`; \
-             change it, as a later release refuses `admiral`",
-            cw_cli::escape(class)
-        );
-    }
 }
 
 /// Render `formation rule list` without `--seat`.

@@ -156,8 +156,6 @@ pub struct CheckedHouse {
     pub grants: usize,
     /// Standing rules the catalog holds.
     pub rules: usize,
-    /// Classes that name the operator by the former word `admiral`, read as `general`.
-    pub renamed_holders: Vec<String>,
 }
 
 /// One validated standing withhold, ready to store.
@@ -195,7 +193,6 @@ pub(super) struct HouseFile {
     pub(super) subjects: Vec<HouseSubject>,
     pub(super) entries: Vec<Entry>,
     pub(super) rules: Vec<RuleEntry>,
-    pub(super) renamed_holders: Vec<String>,
 }
 
 /// A decoded but not yet validated house catalog.
@@ -224,7 +221,7 @@ impl Decoded {
                 ),
             ));
         }
-        let (classes, renamed_holders) = classes(wire.classes)?;
+        let classes = classes(wire.classes)?;
         let subjects = subjects(wire.subjects)?;
         let known_classes = catalog::with_house(&classes);
         let entries = entries(wire.grants, &known_classes, roster)?;
@@ -235,7 +232,6 @@ impl Decoded {
             subjects,
             entries,
             rules,
-            renamed_holders,
         })
     }
 }
@@ -249,7 +245,6 @@ pub(super) fn check(bytes: &[u8]) -> Result<CheckedHouse, Error> {
         subjects: file.subjects.len(),
         grants: file.entries.len(),
         rules: file.rules.len(),
-        renamed_holders: file.renamed_holders,
     })
 }
 
@@ -302,9 +297,8 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Decoded, Error> {
     Ok(Decoded(doc))
 }
 
-/// The added classes by name, and the names of those that still call the operator `admiral`.
-fn classes(wire: Vec<WireClass>) -> Result<(Vec<HouseClass>, Vec<String>), Error> {
-    let mut renamed = Vec::new();
+/// The added classes sorted by name.
+fn classes(wire: Vec<WireClass>) -> Result<Vec<HouseClass>, Error> {
     let mut seen = BTreeSet::new();
     let mut classes = Vec::new();
     for class in wire {
@@ -325,10 +319,6 @@ fn classes(wire: Vec<WireClass>) -> Result<(Vec<HouseClass>, Vec<String>), Error
         }
         let holder = match class.holder.as_deref() {
             None | Some(GENERAL) => GENERAL,
-            Some(ADMIRAL) => {
-                renamed.push(class.name.clone());
-                GENERAL
-            }
             Some("nobody") => "nobody",
             Some(holder) if GroupVersion::Platoon.is_seated_rank(holder) => {
                 return Err(rule::refused(
@@ -360,8 +350,7 @@ fn classes(wire: Vec<WireClass>) -> Result<(Vec<HouseClass>, Vec<String>), Error
         });
     }
     classes.sort_by(|left, right| left.name.cmp(&right.name));
-    renamed.sort();
-    Ok((classes, renamed))
+    Ok(classes)
 }
 
 fn subjects(wire: Vec<WireSubject>) -> Result<Vec<HouseSubject>, Error> {
