@@ -192,9 +192,9 @@ dependencies = [
 
 [[package]]
 name = "cw-testkit"
-version = "0.1.0"
+version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "268b075a14658243c467508cb0ef8f09fb3e0c96421d1ec0327606050853e4af"
+checksum = "6636189f921c002702722c2f8885ce9792019a0110c7daeca038041bc5f098ff"
 dependencies = [
  "rustix",
  "tempfile",
