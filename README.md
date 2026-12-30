@@ -35,6 +35,8 @@ formation init
 
 Later, `formation update` updates a supported installation and refreshes the skill and hooks. See [updating](docs/usage.md#updating-formation) for its limits.
 
+To [remove Formation](docs/usage.md#removing-formation), preview with `formation uninstall` and run `formation uninstall --confirm` **before** `npm uninstall -g @orbit-tools/formation` or removing the standalone binary. Your groups, mail and duties stay on disk.
+
 <details>
 <summary>Install without npm</summary>
 

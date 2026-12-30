@@ -66,6 +66,7 @@ fn help_output() {
         ("help/root.txt", vec!["--help"]),
         ("help/init.txt", vec!["init", "--help"]),
         ("help/update.txt", vec!["update", "--help"]),
+        ("help/uninstall.txt", vec!["uninstall", "--help"]),
         ("help/status.txt", vec!["status", "--help"]),
         ("help/mail.txt", vec!["mail", "--help"]),
         ("help/mail-join.txt", vec!["mail", "join", "--help"]),
@@ -718,9 +719,10 @@ fn flat_help_reads_the_same_in_each_form() {
 /// `help help` invocation runs here, through the input-free bounded guard; the
 /// overlapping `--help` outputs are not launched again (STD-04 §R31).
 fn root_help_matches_subcommands(captures: &[(&str, String)]) {
-    const COMMANDS: [&str; 17] = [
+    const COMMANDS: [&str; 18] = [
         "init",
         "update",
+        "uninstall",
         "completions",
         "help",
         "group",
@@ -821,9 +823,23 @@ fn capture<'a>(captures: &'a [(&str, String)], name: &str) -> &'a str {
 /// Each shell's script names every top-level command, in the form that shell uses for one.
 #[test]
 fn completions_name_every_command_for_each_shell() {
-    const COMMANDS: [&str; 15] = [
-        "init", "update", "group", "status", "roster", "unit", "rank", "duty", "mail", "hook",
-        "watch", "grant", "house", "rule", "request",
+    const COMMANDS: [&str; 16] = [
+        "init",
+        "update",
+        "uninstall",
+        "group",
+        "status",
+        "roster",
+        "unit",
+        "rank",
+        "duty",
+        "mail",
+        "hook",
+        "watch",
+        "grant",
+        "house",
+        "rule",
+        "request",
     ];
     for shell in ["bash", "zsh", "fish"] {
         let result = run(&["completions", shell], &[]);

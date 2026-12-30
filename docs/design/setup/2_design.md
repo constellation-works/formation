@@ -2,7 +2,7 @@
 title: Formation — Setup design
 owner: claude
 created_date: 2026-12-05
-updated_date: 2026-12-21
+updated_date: 2026-12-30
 last_validated: 2026-12-13
 status: Draft
 feature: setup
@@ -17,7 +17,7 @@ related_artifacts: []
 
 # Formation — Setup design
 
-This covers `formation init` and `formation update` as built.
+This covers `formation init`, `formation update` and `formation uninstall` as built.
 
 ## Contents
 
@@ -60,6 +60,12 @@ Hook documents are merged as JSON. Per event, Formation's previous groups are re
 A refresh from an earlier release's recorded groups therefore leaves one Formation group per event, so each event starts one `formation hook` process, and a rewritten merged hook file keeps its existing mode (§2) — a changed receipt-owned whole file instead takes its payload mode, and an unchanged receipt-owned script whose mode differs from `0755` is rewritten to `0755` and reported `updated` (§2); a second run reports everything `unchanged`. Every shipped hook command is `formation hook --provider <client> --event <event>` with no `--group`: the hook reads the session ID from the client's input and finds the session's own binding ([decision](4_decisions.md#hooks-name-no-cli-contract)). `init` records only files and hook groups; it never binds a session or seat, and it installs no provider in place of one it skipped.
 
 `init` creates the Formation home when it is missing. Existing groups and seats are not read or changed. Under `init.lock`, `init` also creates the example `duty.toml` from the binary (the shipped `examples/duty.toml`) only when nothing exists at that path, with a no-replace publish, and reports it `created`. An existing file, edited, invalid, a link or anything else, is never replaced or recorded in `init.json`: it is reported `unchanged` when it equals the example and `preserved` otherwise. `formation update` converges through `init`, so it follows the same rule.
+
+### Removing integrations
+
+`formation uninstall` previews cleanup without creating a home or taking a write lock. With `--confirm` it rereads the receipt under `init.lock`. It checks the current profile's skill and plugin paths, including files from earlier payloads. It retires whole files by receipt digest and merges an empty set of wanted groups into each recorded shared hook document. Each exact group in the receipt accounts for one occurrence. The shared document keeps its mode and unrelated settings. Links and edits stay in place.
+
+Cleanup releases processed entries, including edits, so another run cannot claim them and `update` no longer refreshes a removed provider. Other profiles and hook files it could not parse stay on the receipt. If a later path fails, cleanup saves progress before returning the error. A missing receipt means no work. A malformed one stops cleanup. The command never opens a group, removes duties, runs a package manager or deletes the executable. See [Removing Formation](../../usage.md#removing-formation).
 
 ## 4. Coexisting with the plugins
 

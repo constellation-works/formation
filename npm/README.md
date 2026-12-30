@@ -54,6 +54,18 @@ A signed manifest without the requested tag, including the format through v0.5.0
 
 If `binaries/formation` is not its version's signed release binary, for example a binary from a release without a signed checksum list, `formation update` changes nothing and prints a command that verifies the signed checksum list with `openssl` and installs the target into `binaries/`.
 
+## Uninstall
+
+Remove the skill and hooks while the CLI is still installed. Review the preview before confirming.
+
+```sh
+formation uninstall
+formation uninstall --confirm
+npm uninstall -g @orbit-tools/formation
+```
+
+Only unchanged files and hook groups recorded by `formation init` are removed. Your edits, other settings, groups, mail and duties stay on disk. See [Removing Formation](https://github.com/constellation-works/formation/blob/HEAD/docs/usage.md#removing-formation) for profiles, missing receipts and standalone installs.
+
 ## If the postinstall does not run
 
 npm 12 and later block install scripts unless you approve them. The install still works without the script. The first `formation` command then downloads and verifies the binary the same way.

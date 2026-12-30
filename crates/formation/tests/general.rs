@@ -598,6 +598,7 @@ fn repeated_selectors_and_ambiguous_targets_are_refused_before_access() {
         // Non-group commands reject explicit `--group` before reading stdin or touching disk.
         vec!["--group", "trial", "init", "--json"],
         vec!["init", "--group", "trial", "--json"],
+        vec!["uninstall", "--confirm", "--group", "trial", "--json"],
         vec!["--group", "trial", "update", "--check", "--json"],
         vec!["--group", "trial", "completions", "bash"],
         vec!["completions", "bash", "--group", "trial"],

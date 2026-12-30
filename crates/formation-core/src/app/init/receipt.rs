@@ -48,15 +48,24 @@ impl Receipt {
                 },
                 None,
             )),
-            Entry::File { bytes, .. } => {
-                let receipt: Self = serde_json::from_slice(&bytes).map_err(|_| invalid(path))?;
-                if receipt.format != FORMAT {
-                    return Err(invalid(path));
-                }
-                Ok((receipt, Some(bytes)))
-            }
+            Entry::File { bytes, .. } => Ok((Self::decode(path, &bytes)?, Some(bytes))),
             Entry::Dir | Entry::Link | Entry::Other => Err(invalid(path)),
         }
+    }
+
+    /// Only an operator-owned receipt can authorize removal of client integrations.
+    pub(super) fn load_owned(path: &Path) -> Result<Option<Self>, Error> {
+        scaffold::read_owned(path, 4 * 1024 * 1024)?
+            .map(|bytes| Self::decode(path, &bytes))
+            .transpose()
+    }
+
+    fn decode(path: &Path, bytes: &[u8]) -> Result<Self, Error> {
+        let receipt: Self = serde_json::from_slice(bytes).map_err(|_| invalid(path))?;
+        if receipt.format != FORMAT {
+            return Err(invalid(path));
+        }
+        Ok(receipt)
     }
 
     /// The receipt as pretty JSON with a trailing newline.
@@ -84,7 +93,7 @@ fn invalid(path: &Path) -> Error {
         Kind::Config,
         "init_receipt",
         std::io::Error::other(format!(
-            "invalid formation init receipt {}; move it aside and rerun formation init",
+            "invalid formation init receipt {}. Restore a valid backup before retrying",
             path.display()
         )),
     )

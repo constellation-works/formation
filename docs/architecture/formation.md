@@ -37,7 +37,7 @@ output/
 
 ### Command handlers and host adapters
 
-`command/` defines the `Command` enum, `dispatch` routing, fifteen subcommand variants (`group` and `unit` routed through `command/roster/`) and the shared host adapters under `command/common/`.
+`command/` defines the `Command` enum, `dispatch` routing, sixteen subcommand variants (`group` and `unit` routed through `command/roster/`) and the shared host adapters under `command/common/`.
 
 | Subcommand | Role |
 | --- | --- |
@@ -54,6 +54,7 @@ output/
 | `rule` | List and inspect standing rules in a group |
 | `status` | Show a read-only overview of a group |
 | `unit` | Add, move, update and retire deployed units; list and show platoon-command **unit** kind definitions from the shared catalog, or deployed units with `list --deployed` |
+| `uninstall` | Preview or remove unchanged skills and hooks through `command/init.rs` |
 | `update` | Install a published release and refresh the skill and hooks |
 | `watch` | Manage timed probes and wait for new probe results |
 

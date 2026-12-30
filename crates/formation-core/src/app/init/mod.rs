@@ -1,6 +1,6 @@
 //! The `init` app: `formation init`, which scaffolds the binary's embedded Formation skill and
 //! provider hooks into each selected provider's user configuration and creates the Formation
-//! home.
+//! home. `formation uninstall` uses the receipt to undo those client integrations.
 //!
 //! It is idempotent and preserves what it does not own. A receipt in the Formation home
 //! (`init.json`) records a digest of every file it wrote and every hook group it added, so a
@@ -16,6 +16,7 @@ mod provider;
 mod receipt;
 #[cfg(test)]
 mod tests;
+pub mod uninstall;
 
 use cw_base::{Error, Kind};
 use formation_store::scaffold;
@@ -64,13 +65,17 @@ pub enum Status {
     Updated,
     /// Already as the payload has it.
     Unchanged,
-    /// Removed: an earlier `formation init` wrote it and this payload no longer ships it.
+    /// Preview of a whole file removal.
+    WouldRemove,
+    /// Preview of a hook or receipt update.
+    WouldUpdate,
+    /// Removed an unchanged file written by an earlier `formation init`.
     Removed,
     /// Left as it is: edited, unowned, a link or not a regular file.
     Preserved,
 }
 
-/// One path `formation init` handled.
+/// One path handled during setup or removal.
 #[derive(Debug, serde::Serialize)]
 pub struct Item {
     /// The absolute path.

@@ -1,5 +1,6 @@
-//! `formation init` output: the report as JSON, or a summary a person can scan.
+//! Installation and removal output: the report as JSON, or a summary a person can scan.
 
+use formation_core::app::init::uninstall::Report as UninstallReport;
 use formation_core::app::init::{Item, ProviderStatus, Report, Status};
 use std::io::{self, Write};
 use std::path::Path;
@@ -16,6 +17,31 @@ pub(crate) fn write(result: Result<Report, formation_core::Error>, mode: Mode) -
         Ok(report) => human(&report),
         Err(error) => super::common::error::refusal(&error, mode),
     }
+}
+
+pub(crate) fn uninstall(
+    result: Result<UninstallReport, formation_core::Error>,
+    mode: Mode,
+) -> ExitCode {
+    let report = match result {
+        Ok(report) => report,
+        Err(error) => return super::common::error::refusal(&error, mode),
+    };
+    if mode == Mode::Json {
+        return super::common::json::write_json(&serde_json::json!(report));
+    }
+    let mut out = io::stdout().lock();
+    let result = (|| -> io::Result<()> {
+        if report.preview {
+            writeln!(out, "Preview only. No changes made.")?;
+        }
+        items(&mut out, &report.items, None)?;
+        for step in &report.next {
+            writeln!(out, "{step}")?;
+        }
+        Ok(())
+    })();
+    super::common::stdout_result(result)
 }
 
 fn human(report: &Report) -> ExitCode {
@@ -56,7 +82,7 @@ fn human(report: &Report) -> ExitCode {
 /// skill directory that was written. `counts` totals the rest.
 fn items(out: &mut impl Write, items: &[Item], skill: Option<&Path>) -> io::Result<()> {
     let shown = |item: &&Item| match item.status {
-        Status::Preserved | Status::Removed => true,
+        Status::Preserved | Status::Removed | Status::WouldRemove | Status::WouldUpdate => true,
         Status::Unchanged => false,
         Status::Created | Status::Updated => {
             skill.is_none_or(|skill| !item.path.starts_with(skill))
@@ -66,7 +92,12 @@ fn items(out: &mut impl Write, items: &[Item], skill: Option<&Path>) -> io::Resu
         let raw = item.path.to_string_lossy();
         let path = cw_cli::escape(&raw);
         match &item.detail {
-            Some(detail) => writeln!(out, "  {:<9}  {path} ({detail})", status_name(item.status))?,
+            Some(detail) => writeln!(
+                out,
+                "  {:<9}  {path} ({})",
+                status_name(item.status),
+                display_line(detail)
+            )?,
             None => writeln!(out, "  {:<9}  {path}", status_name(item.status))?,
         }
     }
@@ -101,6 +132,8 @@ fn status_name(status: Status) -> &'static str {
         Status::Updated => "updated",
         Status::Unchanged => "unchanged",
         Status::Removed => "removed",
+        Status::WouldRemove => "would remove",
+        Status::WouldUpdate => "would update",
         Status::Preserved => "preserved",
     }
 }

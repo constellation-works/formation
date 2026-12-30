@@ -46,7 +46,7 @@ pub(crate) use hook::{
     empty_object as hook_empty, hook_error, hook_json, hook_rewake, hook_trust, hook_usage,
     prompt as hook_prompt, stop as hook_stop,
 };
-pub(crate) use init::write as init;
+pub(crate) use init::{uninstall, write as init};
 pub(crate) use mail::{failure as mail_failure, result as mail_result, unnamed_join};
 pub(crate) use rank::result as rank_result;
 pub(crate) use request::write as request;

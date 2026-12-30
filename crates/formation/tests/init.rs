@@ -1,4 +1,4 @@
-//! `formation init` scaffolding exercised through the built CLI.
+//! Installation and removal of client integrations through the built CLI.
 #![expect(clippy::unwrap_used, reason = "fixture failures should panic")]
 #![expect(
     clippy::disallowed_methods,
@@ -104,6 +104,19 @@ fn init_at_home(root: &TempRoot, home: &Path, args: &[&str]) -> Value {
     serde_json::from_str(&text.replace(home.to_str().unwrap(), "<home>")).unwrap()
 }
 
+fn uninstall(root: &TempRoot, home: &Path, args: &[&str]) -> Value {
+    let output = SpawnedChild::spawn(
+        root.command(env!("CARGO_BIN_EXE_formation"))
+            .env("HOME", home)
+            .env("FORMATION_HOME", root.home().join(".formation"))
+            .args(["uninstall", "--json"])
+            .args(args),
+    )
+    .wait_within(Duration::from_secs(10));
+    assert!(output.status.success(), "{output:?}");
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
 /// Every file under `dir`, relative to it.
 fn files(dir: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
@@ -192,6 +205,39 @@ fn init_keeps_files_when_home_is_aliased() {
             assert_eq!(&std::fs::read(path).unwrap(), bytes);
         }
     }
+
+    // Preview through one spelling, then confirm through the other.
+    let receipt = home.join(".formation/init.json");
+    let before = std::fs::read(&receipt).unwrap();
+    let preview = uninstall(&root, &alias, &[]);
+    assert_eq!(preview["preview"], true);
+    assert_eq!(preview["changed"], false);
+    assert!(
+        preview["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["status"] == "would_remove")
+    );
+    assert_eq!(std::fs::read(&receipt).unwrap(), before);
+    for (dir, snapshot) in dirs.iter().zip(&snapshots) {
+        assert_eq!(files(dir).len(), snapshot.len());
+    }
+    for (path, bytes) in hooks.iter().zip(&hook_bytes) {
+        assert_eq!(&std::fs::read(path).unwrap(), bytes);
+    }
+    let applied = uninstall(&root, &home, &["--confirm"]);
+    assert_eq!(applied["preview"], false);
+    assert_eq!(applied["changed"], true);
+    for dir in &dirs {
+        assert!(!dir.exists(), "{dir:?}");
+    }
+    for path in &hooks {
+        assert_eq!(read_json(path), json!({"hooks": {}}));
+    }
+    assert_eq!(read_json(&receipt)["providers"], json!({}));
+    assert_eq!(uninstall(&root, &home, &["--confirm"])["changed"], false);
+    assert_eq!(init(&root, &[])["providers"][2]["status"], "installed");
 }
 
 /// A second provider profile shares the receipt but owns its own files.
@@ -250,6 +296,16 @@ fn init_keeps_other_profiles_and_retires_only_active_files() {
             .is_none()
     );
     assert!(first.join(skill).exists());
+
+    uninstall(&root, &second, &["--confirm"]);
+    assert!(!second.join(skill).exists());
+    assert_eq!(
+        read_json(&second.join(".claude/settings.json")),
+        json!({"hooks": {}})
+    );
+    assert!(first.join(skill).exists());
+    assert!(first.join(plugin).join("plugin.json").exists());
+    assert_eq!(read()["providers"], before["providers"]);
 }
 
 /// The binary alone installs the plugin's skill and hooks for every provider found, a rerun
@@ -335,6 +391,112 @@ fn init_scaffolds_each_provider_and_preserves_edits() {
         "<home>/.claude/skills/formation/references/seat.md"
     );
     assert_eq!(preserved[1]["path"], "<home>/.codex/hooks.json");
+}
+
+/// Uninstall must distinguish matching user content from items added by init.
+#[test]
+fn uninstall_preserves_edits_preexisting_groups_settings_and_mail() {
+    let group = support::hook::Group::new();
+    let home = group.root.home();
+    let settings = home.join(".claude/settings.json");
+    let skill = home.join(".claude/skills/formation");
+    for dir in [
+        ".claude",
+        ".claude/skills",
+        ".claude/skills/formation",
+        ".codex",
+    ] {
+        make_dir(&home.join(dir), 0o755);
+    }
+    let hooks = read_json(&Path::new(PLUGIN).join("hooks/claude.json"));
+    let original = json!({"model":"opus", "hooks":{"Stop":hooks["hooks"]["Stop"]}});
+    std::fs::write(&settings, original.to_string()).unwrap();
+    set_mode(&settings, 0o644);
+    let existing = skill.join("SKILL.md");
+    std::fs::copy(
+        Path::new(PLUGIN).join("skills/formation/SKILL.md"),
+        &existing,
+    )
+    .unwrap();
+    set_mode(&existing, 0o644);
+    let run = |args: &[&str]| -> Value {
+        let output =
+            SpawnedChild::spawn(group.command().env("HOME", &home).args(args).arg("--json"))
+                .wait_within(Duration::from_secs(10));
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    run(&["init"]);
+    let duty = group.root.path().join("duty.toml");
+    let duties = std::fs::read(&duty).unwrap();
+    let sent = group.send("saved", "Remember this.");
+    let edited = home.join(".agents/skills/formation/SKILL.md");
+    std::fs::write(&edited, "my notes").unwrap();
+    let linked = skill.join("references/start.md");
+    std::fs::remove_file(&linked).unwrap();
+    std::os::unix::fs::symlink(&edited, &linked).unwrap();
+    let codex = home.join(".codex/hooks.json");
+    let mut document = read_json(&codex);
+    document["hooks"]["Stop"][0]["hooks"][0]["timeout"] = json!(42);
+    // A second copy belongs to the user. The receipt accounts for only one.
+    let copy = document["hooks"]["UserPromptSubmit"][0].clone();
+    document["hooks"]["UserPromptSubmit"]
+        .as_array_mut()
+        .unwrap()
+        .push(copy.clone());
+    std::fs::write(&codex, document.to_string()).unwrap();
+    let applied = run(&["uninstall", "--confirm"]);
+    assert!(
+        applied["items"].as_array().unwrap().iter().any(|item| {
+            item["path"] == edited.to_str().unwrap() && item["status"] == "preserved"
+        })
+    );
+    assert_eq!(run(&["uninstall", "--confirm"])["changed"], false);
+    assert_eq!(std::fs::read_to_string(edited).unwrap(), "my notes");
+    assert!(linked.is_symlink());
+    assert!(existing.is_file());
+    assert!(!skill.join("scripts").exists());
+    assert_eq!(read_json(&settings), original);
+    assert_eq!(mode(&settings), 0o644);
+    assert_eq!(
+        read_json(&codex),
+        json!({"hooks":{"Stop":document["hooks"]["Stop"], "UserPromptSubmit":[copy]}})
+    );
+    assert_eq!(std::fs::read(duty).unwrap(), duties);
+    let inbox = group.mail("receiver", &["inbox"]);
+    assert_eq!(inbox["messages"][0]["receipt"], sent["receipt"]);
+}
+
+/// Matching bytes are not evidence of ownership.
+#[test]
+fn uninstall_requires_a_readable_receipt() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home();
+    let formation = home.join(".formation");
+    let skill = home.join(".claude/skills/formation");
+    make_dir(&skill, 0o755);
+    let file = skill.join("SKILL.md");
+    let settings = home.join(".claude/settings.json");
+    std::fs::copy(Path::new(PLUGIN).join("skills/formation/SKILL.md"), &file).unwrap();
+    std::fs::copy(Path::new(PLUGIN).join("hooks/claude.json"), &settings).unwrap();
+    let before = std::fs::read(&settings).unwrap();
+    assert_eq!(uninstall(&root, &home, &["--confirm"])["changed"], false);
+    assert!(!formation.exists());
+    make_dir(&formation, 0o700);
+    std::fs::write(formation.join("init.json"), "{").unwrap();
+    set_mode(&formation.join("init.json"), 0o600);
+    let output = SpawnedChild::spawn(
+        root.command(env!("CARGO_BIN_EXE_formation"))
+            .env("HOME", &home)
+            .env("FORMATION_HOME", &formation)
+            .args(["uninstall", "--confirm", "--json"]),
+    )
+    .wait_within(Duration::from_secs(10));
+    assert!(!output.status.success());
+    let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(error["code"], "init_receipt");
+    assert!(file.is_file());
+    assert_eq!(std::fs::read(&settings).unwrap(), before);
 }
 
 /// Installed Claude Code and Codex hooks treat a missing Formation binary as a silent success.

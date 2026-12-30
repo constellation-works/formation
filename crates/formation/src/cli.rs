@@ -9,7 +9,7 @@ use crate::command::Command;
 pub(crate) const ROOT: &[Group<'_>] = &[
     Group {
         heading: "Setup",
-        commands: &["init", "update", "completions", "help"],
+        commands: &["init", "update", "uninstall", "completions", "help"],
     },
     Group {
         heading: "Shift",
@@ -97,6 +97,7 @@ const SEATED: &str = "Group [default: $FORMATION_GROUP or session's]";
 const GROUP_HELP: &[(&[&str], Option<&str>)] = &[
     (&["init"], Some(REFUSED)),
     (&["update"], Some(REFUSED)),
+    (&["uninstall"], Some(REFUSED)),
     (&["completions"], Some(REFUSED)),
     (&["hook"], Some(REFUSED)),
     (&["rank"], Some(REFUSED)),
