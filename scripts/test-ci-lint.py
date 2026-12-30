@@ -363,7 +363,7 @@ class Fixture:
         # judge the ordering above.
         legacy = self.scratch / "legacy.mk"
         legacy.write_text(
-            f"include {ROOT / 'Makefile'}\n\n"
+            "include Makefile\n\n"
             ".PHONY: legacy-ci-lint\n"
             "legacy-ci-lint: clippy deny\n",
             encoding="utf-8",
