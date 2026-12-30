@@ -19,12 +19,13 @@ is involved.
 """
 
 import os
-import shutil
+import select
 import signal
 import subprocess
 import sys
 import tempfile
-import threading
+import time
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -33,6 +34,8 @@ ROOT = Path(__file__).resolve().parent.parent
 MAKE_DEADLINE_SECONDS = 60.0
 GATE_DEADLINE_SECONDS = 30.0
 RELEASE_DEADLINE_SECONDS = 30.0
+TERM_GRACE_SECONDS = 0.25
+REAP_DEADLINE_SECONDS = 5.0
 # How long the driver holds the first Clippy pass in the correct shape
 # while watching for the policy check to (incorrectly) start. The held
 # pass makes an early start impossible in the correct shape and certain
@@ -42,11 +45,12 @@ RELEASE_DEADLINE_SECONDS = 30.0
 # relying on this window alone.
 OBSERVE_SECONDS = 2.0
 POLL_SECONDS = 0.02
+interrupted_by = None
 
 STANDIN = r'''#!/usr/bin/env python3
 import os
+import select
 import sys
-import threading
 import time
 
 LOG = os.environ["FIXTURE_LOG"]
@@ -59,26 +63,23 @@ def record(line):
 
 
 def wait_for_release():
-    # Wait in-process for the driver's release file, with an explicit
-    # deadline and a liveness check on the parent that launched this
-    # pass. This process owns the wait; nothing forks per iteration.
+    # Only the driver holds the write end of this pipe. EOF reports even
+    # SIGKILL, regardless of whether the driver has been reaped.
+    driver = int(os.environ["FIXTURE_DRIVER_WATCH"])
     release = os.environ["FIXTURE_RELEASE"]
     parent = os.getppid()
     deadline = time.monotonic() + DEADLINE
-    pause = threading.Event()
     while not os.path.exists(release):
         if os.getppid() != parent:
             print("cargo stand-in: parent exited while gated", file=sys.stderr)
             return 2
-        try:
-            os.kill(parent, 0)
-        except OSError:
-            print("cargo stand-in: parent exited while gated", file=sys.stderr)
-            return 2
-        if time.monotonic() >= deadline:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
             print("cargo stand-in: release deadline exceeded", file=sys.stderr)
             return 2
-        pause.wait(0.02)
+        if select.select([driver], [], [], min(0.02, remaining))[0]:
+            print("cargo stand-in: driver exited while gated", file=sys.stderr)
+            return 2
     return 0
 
 
@@ -123,54 +124,143 @@ def fail(message):
     raise FixtureFailure(message)
 
 
-class OwnedMake:
+def record_interrupt(number, _frame):
+    # Defer unwinding to a polling point. A signal can arrive while a
+    # resource is being acquired or while its cleanup is in progress.
+    global interrupted_by
+    if interrupted_by is None:
+        interrupted_by = number
+
+
+def check_interrupted():
+    if interrupted_by is not None:
+        raise SystemExit(128 + interrupted_by)
+
+
+class OwnedGroup:
+    """Keep the process group anchored until its final sweep."""
+
+    def __init__(self, name, child):
+        self.name = name
+        self.child = child
+
+    def has_exited(self):
+        if self.child.returncode is not None:
+            return True
+        # Keep the leader waitable so its PID anchors the group ID until
+        # the final sweep. Popen.poll() would reap it.
+        if hasattr(os, "waitid"):
+            return os.waitid(
+                os.P_PID, self.child.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT
+            ) is not None
+
+        # macOS before Python 3.13 does not expose waitid.
+        with closing(select.kqueue()) as queue:
+            note = select.kevent(
+                self.child.pid,
+                filter=select.KQ_FILTER_PROC,
+                flags=select.KQ_EV_ADD,
+                fflags=select.KQ_NOTE_EXIT,
+            )
+            try:
+                queue.control([note], 0, 0)
+            except ProcessLookupError:
+                return True  # The owned, unreaped child has already exited.
+            return bool(queue.control(None, 1, 0))
+
+    def wait(self, timeout=MAKE_DEADLINE_SECONDS):
+        deadline = time.monotonic() + timeout
+        while True:
+            check_interrupted()
+            if self.has_exited():
+                return self.sweep_and_reap()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                fail(f"{self.name}: child did not finish within {timeout:.0f}s")
+            time.sleep(min(POLL_SECONDS, remaining))
+
+    def signal_group(self, number):
+        if self.child.returncode is not None:
+            return
+        try:
+            os.killpg(self.child.pid, number)
+        except ProcessLookupError:
+            pass
+        except PermissionError:
+            if sys.platform != "darwin" or not self.only_exited_leader():
+                raise
+
+    def only_exited_leader(self):
+        # Darwin can return EPERM for a group containing just the unreaped
+        # leader. Require a positive group listing as well as the exit event.
+        import ctypes
+
+        if not self.has_exited():
+            return False
+        proc = ctypes.CDLL("/usr/lib/libproc.dylib")
+        members = (ctypes.c_int * 2)()
+        # PROC_PGRP_ONLY from <sys/proc_info.h>. A second PID, an empty
+        # result or a failed query cannot establish that we are alone.
+        proc_pgrp_only = 2
+        size = proc.proc_listpids(
+            proc_pgrp_only, self.child.pid, members, ctypes.sizeof(members)
+        )
+        return size == ctypes.sizeof(ctypes.c_int) and members[0] == self.child.pid
+
+    def group_exists(self):
+        if self.child.returncode is not None:
+            return False
+        try:
+            os.killpg(self.child.pid, 0)
+        except ProcessLookupError:
+            return False
+        except OSError:
+            # An inconclusive probe is treated as a surviving group.
+            pass
+        return True
+
+    def terminate(self):
+        if self.child.returncode is not None:
+            return
+        try:
+            self.signal_group(signal.SIGTERM)
+            time.sleep(TERM_GRACE_SECONDS)
+        finally:
+            self.sweep_and_reap()
+
+    def sweep_and_reap(self):
+        if self.child.returncode is not None:
+            return self.child.returncode
+        try:
+            if self.group_exists():
+                self.signal_group(signal.SIGKILL)
+        finally:
+            status = self.child.wait(timeout=REAP_DEADLINE_SECONDS)
+        return status
+
+
+class OwnedMake(OwnedGroup):
     """A `make` child owned by this driver: bounded wait, group kill and
     reap on every exit path (STD-03 section R17/R18)."""
 
-    def __init__(self, scratch, name, env, args):
-        self.name = name
+    def __init__(self, scratch, name, env, args, pass_fds=()):
         self.dir = scratch / name
         self.dir.mkdir(parents=True, exist_ok=True)
         self.log = self.dir / "log"
         self.log.touch()
-        stdout = open(self.dir / "stdout", "wb")
-        stderr = open(self.dir / "stderr", "wb")
-        try:
-            self.child = subprocess.Popen(
+        with (
+            (self.dir / "stdout").open("wb") as stdout,
+            (self.dir / "stderr").open("wb") as stderr,
+        ):
+            child = subprocess.Popen(
                 ["make", "-C", str(ROOT), *args],
                 env=env,
                 stdout=stdout,
                 stderr=stderr,
                 start_new_session=True,
+                pass_fds=pass_fds,
             )
-        finally:
-            stdout.close()
-            stderr.close()
-
-    def poll(self):
-        return self.child.poll()
-
-    def wait(self, timeout=MAKE_DEADLINE_SECONDS):
-        try:
-            return self.child.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            self.terminate()
-            fail(f"{self.name}: make did not finish within {timeout:.0f}s")
-
-    def terminate(self):
-        if self.child.poll() is None:
-            try:
-                os.killpg(self.child.pid, signal.SIGTERM)
-            except OSError:
-                pass
-            try:
-                self.child.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                try:
-                    os.killpg(self.child.pid, signal.SIGKILL)
-                except OSError:
-                    pass
-        self.child.wait()
+        super().__init__(name, child)
 
     def stderr_text(self):
         return (self.dir / "stderr").read_text(encoding="utf-8", errors="replace")
@@ -178,42 +268,36 @@ class OwnedMake:
 
 def wait_for_file(path, run, deadline_seconds, what):
     """Wait in-process for `path`, checking the owned child's liveness."""
-    import time
-
     deadline = time.monotonic() + deadline_seconds
-    pause = threading.Event()
     while not path.exists():
-        if run.poll() is not None:
+        check_interrupted()
+        if run.has_exited():
             fail(
-                f"{run.name}: make exited {run.poll()} while waiting for {what}\n"
+                f"{run.name}: make exited {run.wait()} while waiting for {what}\n"
                 + run.stderr_text()
             )
         if time.monotonic() >= deadline:
-            run.terminate()
             fail(f"{run.name}: {what} did not appear within {deadline_seconds:.0f}s")
-        pause.wait(POLL_SECONDS)
+        time.sleep(POLL_SECONDS)
 
 
 def observe_for_file(path, run, seconds):
     """Watch for `path` for a bounded window; True when it appears."""
-    import time
-
     deadline = time.monotonic() + seconds
-    pause = threading.Event()
     while not path.exists():
-        if run.poll() is not None:
+        check_interrupted()
+        if run.has_exited():
             return path.exists()
         if time.monotonic() >= deadline:
             return False
-        pause.wait(POLL_SECONDS)
+        time.sleep(POLL_SECONDS)
     return True
 
 
 class Fixture:
-    def __init__(self):
-        self.scratch = Path(
-            tempfile.mkdtemp(prefix="formation-test-ci-lint.")
-        )
+    def __init__(self, scratch, driver_watch):
+        self.scratch = scratch
+        self.driver_watch = driver_watch
         self.bin = self.scratch / "bin"
         self.bin.mkdir()
         cargo = self.bin / "cargo"
@@ -238,9 +322,6 @@ class Fixture:
         self.empty_log = self.scratch / "empty.log"
         self.empty_log.touch()
 
-    def cleanup(self):
-        shutil.rmtree(self.scratch, ignore_errors=True)
-
     def env(self, run_dir, version_status, ci, gated):
         env = dict(os.environ)
         env.pop("MAKEFLAGS", None)
@@ -256,24 +337,29 @@ class Fixture:
         env["FIXTURE_RELEASE_DEADLINE_SECONDS"] = str(int(RELEASE_DEADLINE_SECONDS))
         return env
 
+    @contextmanager
     def start_make(self, name, version_status, ci, args, gated):
+        check_interrupted()
         run_dir = self.scratch / name
         run_dir.mkdir(parents=True, exist_ok=True)
         env = self.env(run_dir, version_status, ci, gated)
         make_args = [f"CARGO={self.bin / 'cargo'}", *args]
-        return OwnedMake(self.scratch, name, env, make_args)
+        pass_fds = ()
+        if gated:
+            env["FIXTURE_DRIVER_WATCH"] = str(self.driver_watch)
+            pass_fds = (self.driver_watch,)
+        run = OwnedMake(self.scratch, name, env, make_args, pass_fds)
+        try:
+            yield run
+        finally:
+            run.terminate()
 
     def run_make(self, name, version_status, ci, args):
-        run = self.start_make(name, version_status, ci, args, gated=False)
-        try:
+        with self.start_make(name, version_status, ci, args, gated=False) as run:
             return run, run.wait()
-        finally:
-            if run.poll() is None:
-                run.terminate()
 
     def run_make_gated(self, name, version_status, ci, args, expect_deny_while_held):
-        run = self.start_make(name, version_status, ci, args, gated=True)
-        try:
+        with self.start_make(name, version_status, ci, args, gated=True) as run:
             started = run.dir / "clippy-started"
             wait_for_file(started, run, GATE_DEADLINE_SECONDS, "the first Clippy pass")
             deny_started = run.dir / "deny-started"
@@ -289,15 +375,6 @@ class Fixture:
             (run.dir / "release-clippy").touch()
             status = run.wait()
             return run, status, deny_while_held
-        finally:
-            if run.poll() is None:
-                # Release the gated pass so the owned child can finish and
-                # be reaped instead of being left blocked on the gate.
-                (run.dir / "release-clippy").touch()
-                try:
-                    run.wait(timeout=10)
-                except Exception:
-                    run.terminate()
 
     def check_run(self, run, status, want, expected):
         if want == "ok" and status != 0:
@@ -390,18 +467,28 @@ class Fixture:
                 "cargo-deny during the first Clippy pass, so the ordering "
                 "check is inconclusive"
             )
-        print("ci-lint fixture: ok")
 
 
 def main():
-    fixture = Fixture()
+    previous = {}
     try:
-        fixture.main()
+        for number in (signal.SIGTERM, signal.SIGINT):
+            previous[number] = signal.signal(number, record_interrupt)
+        driver_watch, driver_owner = os.pipe()
+        try:
+            with tempfile.TemporaryDirectory(prefix="formation-test-ci-lint.") as scratch:
+                Fixture(Path(scratch), driver_watch).main()
+        finally:
+            os.close(driver_watch)
+            os.close(driver_owner)
     except FixtureFailure as error:
         print(f"ci-lint fixture: {error}", file=sys.stderr)
         return 1
     finally:
-        fixture.cleanup()
+        for number, handler in previous.items():
+            signal.signal(number, handler)
+    check_interrupted()
+    print("ci-lint fixture: ok")
     return 0
 
 
