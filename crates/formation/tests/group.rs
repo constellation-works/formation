@@ -553,6 +553,70 @@ fn explicitly_selected_retired_seat_is_refused_while_start_all_skips_it() {
 }
 
 #[test]
+fn retired_seat_is_retired_with_no_pending_start_in_group_staffing_output() {
+    let home = Home::new();
+    home.open("opening-1", PLAN);
+    let retired = home.ok(
+        &[
+            "roster",
+            "retire",
+            "canon-lt",
+            "--group",
+            "g-23",
+            "--confirm",
+            "--json",
+        ],
+        b"",
+    );
+    assert_eq!(retired["seat"], "canon-lt");
+    assert_eq!(retired["revision"], 2);
+
+    // Preview and confirm in JSON: retired, no action, not counted as pending.
+    for confirm in [false, true] {
+        let mut args = vec!["group", "apply", "g-23", "--revision", "2", "--json"];
+        if confirm {
+            args.push("--confirm");
+        }
+        let applied = home.ok(&args, PLAN);
+        assert_eq!(applied["agent_seats"], 8, "{applied}");
+        assert_eq!(applied["pending_starts"], 7, "{applied}");
+        let seat = seat_json(&applied, "canon-lt");
+        assert_eq!(seat["start"], "retired", "{seat}");
+        assert_eq!(seat["action"], Value::Null, "{seat}");
+    }
+
+    // Text preview shows the same start state and pending count.
+    let preview = home.run(&["group", "apply", "g-23", "--revision", "2"], PLAN);
+    assert!(preview.status.success(), "{preview:?}");
+    let preview = String::from_utf8(preview.stdout).unwrap();
+    assert!(preview.contains("retired"), "{preview}");
+    assert!(preview.contains("7 starts pending"), "{preview}");
+
+    // A resumed `group add` reports the same in JSON and text.
+    let resumed = home.open("opening-1", PLAN);
+    assert_eq!(resumed["outcome"], "resumed");
+    assert_eq!(resumed["pending_starts"], 7, "{resumed}");
+    let seat = seat_json(&resumed, "canon-lt");
+    assert_eq!(seat["start"], "retired", "{seat}");
+    assert_eq!(seat["action"], Value::Null, "{seat}");
+    let resumed_text = home.run(
+        &[
+            "group",
+            "add",
+            "--attempt",
+            "opening-1",
+            "--scribe-id",
+            "g-23",
+        ],
+        PLAN,
+    );
+    assert!(resumed_text.status.success(), "{resumed_text:?}");
+    let resumed_text = String::from_utf8(resumed_text.stdout).unwrap();
+    assert!(resumed_text.contains("retired"), "{resumed_text}");
+    assert!(resumed_text.contains("7 starts pending"), "{resumed_text}");
+}
+
+#[test]
 fn a_failed_first_read_creates_no_group_and_later_staffing_keeps_the_pinned_duties() {
     let home = Home::new();
     std::fs::remove_file(home.path().join("duty.toml")).unwrap();

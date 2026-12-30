@@ -1435,12 +1435,16 @@ pub(in crate::app) fn start_holds_seat(start: &SeatStart, state: Option<&GroupSe
     })
 }
 
-/// The start label a seat shows and the action it still owes, which is none once it has joined.
+/// The start label a seat shows and the action it still owes, which is none once it has joined
+/// or retired.
 pub(super) fn start_view(
     start: Option<&SeatStart>,
     state: Option<&GroupSeatState>,
     fresh_action: impl FnOnce() -> String,
 ) -> (&'static str, Option<String>) {
+    if state.is_some_and(|state| state.retired_at.is_some()) {
+        return ("retired", None);
+    }
     let joined = state.is_some_and(holds_session);
     let online = start.is_some_and(|start| {
         start.state == SeatStartState::Online && start_holds_seat(start, state)
