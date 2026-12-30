@@ -385,8 +385,8 @@ app_order_violations() {
       while (scope != "") {
         key = scope SUBSEP name
         if (key in bound) return key
-        if (scope !~ /\/m?[0-9]+$/) break
-        sub(/\/m?[0-9]+$/, "", scope)
+        # Blocks inherit bindings. An inline module (/mN) starts its own namespace.
+        if (!sub(/\/[0-9]+$/, "", scope)) break
       }
       return ""
     }
@@ -410,7 +410,10 @@ app_order_violations() {
       return key != "" ? app[key] : path == "app"
     }
     {
-      loc[NR] = $1; path[NR] = $3; alias[NR] = $4; line[NR] = $5; scope[NR] = $6
+      # Source text can contain tabs. Scope is always the last field.
+      loc[NR] = $1; path[NR] = $3; alias[NR] = $4; scope[NR] = $NF
+      line[NR] = $5
+      for (field = 6; field < NF; field++) line[NR] = line[NR] FS $field
       if ($2 == 2) next
       if (alias[NR] == "" && path[NR] !~ /\*$/) {
         name = path[NR]
@@ -418,7 +421,7 @@ app_order_violations() {
         sub(/^.*::/, "", name)
         alias[NR] = name
       }
-      if (alias[NR] != "" && alias[NR] != "_") bound[$6 SUBSEP alias[NR]] = 1
+      if (alias[NR] != "" && alias[NR] != "_") bound[scope[NR] SUBSEP alias[NR]] = 1
     }
     END {
       do {
