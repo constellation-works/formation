@@ -56,7 +56,7 @@ Install the two cargo tools with `cargo install cargo-nextest --locked` and `car
 | `structure` | Crate layering, source style and test hygiene. See the list below |
 | `standards-check` | The vendored standards in `docs/standards/` are unmodified and their checks pass, including shared Rust layout (STD-12 R12, R13, R16, R19, R21, R22, R26 and R27) via `sh docs/standards/check.sh` |
 | `docs-check` | Project document dates, the README, the shipped skill, the routing table, the usage refusal table (`scripts/check-usage-contracts.py`), the STD-09 prose ratchet, the feature board and the docs index |
-| `ci-lint` | Clippy with warnings denied, then the dependency policy in cargo-deny |
+| `ci-lint` | Clippy with warnings denied twice — first `--lib --bins` (the shipped configuration, without dev-dependency feature unification such as `formation-core`'s `fixture-clock`), then `--all-targets` — then the dependency policy in cargo-deny |
 | `test` | All unit and integration tests, including the CLI tests, and doctests |
 | `goldens` | Help and output match their stored copies |
 
