@@ -2,14 +2,14 @@
 
 use cw_base::Error;
 use formation_store::contract::{
-    GrantOrigin as Origin, GrantRecord, NewGrant, RevokeStatus, rfc3339,
+    GrantOrigin as Origin, GrantRecord, GrantTargetKind, NewGrant, RevokeStatus, rfc3339,
 };
 use formation_store::{GroupId, GroupTx, HomeStore, RosterSeat};
 use std::collections::HashSet;
 
 use super::guard::{
     Authority, own_authority, require_group_authority_tx, require_joined_caller_group_tx,
-    require_roster_group_tx,
+    require_roster_group_tx, retired_target,
 };
 use super::{ClassSpec, EffectiveSeat, GrantEffect, GrantView, Outcome, catalog, rule};
 use crate::app::roster::catalog::GroupVersion;
@@ -79,6 +79,14 @@ pub(super) fn record_grant_group(
         let source = rule::resolve_source_for(version, input.source, terminal)?;
         let limit = rule::validate_limit(input.limit)?;
         let (target_kind, target) = rule::resolve_holder_for(version, input.to, &roster)?;
+        if target_kind == GrantTargetKind::Seat
+            && tx
+                .seats()
+                .get(&target)?
+                .is_some_and(|seat| seat.retired_at.is_some())
+        {
+            return Err(retired_target(&target, group));
+        }
 
         let joined: HashSet<String> = tx.seats().all_active_names()?.into_iter().collect();
         let before_grants = tx.grants().active()?;

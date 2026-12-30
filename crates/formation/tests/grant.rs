@@ -3172,6 +3172,186 @@ fn a_staffed_seats_seat_wildcard_rows_appear_under_workspace_all_as_grant_check_
 }
 
 #[test]
+fn retired_seats_hold_no_grants_but_keep_their_history() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let group = "g-retirement";
+    ok_json(&root, &["init", "--provider", "claude", "--json"], &[]);
+    let mut open = root.command(env!("CARGO_BIN_EXE_formation"));
+    open.env("FORMATION_HOME", home(&root)).args([
+        "group",
+        "add",
+        "--attempt",
+        "open",
+        "--scribe-id",
+        group,
+        "--json",
+    ]);
+    let out = support::output_with_input(
+        &mut open,
+        root.path(),
+        include_bytes!("../../../examples/plan.json"),
+    );
+    assert!(out.status.success(), "{out:?}");
+    let colonel = [("CLAUDE_CODE_SESSION_ID", "sess-colonel")];
+    ok_json(
+        &root,
+        &["mail", "join", "0-colonel", "--group", group, "--json"],
+        &colonel,
+    );
+
+    let seats = ["canon-lt", "scribe-lt"];
+    for seat in seats {
+        let check = [
+            "grant", "check", "--seat", seat, "--class", "ship", "--group", group, "--json",
+        ];
+        assert_eq!(ok_json(&root, &check, &colonel)["allowed"], true, "{seat}");
+        colonel_grant(&root, group, "add", seat, "operator", "all");
+    }
+    colonel_grant(&root, group, "withhold", "canon-lt", "land", "canon");
+    let history = authority(&root, group, &["--history"]);
+    assert_eq!(history["grants"].as_array().unwrap().len(), 3);
+
+    ok_json(
+        &root,
+        &[
+            "roster",
+            "retire",
+            "canon-lt",
+            "--confirm",
+            "--group",
+            group,
+            "--json",
+        ],
+        &colonel,
+    );
+    let retired = ok_json(
+        &root,
+        &[
+            "unit",
+            "retire",
+            "platoon",
+            "scribe",
+            "--confirm",
+            "--claims",
+            "no pending claims",
+            "--evidence",
+            "handoff-complete",
+            "--worktree",
+            "none",
+            "--helper-results",
+            "none",
+            "--group",
+            group,
+            "--json",
+        ],
+        &colonel,
+    );
+    assert_eq!(retired["retired_seats"], json!(["scribe-lt"]));
+
+    for seat in seats {
+        let check = [
+            "grant", "check", "--seat", seat, "--class", "ship", "--group", group, "--json",
+        ];
+        let out = run_bin(&root, &check, &colonel);
+        assert_eq!(out.status.code(), Some(1), "{seat}: {out:?}");
+        let refusal: Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(refusal["code"], "seat_retired");
+        assert!(
+            refusal["error"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("seat `{seat}` is retired"))
+        );
+
+        let list = authority(&root, group, &["--seat", seat]);
+        assert_eq!(list["settles"], json!([]));
+        assert_eq!(list["withheld"], json!([]));
+        assert_eq!(
+            authority(&root, group, &["--seat", seat, "--class", "ship"])["groups"],
+            json!([])
+        );
+
+        for action in ["add", "withhold"] {
+            let args = [
+                "grant",
+                action,
+                "--to",
+                seat,
+                "--class",
+                "operator",
+                "--source",
+                "operator chat",
+                "--group",
+                group,
+                "--json",
+            ];
+            assert_eq!(err_code(&root, &args, &colonel), "seat_retired");
+        }
+    }
+    assert_eq!(authority(&root, group, &[])["grants"], json!([]));
+    assert_eq!(authority(&root, group, &["--history"]), history);
+    let out = run_bin(
+        &root,
+        &[
+            "grant",
+            "check",
+            "--seat",
+            "orbit-lt",
+            "--class",
+            "operator",
+            "--workspace",
+            "canon",
+            "--group",
+            group,
+            "--json",
+        ],
+        &colonel,
+    );
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let refusal: Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(refusal["code"], "not_authorized");
+    assert!(
+        refusal["error"]
+            .as_str()
+            .unwrap()
+            .contains("default holder: general")
+    );
+    assert_eq!(
+        holders(section(
+            &authority(&root, group, &["--class", "ship"]),
+            "ship"
+        )),
+        [
+            ("formation-lt", "formation", "formation"),
+            ("orbit-lt", "orbit", "orbit")
+        ],
+    );
+
+    colonel_grant(&root, group, "add", "lieutenant", "operator", "all");
+    colonel_grant(&root, group, "withhold", "lieutenant", "land", "all");
+    assert_eq!(
+        holders(section(
+            &authority(&root, group, &["--class", "operator"]),
+            "operator"
+        )),
+        [
+            ("formation-lt", "all", "formation"),
+            ("orbit-lt", "all", "orbit")
+        ],
+    );
+    let land = authority(&root, group, &["--class", "land"]);
+    let entries = section(&land, "land")["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 2);
+    for entry in entries {
+        assert!(matches!(
+            entry["seat"].as_str(),
+            Some("formation-lt" | "orbit-lt")
+        ));
+        assert_eq!(entry["effect"], "withhold");
+    }
+}
+
+#[test]
 fn a_closed_group_ends_its_day_grants_and_refuses_grant_writes() {
     // The colonel opens the group from its session, so it keeps the group and may close it.
     let root = TempRoot::new("FORMATION").unwrap();

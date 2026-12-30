@@ -35,6 +35,10 @@ Act only on what it returns, and only within its `limit`. Check each repository 
 
 `grant list --seat <seat>` is a summary. It can leave out a grant that covers every repository, so an absent line is not a refusal. `grant list --class <class>` shows who holds a class.
 
+Retired seats hold no authority. `grant check` returns `seat_retired` for them,
+and active grant lists omit their entries. `grant list --history` keeps their
+recorded grants and withholds.
+
 The most specific entry wins: a seat before a rank, a named repository before `all`, a day grant before the house file, the house file before the default. A tie goes to the later entry. If they were entered together, a withhold wins.
 
 After mail about changed authority, check again before acting. The mail is a notice, not a grant.
@@ -91,6 +95,7 @@ formation grant revoke <id> --group <group>
 - If the general grants authority in another seat's chat, that seat opens a `grant` request. The opening colonel records the answer and cites the request when entering the grant.
 - Ask the general to use a terminal for a grant to the opening colonel or a change that widens its authority, including a change to the winning entry. A refused change leaves records and mail alone.
 - `grant withhold` takes the same flags and removes a default.
+- `grant add` and `grant withhold` refuse retired seat targets. Rank targets skip retired seats.
 - Day grants end with the group. Never copy one into the house catalog or renew one yourself.
 
 ## The house catalog
