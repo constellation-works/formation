@@ -15,7 +15,7 @@ updated_date: 2026-12-30
 
 `formation` owns CLI composition, dispatch and output and may import `formation-core`, `cw-app`, `cw-cli`, `clap`, `serde`, `serde_json`, `tempfile`, `time`, `tracing-subscriber`, `unicode-width` and (on Unix) `libc`.
 
-The crate defines the `clap` command grammar, adapts **host ports** (supervised subprocesses for watch probes, Codex wake queues, Scribe seat lookup and release updates), and owns stdout, stderr, terminal probing and human or JSON rendering. See the [Formation overview](../design/platoon-command/1_overview.md), [terminal-output](../design/terminal-output/1_overview.md), [setup](../design/setup/1_overview.md) and [usage guide](../usage.md) for intent.
+The crate defines the `clap` command grammar, adapts **host ports** (supervised subprocesses for watch probes, Codex wake queues, Scribe seat lookup, Codex hook trust checks and release updates), and owns stdout, stderr, terminal probing and human or JSON rendering. See the [Formation overview](../design/platoon-command/1_overview.md), [terminal-output](../design/terminal-output/1_overview.md), [setup](../design/setup/1_overview.md) and [usage guide](../usage.md) for intent.
 
 ## Main modules
 
@@ -61,9 +61,10 @@ Shared host adapters in `command/common/`:
 
 | Adapter | Role |
 | --- | --- |
+| `codex_hook.rs` | Queries the local Codex app server for hook trust via the supervised exchange port |
 | `codex_wake.rs` | Queues the fixed wake line for an idle Codex session using an allowlisted child environment |
 | `host.rs` | Runs host adapter requests (planned seat starts and the close fence) through the supervised subprocess boundary with a cleared environment |
-| `probe.rs` | Supervises every child process (watch probes, Codex wake, Scribe lookup, host adapter requests, release updates) with timeouts, output caps and signal handling |
+| `probe.rs` | Supervises every child process (watch probes, Codex wake and hook trust checks, Scribe lookup, host adapter requests, release updates) with timeouts, output caps and signal handling |
 | `stdin.rs` | Reads bounded standard input for commands that accept a document |
 
 ### Output rendering
