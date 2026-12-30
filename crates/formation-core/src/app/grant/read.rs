@@ -100,7 +100,7 @@ pub(super) fn list_grants(
     let house = snapshot.grants().house_classes()?;
     render_grant_list(
         version,
-        &GrantRoster::new(&roster),
+        &GrantRoster::legacy(&roster),
         active,
         house,
         closed,
@@ -168,15 +168,12 @@ fn render_grant_list(
             return Err(rule::private_no_seat());
         }
         let roster_seat = find_roster_seat(roster.seats, seat_name)?;
-        if roster.is_retired(seat_name) {
-            return Ok(Outcome::SeatList(EffectiveSeat::empty(roster_seat)));
-        }
         let grants = authorizing(active, closed);
         let classes = catalog::with_house(&house);
         Ok(Outcome::SeatList(rule::effective_for_seat_for(
             version,
             roster_seat,
-            roster.seats,
+            roster,
             &grants,
             &classes,
         )))
@@ -206,7 +203,11 @@ pub(in crate::app) fn effective_seat(
     let house = snapshot.grants().house_classes()?;
     let classes = catalog::with_house(&house);
     Ok(rule::effective_for_seat_for(
-        version, seat, roster, &grants, &classes,
+        version,
+        seat,
+        &GrantRoster::legacy(roster),
+        &grants,
+        &classes,
     ))
 }
 
@@ -234,7 +235,11 @@ pub(in crate::app) fn effective_seat_group(
     let house = snapshot.grants().house_classes()?;
     let classes = catalog::with_house(&house);
     Ok(rule::effective_for_seat_for(
-        version, seat, roster, &grants, &classes,
+        version,
+        seat,
+        &GrantRoster::group(roster, snapshot)?,
+        &grants,
+        &classes,
     ))
 }
 
@@ -266,7 +271,7 @@ pub(super) fn check_grant(
     let house = snapshot.grants().house_classes()?;
     run_check_grant(
         version,
-        &GrantRoster::new(&roster),
+        &GrantRoster::legacy(&roster),
         &grants,
         &house,
         seat,
@@ -445,27 +450,7 @@ pub(super) fn show_rule_group(
     Ok(Outcome::RuleShown(binding::rule_view(record)))
 }
 
-pub(in crate::app) fn check_authority_for(
-    version: GroupVersion,
-    seat: &RosterSeat,
-    class: &str,
-    workspace: &str,
-    roster: &[RosterSeat],
-    grants: &[GrantRecord],
-    house: &[HouseClass],
-) -> Result<EffectiveEntry, Error> {
-    check_authority(
-        version,
-        seat,
-        class,
-        workspace,
-        &GrantRoster::new(roster),
-        grants,
-        house,
-    )
-}
-
-fn check_authority(
+pub(in crate::app) fn check_authority(
     version: GroupVersion,
     seat: &RosterSeat,
     class: &str,
@@ -479,27 +464,13 @@ fn check_authority(
     }
     let classes = catalog::with_house(house);
     let spec = rule::validate_class_for_check(class, &classes, grants)?;
-    let winner = rule::evaluate_one_for(
-        version,
-        seat,
-        class,
-        workspace,
-        roster.seats,
-        grants,
-        &classes,
-    );
+    let winner = rule::evaluate_one_for(version, seat, class, workspace, roster, grants, &classes);
     match winner {
         Some(entry) if entry.effect == GrantEffect::Grant => Ok(entry),
         other => {
             let holders = roster.current_seats().filter(|candidate| {
                 rule::evaluate_one_for(
-                    version,
-                    candidate,
-                    class,
-                    workspace,
-                    roster.seats,
-                    grants,
-                    &classes,
+                    version, candidate, class, workspace, roster, grants, &classes,
                 )
                 .is_some_and(|entry| entry.effect == GrantEffect::Grant)
             });

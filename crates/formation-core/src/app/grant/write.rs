@@ -4,12 +4,12 @@ use cw_base::Error;
 use formation_store::contract::{
     GrantOrigin as Origin, GrantRecord, GrantTargetKind, NewGrant, RevokeStatus, rfc3339,
 };
-use formation_store::{GroupId, GroupTx, HomeStore, RosterSeat};
+use formation_store::{GroupId, GroupTx, HomeStore};
 use std::collections::HashSet;
 
 use super::guard::{
-    Authority, own_authority, require_group_authority_tx, require_joined_caller_group_tx,
-    require_roster_group_tx, retired_target,
+    Authority, GrantRoster, own_authority, require_group_authority_tx,
+    require_joined_caller_group_tx, require_roster_group_tx, retired_target,
 };
 use super::{ClassSpec, EffectiveSeat, GrantEffect, GrantView, Outcome, catalog, rule};
 use crate::app::roster::catalog::GroupVersion;
@@ -35,7 +35,7 @@ pub(super) struct Notifier<'a> {
 
 /// The seats a change can reach and the classes in force after it.
 pub(super) struct Audience<'a> {
-    pub(super) roster: &'a [RosterSeat],
+    pub(super) roster: &'a GrantRoster<'a>,
     pub(super) joined: &'a HashSet<String>,
     pub(super) classes: &'a [ClassSpec<'a>],
 }
@@ -79,12 +79,8 @@ pub(super) fn record_grant_group(
         let source = rule::resolve_source_for(version, input.source, terminal)?;
         let limit = rule::validate_limit(input.limit)?;
         let (target_kind, target) = rule::resolve_holder_for(version, input.to, &roster)?;
-        if target_kind == GrantTargetKind::Seat
-            && tx
-                .seats()
-                .get(&target)?
-                .is_some_and(|seat| seat.retired_at.is_some())
-        {
+        let roster = GrantRoster::group(&roster, &tx.snapshot()?)?;
+        if target_kind == GrantTargetKind::Seat && roster.is_retired(&target) {
             return Err(retired_target(&target, group));
         }
 
@@ -116,7 +112,7 @@ pub(super) fn record_grant_group(
             &entered_by,
             caller,
         )?;
-        let self_entered = rule::is_self_entered(&inserted, &roster);
+        let self_entered = rule::is_self_entered(&inserted, roster.seats);
         // A grant for the writer must not remain dormant behind a stronger withhold.
         if self_entered {
             return Err(own_authority(input.class, workspace));
@@ -173,6 +169,7 @@ pub(super) fn revoke_grant_group(
 
         let house = tx.grants().house_classes()?;
         let classes = catalog::with_house(&house);
+        let roster = GrantRoster::group(&roster, &tx.snapshot()?)?;
         let joined: HashSet<String> = tx.seats().all_active_names()?.into_iter().collect();
         let before_grants = tx.grants().active()?;
         if before_grants
@@ -213,7 +210,7 @@ pub(super) fn revoke_grant_group(
             &revoked_by,
             caller,
         )?;
-        let self_entered = rule::is_self_entered(&revoked, &roster);
+        let self_entered = rule::is_self_entered(&revoked, roster.seats);
         let notified = notify_changed_group(
             tx,
             version,
@@ -250,13 +247,13 @@ pub(super) fn revoke_grant_group(
 
 pub(super) fn snapshot_effective_for(
     version: GroupVersion,
-    roster: &[RosterSeat],
+    roster: &GrantRoster<'_>,
     joined: &HashSet<String>,
     grants: &[GrantRecord],
     classes: &[ClassSpec<'_>],
 ) -> Vec<(String, EffectiveSeat)> {
     roster
-        .iter()
+        .current_seats()
         .filter(|seat| joined.contains(&seat.name))
         .map(|seat| {
             (
@@ -286,7 +283,11 @@ pub(super) fn notify_changed_group(
         if !audience.joined.contains(seat_name) {
             continue;
         }
-        let Some(roster_seat) = audience.roster.iter().find(|seat| seat.name == *seat_name) else {
+        let Some(roster_seat) = audience
+            .roster
+            .current_seats()
+            .find(|seat| seat.name == *seat_name)
+        else {
             continue;
         };
         let after_effective = rule::effective_for_seat_for(

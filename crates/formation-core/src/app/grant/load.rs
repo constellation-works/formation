@@ -9,7 +9,7 @@ use formation_store::{GroupId, HomeStore};
 use std::collections::HashSet;
 
 use super::binding::{self, RuleListWarning};
-use super::guard::Authority;
+use super::guard::{Authority, GrantRoster};
 use super::house::{self, Entry, RuleEntry};
 use super::{
     Audience, Change, Notifier, Outcome, catalog, notify_changed_group, require_group_authority_tx,
@@ -116,6 +116,7 @@ pub(super) fn load_group(
             return Ok((Outcome::Loaded(loaded), Vec::new()));
         }
 
+        let roster = GrantRoster::group(&roster, &tx.snapshot()?)?;
         let joined: HashSet<String> = tx.seats().all_active_names()?.into_iter().collect();
         let before_classes = catalog::with_house(&before_house);
         let before =
@@ -174,7 +175,7 @@ pub(super) fn load_group(
         }
         let after_grants = tx.grants().active()?;
         let after_rules = tx.rules().active()?;
-        loaded.warnings = binding::seat_size_warnings_for(version, &roster, &after_rules);
+        loaded.warnings = binding::seat_size_warnings_for(version, roster.seats, &after_rules);
 
         let after_classes = catalog::with_house(&file.classes);
         Authority::new(&before_grants, &before_classes).require_no_gain(

@@ -3172,6 +3172,144 @@ fn a_staffed_seats_seat_wildcard_rows_appear_under_workspace_all_as_grant_check_
 }
 
 #[test]
+fn retiring_the_only_sergeant_returns_repair_to_the_lieutenant() {
+    let (root, group) = setup_group();
+    let check = [
+        "grant", "check", "--seat", "orbit-lt", "--class", "repair", "--group", &group, "--json",
+    ];
+    // A planned sergeant counts even before joining.
+    assert_eq!(err_code(&root, &check, &[]), "not_authorized");
+    ok_json(
+        &root,
+        &[
+            "roster",
+            "retire",
+            "orbit-sgt",
+            "--confirm",
+            "--group",
+            &group,
+            "--json",
+        ],
+        &[],
+    );
+    let checked = ok_json(&root, &check, &[]);
+    assert_eq!(checked["from"], "catalog");
+    assert_eq!(checked["workspace"], "orbit");
+    let view = authority(&root, &group, &["--class", "repair"]);
+    assert_eq!(
+        holders(section(&view, "repair")),
+        [("orbit-lt", "orbit", "orbit"), ("site-lt", "site", "site")]
+    );
+    let seat = authority(&root, &group, &["--seat", "orbit-lt"]);
+    assert!(seat["settles"].as_array().unwrap().iter().any(|entry| {
+        entry["class"] == "repair" && entry["workspace"] == "orbit" && entry["from"] == "catalog"
+    }));
+
+    let settled = ok_json(
+        &root,
+        &[
+            "request",
+            "open",
+            "--as",
+            "orbit-lt",
+            "--class",
+            "repair",
+            "--record",
+            "fix",
+            "--ask",
+            "Repair now?",
+            "--option",
+            "a: Now",
+            "--option",
+            "b: Later",
+            "--recommend",
+            "a",
+            "--settle",
+            "a",
+            "--group",
+            &group,
+            "--json",
+        ],
+        &[],
+    );
+    assert_eq!(settled["settlement"]["seat"], "orbit-lt");
+}
+
+#[test]
+fn replacing_a_retired_colonel_keeps_group_reach_and_rank_grant_attribution() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let group = "g-replacement";
+    apply_roster(
+        &root,
+        group,
+        &json!({"seats": [{"name": "0-colonel", "role": "colonel"}]}),
+    );
+    // A historical rank grant predating the prohibition on self-grants.
+    staffed::write(&home(&root), group, |tx| {
+        tx.grants().insert(&NewGrant {
+            effect: GrantEffect::Grant,
+            target_kind: GrantTargetKind::Rank,
+            target: "colonel",
+            class: "operator",
+            workspace: "all",
+            limit: None,
+            lifetime: GrantLifetime::Day,
+            origin: GrantOrigin::Room,
+            source: "historical chat",
+            entered_by: Some("0-colonel"),
+            entered_at: 1,
+            entered_at_ns: 0,
+        })?;
+        Ok(())
+    });
+    ok_json(
+        &root,
+        &[
+            "roster",
+            "retire",
+            "0-colonel",
+            "--confirm",
+            "--group",
+            group,
+            "--json",
+        ],
+        &[],
+    );
+    ok_json(
+        &root,
+        &[
+            "roster", "add", "new-col", "--rank", "colonel", "--group", group, "--json",
+        ],
+        &[],
+    );
+    for flags in [&[][..], &["--history"][..]] {
+        let listed = authority(&root, group, flags);
+        assert_eq!(listed["grants"][0]["self_entered"], true);
+    }
+    let retired = authority(&root, group, &["--seat", "0-colonel"]);
+    assert_eq!(retired["settles"], json!([]));
+    let view = authority(&root, group, &["--by", "class", "--workspace", "orbit"]);
+    for class in ["staffing", "operator"] {
+        assert_eq!(holders(section(&view, class)), [("new-col", "all", "all")]);
+    }
+    let checked = ok_json(&root, &check_args(group, "new-col", "orbit"), &[]);
+    assert_eq!(checked["self_entered"], true);
+    assert_eq!(checked["relayed_by"], "0-colonel");
+
+    let old = ok_json(
+        &root,
+        &["roster", "show", "0-colonel", "--group", group, "--json"],
+        &[],
+    );
+    let lines = old["brief"]["lines"].as_array().unwrap();
+    let settles = lines
+        .iter()
+        .find(|line| line["label"] == "settles")
+        .unwrap();
+    assert_eq!(settles["text"], "nothing");
+}
+
+#[test]
 fn retired_seats_hold_no_grants_but_keep_their_history() {
     let root = TempRoot::new("FORMATION").unwrap();
     let group = "g-retirement";
@@ -3186,11 +3324,17 @@ fn retired_seats_hold_no_grants_but_keep_their_history() {
         group,
         "--json",
     ]);
-    let out = support::output_with_input(
-        &mut open,
-        root.path(),
-        include_bytes!("../../../examples/plan.json"),
-    );
+    let mut plan: Value =
+        serde_json::from_slice(include_bytes!("../../../examples/plan.json")).unwrap();
+    let units = plan["units"].as_array_mut().unwrap();
+    for unit in &mut *units {
+        if unit["id"] == "orbit" || unit["id"] == "scribe" {
+            unit["parent"] = json!("tools");
+        }
+    }
+    units.push(json!({"id": "tools", "kind": "company", "parent": "hq"}));
+    let out =
+        support::output_with_input(&mut open, root.path(), &serde_json::to_vec(&plan).unwrap());
     assert!(out.status.success(), "{out:?}");
     let colonel = [("CLAUDE_CODE_SESSION_ID", "sess-colonel")];
     ok_json(
@@ -3290,6 +3434,33 @@ fn retired_seats_hold_no_grants_but_keep_their_history() {
     }
     assert_eq!(authority(&root, group, &[])["grants"], json!([]));
     assert_eq!(authority(&root, group, &["--history"]), history);
+    // Only the surviving platoon contributes a workspace to its captain's reach.
+    colonel_grant(&root, group, "add", "tools-capt", "design", "all");
+    let design = authority(&root, group, &["--class", "design"]);
+    assert_eq!(
+        holders(section(&design, "design")),
+        [("tools-capt", "all", "orbit")]
+    );
+    assert_eq!(
+        err_code(
+            &root,
+            &[
+                "grant",
+                "check",
+                "--seat",
+                "tools-capt",
+                "--class",
+                "design",
+                "--workspace",
+                "scribe",
+                "--group",
+                group,
+                "--json",
+            ],
+            &[],
+        ),
+        "not_authorized"
+    );
     let out = run_bin(
         &root,
         &[

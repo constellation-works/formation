@@ -184,16 +184,9 @@ pub(super) fn authority_list_for(
         {
             continue;
         }
-        let effective = rule::effective_for_seat_for(version, seat, roster.seats, grants, classes);
+        let effective = rule::effective_for_seat_for(version, seat, roster, grants, classes);
         let mut entries = resolve_in_workspace(
-            version,
-            &query,
-            seat,
-            roster.seats,
-            grants,
-            classes,
-            &order,
-            effective,
+            version, &query, seat, roster, grants, classes, &order, effective,
         );
         entries.sort_by_key(|entry| {
             order
@@ -266,7 +259,7 @@ fn resolve_in_workspace(
     version: GroupVersion,
     query: &ListQuery,
     seat: &RosterSeat,
-    roster: &[RosterSeat],
+    roster: &GrantRoster<'_>,
     grants: &[GrantRecord],
     classes: &[ClassSpec<'_>],
     order: &[String],
