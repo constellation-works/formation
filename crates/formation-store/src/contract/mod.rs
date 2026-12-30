@@ -80,6 +80,17 @@ pub enum HookProvider {
     Antigravity,
 }
 
+impl HookProvider {
+    /// Stable wire token for this provider.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+            Self::Antigravity => "antigravity",
+        }
+    }
+}
+
 /// Invalid caller session identifier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InvalidSessionId;

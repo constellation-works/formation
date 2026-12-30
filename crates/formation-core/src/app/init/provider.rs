@@ -74,7 +74,7 @@ pub(super) fn refusal(
     payload: &Payload<'_>,
     receipt: &Receipt,
 ) -> Result<Option<Error>, Error> {
-    let name = name(provider);
+    let name = provider.as_str();
     let previous = receipt.providers.get(name).cloned();
     match plugin_installed(roots, provider, previous.is_some()) {
         Ok(Some(_)) => return Ok(None),
@@ -197,7 +197,7 @@ pub(super) fn install(
     payload: &Payload<'_>,
     receipt: &mut Receipt,
 ) -> Result<ProviderReport, Error> {
-    let name = name(provider);
+    let name = provider.as_str();
     let previous = receipt.providers.get(name).cloned();
     if let Some(reason) = plugin_installed(roots, provider, previous.is_some())? {
         return Ok(ProviderReport {
@@ -566,12 +566,4 @@ fn embedded(text: &str) -> Result<Groups, Error> {
             std::io::Error::other("the embedded hook file is not a hooks document"),
         )
     })
-}
-
-pub(super) fn name(provider: HookProvider) -> &'static str {
-    match provider {
-        HookProvider::Claude => "claude",
-        HookProvider::Codex => "codex",
-        HookProvider::Antigravity => "antigravity",
-    }
 }

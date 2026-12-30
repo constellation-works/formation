@@ -1,6 +1,6 @@
 //! `formation init` output: the report as JSON, or a summary a person can scan.
 
-use formation_core::app::init::{HookProvider, Item, ProviderStatus, Report, Status};
+use formation_core::app::init::{Item, ProviderStatus, Report, Status};
 use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
@@ -24,7 +24,7 @@ fn human(report: &Report) -> ExitCode {
         writeln!(out, "home: {}", counts(&report.home))?;
         items(&mut out, &report.home, None)?;
         for provider in &report.providers {
-            let name = provider_name(provider.provider);
+            let name = provider.provider.as_str();
             match provider.status {
                 ProviderStatus::Installed => {
                     writeln!(out, "{name}: installed, {}", counts(&provider.items))?;
@@ -102,13 +102,5 @@ fn status_name(status: Status) -> &'static str {
         Status::Unchanged => "unchanged",
         Status::Removed => "removed",
         Status::Preserved => "preserved",
-    }
-}
-
-fn provider_name(provider: HookProvider) -> &'static str {
-    match provider {
-        HookProvider::Claude => "claude",
-        HookProvider::Codex => "codex",
-        HookProvider::Antigravity => "antigravity",
     }
 }

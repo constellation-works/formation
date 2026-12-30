@@ -471,7 +471,7 @@ impl GroupSeats<'_> {
                     self.group_id.as_str(),
                     name,
                     generation_to_sql(expected_generation)?,
-                    provider_wire(provider),
+                    provider.as_str(),
                     busy,
                     session.as_str(),
                 ],
@@ -1213,14 +1213,6 @@ fn checked_next_generation(current: u64) -> Result<u64, Error> {
     current
         .checked_add(1)
         .ok_or_else(|| Failure::HomeCorrupt("seat generation overflow".to_owned()).into())
-}
-
-fn provider_wire(provider: HookProvider) -> &'static str {
-    match provider {
-        HookProvider::Claude => "claude",
-        HookProvider::Codex => "codex",
-        HookProvider::Antigravity => "antigravity",
-    }
 }
 
 fn decode_raw_seat(row: &Row<'_>) -> cw_sqlite::rusqlite::Result<RawSeatRow> {

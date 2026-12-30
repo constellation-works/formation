@@ -263,14 +263,7 @@ impl Host for Children<'_> {
         let mut process = self.process(exe);
         process.arg("init");
         for provider in providers {
-            process.args([
-                "--provider",
-                match provider {
-                    HookProvider::Claude => "claude",
-                    HookProvider::Codex => "codex",
-                    HookProvider::Antigravity => "antigravity",
-                },
-            ]);
+            process.args(["--provider", provider.as_str()]);
         }
         process.arg("--json");
         let out = child(process, INIT_TIMEOUT)?;
