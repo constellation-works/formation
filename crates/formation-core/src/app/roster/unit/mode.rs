@@ -12,7 +12,7 @@ use super::{
     guard_start_in_flight, occupied_obligations, retired_set_tx, seed_units_from_plan_tx,
 };
 use crate::app::redact::persisted;
-use crate::app::roster::decode_stored_plan;
+use crate::app::roster::{decode_stored_plan, retire_seat_tx};
 use crate::runtime::{self, holds_session};
 
 /// A structural request, an owner inventory or a receiver acknowledgement.
@@ -540,13 +540,7 @@ fn publish(
                 pickup_helper_results: &summary,
                 pickup_owner: &state.lieutenant,
             })?;
-            if let Some(existing) = group.seats().get(seat)? {
-                group.seats().retire(seat, existing.generation, at)?;
-            } else {
-                group.seats().retire_planned(seat, at)?;
-            }
-            group.drop_planned_starts(&[seat.to_owned()])?;
-            group.invalidate_start_assignments(&[seat.to_owned()])?;
+            retire_seat_tx(group, seat, group.seats().get(seat)?, at)?;
             plan.units.retain(|unit| unit.id != squad.unit_id);
         }
     }

@@ -8,7 +8,7 @@ use super::{
     composition, guard_start_in_flight, seed_units_from_plan_tx, unit_diff_ids,
     validate_required_text, validate_seat_id, validate_unit_id,
 };
-use crate::app::roster::{decode_stored_plan, plan, plan_error};
+use crate::app::roster::{decode_stored_plan, plan, plan_error, retire_seat_tx};
 use crate::runtime;
 
 /// Structural operation authorized by the bound colonel.
@@ -378,12 +378,7 @@ pub(in crate::app::roster) fn change(
                 pickup_owner: &actor,
             })?;
             group.roster().remove_seat(captain)?;
-            group.drop_planned_starts(&[captain.to_owned()])?;
-            if let Some(seat) = group.seats().get(captain)? {
-                group.seats().retire(captain, seat.generation, at)?;
-            } else {
-                group.seats().retire_planned(captain, at)?;
-            }
+            retire_seat_tx(&group, captain, group.seats().get(captain)?, at)?;
         }
         let refs: Vec<_> = recipients
             .iter()
