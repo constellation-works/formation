@@ -200,6 +200,12 @@ impl Graph {
         id
     }
 
+    fn local_module(&mut self, name: String) -> usize {
+        let id = self.scope(name.clone(), None);
+        self.modules.insert(name, id);
+        id
+    }
+
     fn scope(&mut self, module: String, enclosing: Option<usize>) -> usize {
         let id = self.scopes.len();
         self.scopes.push(Scope {
@@ -335,10 +341,25 @@ impl<'ast> Visit<'ast> for Collector<'_> {
     fn visit_item_mod(&mut self, item: &'ast ItemMod) {
         let parent = self.scope;
         let name = item.ident.unraw().to_string();
-        let module = format!("{}::{name}", self.graph.scopes[parent].module);
+        // A module inside a block is local to that block, so a same-named
+        // module in a sibling block must not share its scope.
+        let block_local = self.graph.scopes[parent].enclosing.is_some();
+        let module = if block_local {
+            format!(
+                "{}::{name}#{}",
+                self.graph.scopes[parent].module,
+                self.graph.scopes.len()
+            )
+        } else {
+            format!("{}::{name}", self.graph.scopes[parent].module)
+        };
         self.graph
             .insert_binding(parent, name, format!("::{module}"));
-        self.scope = self.graph.module(module);
+        self.scope = if block_local {
+            self.graph.local_module(module)
+        } else {
+            self.graph.module(module)
+        };
         visit::visit_item_mod(self, item);
         self.scope = parent;
     }
