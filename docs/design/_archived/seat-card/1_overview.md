@@ -2,7 +2,7 @@
 title: Formation — Seat card from the room
 owner: claude
 created_date: 2026-12-10
-updated_date: 2026-12-21
+updated_date: 2026-12-30
 last_validated: 2026-12-10
 status: Deprecated
 feature: seat-card
@@ -19,7 +19,7 @@ related_artifacts: []
 
 # Formation — Seat card from the room
 
-Replaced by the brief on a roster entry in [platoon-command](../../platoon-command/2_design.md#5-command-surface).
+Replaced by the brief on a roster entry in [platoon-command](../../0-formation/2_design.md#5-command-surface).
 
 The operator approved this design on 2026-12-10. Nothing here is built.
 

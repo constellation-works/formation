@@ -2,7 +2,7 @@
 title: Formation — Watch set design
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-28
+updated_date: 2026-12-30
 status: Accepted
 feature: watch
 doc_role: design
@@ -10,6 +10,8 @@ summary: The group watch set, leased reader and standbys, probe contract, notice
 ---
 
 # Formation — Watch set design
+
+Today the group stores each watch by recipient and name. In the unbuilt [standing-groups design](../standing-groups/2_design.md), those names would be local to a shift. A later shift could reuse them without inheriting the earlier watch.
 
 [Overview](1_overview.md) · [Decisions](4_decisions.md)
 

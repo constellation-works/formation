@@ -2,7 +2,7 @@
 title: Formation — Rule catalog
 owner: claude
 created_date: 2026-12-07
-updated_date: 2026-12-21
+updated_date: 2026-12-30
 last_validated: 2026-12-07
 status: Accepted
 feature: rule-catalog
@@ -19,11 +19,13 @@ related_artifacts: []
 
 # Formation — Rule catalog
 
-A grant records who may decide. A **rule** records how a seat acts: a standing direction of the general's, with the seats and workspaces it binds, the subject it is about, where he gave it and what it replaces. Rules live beside the grants in one house catalog, and a seat lists the rules that bind it with one command.
+Today a group loads its rules from a house catalog. The unbuilt [standing-groups design](../standing-groups/2_design.md) would draw rules from machine and group files, so a project could keep its rules across shifts.
+
+A grant records who may decide. A **rule** records how a seat acts: a standing direction of the general's, with the seats and workspaces it binds, the subject it is about, where he gave it and what it replaces. Rules live beside standing restrictions in the house catalog, and a seat lists the rules that bind it with one command.
 
 The operator asked for this design and approved it on 2026-12-07. Stage 1 is shipped: the version 2 catalog, its load and check, and the rule lists. The catalog ends at stage 1: stage 2 (day rules and the overlap check) and stage 3 are won't-build (the operator, 2026-12-19).
 
-Sections that record observations, decisions, trials and builds keep the names of their time. The [names table](../platoon-command/1_overview.md#names-in-older-records) gives today's names.
+Sections that record observations, decisions, trials and builds keep the names of their time. The [names table](../0-formation/1_overview.md#names-in-older-records) gives today's names.
 
 [Design](2_design.md) · [Decisions](4_decisions.md) · [House file migration](references/house-migration.md)
 

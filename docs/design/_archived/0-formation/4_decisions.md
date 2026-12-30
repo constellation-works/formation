@@ -2,7 +2,7 @@
 title: Formation decisions
 owner: codex
 created_date: 2026-11-24
-updated_date: 2026-12-21
+updated_date: 2026-12-30
 status: Deprecated
 feature: 0-formation
 doc_role: decisions
@@ -191,7 +191,7 @@ kept in the private record.
 Formation carries directives, requests and information between the nodes that exist. It
 does not add, remove, start or stop a node. A proposal that has Formation staff or shed
 seats in reaction to events is outside its design. The earlier vision was deleted from
-[3_vision.md](../../platoon-command/3_vision.md), not kept beside the new one.
+[3_vision.md](../../0-formation/3_vision.md), not kept beside the new one.
 
 ### Consequences
 

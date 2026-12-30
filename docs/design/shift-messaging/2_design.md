@@ -2,7 +2,7 @@
 title: Formation — Shift messaging design
 owner: codex
 created_date: 2026-11-29
-updated_date: 2026-12-28
+updated_date: 2026-12-30
 last_validated: 2026-11-27
 status: Draft
 feature: shift-messaging
@@ -11,6 +11,8 @@ summary: Seat addressing, host delivery, shared watch mail and evidence from des
 ---
 
 # Formation — Shift messaging design
+
+Today Formation addresses mail by group and seat. In the unbuilt [standing-groups design](../standing-groups/2_design.md), mail would belong to a shift. Reloading the group definition would notify each seat in that shift whose duties, rules or rights changed.
 
 [Overview](1_overview.md) · [Decisions](4_decisions.md)
 

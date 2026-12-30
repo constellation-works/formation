@@ -2,7 +2,7 @@
 title: "Overview: session formations"
 owner: claude
 created_date: 2026-11-15
-updated_date: 2026-12-21
+updated_date: 2026-12-30
 status: Deprecated
 feature: 0-formation
 doc_role: overview
@@ -13,7 +13,7 @@ summary: "Overview: named line-ups of Claude desktop sessions that a lead sessio
 
 # Overview: session formations
 
-Replaced by [platoon-command](../../platoon-command/1_overview.md), which is now the design for Formation as a whole. The decisions here that still hold stay in [this folder](4_decisions.md).
+Replaced by [platoon-command](../../0-formation/1_overview.md), which is now the design for Formation as a whole. The decisions here that still hold stay in [this folder](4_decisions.md).
 
 The [shift-messaging design](../../shift-messaging/2_design.md) covers the inbox and desktop delivery criteria.
 
@@ -63,7 +63,7 @@ scribe sessions."
 This folder is the design for Formation as a whole (`DS-00`). Each mechanism has a folder
 of its own, mapped here once. Stage and next step are on the
 [feature board](../../FEATURES.md), and where Formation is heading is in
-[3_vision.md](../../platoon-command/3_vision.md).
+[3_vision.md](../../0-formation/3_vision.md).
 
 | Area | Design | What it settles | Began |
 |---|---|---|---|
@@ -71,7 +71,7 @@ of its own, mapped here once. Stage and next step are on the
 | | [admiral-seat](../admiral-seat/1_overview.md) | The admiral as a member of every room, with a mailbox | 2026-11-27 |
 | | [role-reference](../role-reference/1_overview.md) | One skill in which each role reads one reference; the seat card | 2026-11-27 |
 | | [formation-scale](../formation-scale/1_overview.md) | Any number of advisors and chiefs, divisions of captains under a chief, and no role tied to a model (approved, not built) | 2026-12-10 |
-| | [platoon-command](../../platoon-command/1_overview.md) | Proposed single colonel, repository platoons, optional companies and the group CLI | 2026-12-19 |
+| | [platoon-command](../../0-formation/1_overview.md) | Proposed single colonel, repository platoons, optional companies and the group CLI | 2026-12-19 |
 | | [seat-folder](../seat-folder/1_overview.md) | A folder in the room for the files a seat keeps between turns | 2026-11-27 |
 | | [seat-card](../seat-card/1_overview.md) | A seat's card printed from the room: the chief's lines filed once, the room's values read live, one typed line to take a seat (stages 1 and 2 built; stage 3 trial pending) | 2026-12-10 |
 | Who may decide | [delegated-authority](../../delegated-authority/1_overview.md) | Authority as a record the admiral changes with one command, and the list of what no seat may settle | 2026-11-27 |

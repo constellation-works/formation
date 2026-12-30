@@ -2,7 +2,7 @@
 title: Formation — Mail log and status design
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-21
+updated_date: 2026-12-30
 status: Accepted
 feature: mail-log
 doc_role: design
@@ -10,6 +10,8 @@ summary: Group and seat mail views, reply links, thread grouping and the read-on
 ---
 
 # Formation — Mail log and status design
+
+Today `--group` selects the working session whose mail to read. In the unbuilt [standing-groups design](../standing-groups/2_design.md), `--shift` would select a session. Only the operator at a terminal could read an earlier shift’s mail.
 
 [Overview](1_overview.md) · [Decisions](4_decisions.md)
 

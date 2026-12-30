@@ -1,51 +1,86 @@
 ---
 id: DS-00
-title: Formation — Platoon command
+title: Formation
 owner: codex
 created_date: 2026-12-19
-updated_date: 2026-12-21
-status: Accepted
-feature: platoon-command
+updated_date: 2026-12-30
+status: Draft
+feature: 0-formation
 doc_role: overview
-stage: building
-next: Remove the legacy room commands, then hand one real shift over to the next group.
+stage: designing
+next: Review the shift lifecycle and its authority boundaries before implementation.
 type: design
-summary: How Formation runs a shift, from one order to a handoff, with a colonel, a lieutenant for each repository and optional captains, and the map of every other design.
-tags: [platoon-command]
+summary: How a standing group organizes shifts, who decides, and where to find each design.
+tags: [0-formation]
 paths: ["crates/formation/**", "crates/formation-core/**", "crates/formation-store/**", "plugin/skills/formation/**"]
-related_features: [delegated-authority, rule-catalog, shift-messaging, watch, mail-log, terminal-output, setup]
+related_features: [standing-groups, delegated-authority, rule-catalog, shift-messaging, watch, mail-log, terminal-output, setup]
 related_artifacts: []
 ---
 
-# Formation — Platoon command
+# Formation
 
-An operator can start a shift by naming repositories, who should do the work in
-each and which providers to use. The opening chat becomes the colonel. It keeps
-one route to the human general for decisions throughout the shift, even as
-squads come and go or a captain takes over several platoons.
+> Standing groups are designed but unbuilt. [Current behavior](2_design.md#today) · [Usage](../../usage.md)
 
-This is the design for Formation as a whole. The operator
-approved it in [#782](https://github.com/constellation-works/formation/pull/782).
-Version 2 of the command line is built from it, and real shifts now run on it.
+Formation coordinates people and agent sessions working across repositories.
+A team can finish a shift, change its staffing and return to the same work.
+The next lead needs the handoff and unanswered questions. A new seat needs
+its own instructions and an explicit answer about what it can decide.
 
-[Design](2_design.md) · [Vision](3_vision.md) · [Decisions](4_decisions.md)
+[Design](2_design.md) · [Vision](3_vision.md) · [Decisions](4_decisions.md) · [Feature board](../FEATURES.md)
+
+## 1. Motivation
+
+Suppose a team maintains a library and a handbook. On Monday both need work.
+On Tuesday only the handbook needs attention. Matching shifts by their exact
+set of repositories would lose Monday's handoff. Reusing Monday's roster
+would give Tuesday's staff assignments that have already ended.
+
+Formation keeps the team definition stable and records each period of work
+separately. Success means Tuesday's team can find Monday's pending decision,
+explain its own permissions and leave Monday's private mail alone.
+
+## 2. Core concepts
+
+| Term | What it answers |
+| --- | --- |
+| Group | Which workspaces, units, duties, rules and standing grants belong together across shifts? |
+| Shift | Which copy of the definition applies to this period of work? |
+| Unit | What kind of position is this, who can report to it and how does it relate to workspaces? |
+| Seat | Who holds this assignment in this shift, with which unit, scope and superior? |
+| Duty | What must the seat do at the start, during work or at close? |
+| Rule | What instruction applies throughout the work? |
+| Grant | Which decision may the seat settle, in which workspace and under what limit? |
+
+## 3. At a glance
+
+```text
+Garden group        library and handbook
+  First shift       lead
+                      library owner
+                      handbook owner
+                          editor
+  Second shift      lead
+                      handbook owner
+```
+
+The editor can prepare a correction under a duty. Publishing it requires a
+grant. If nobody can decide, the lead takes the question to the operator.
+If it remains with the operator at close, the next lead can follow it up.
 
 ## The other designs
 
-Each mechanism has its own folder. This table lists each one once. Stage and next
-step are on the [feature board](../FEATURES.md).
+| Design | Where to look |
+| --- | --- |
+| [Standing groups](../standing-groups/1_overview.md) | Registered files, custom units, confirmations, shift changes and migration |
+| [Delegated authority](../delegated-authority/1_overview.md) | Decision classes, requests, limits and the route to the operator |
+| [Rule catalog](../rule-catalog/1_overview.md) | Directions for seats and where each instruction came from |
+| [Shift messaging](../shift-messaging/1_overview.md) | Delivery across providers and what a host can wake |
+| [Watch](../watch/1_overview.md) | Probes, notices and responsibility for reading them |
+| [Mail log](../mail-log/1_overview.md) | Threads, receipts and status |
+| [Terminal output](../terminal-output/1_overview.md) | How people read command results |
+| [Setup](../setup/1_overview.md) | Installation, client integration and updates |
 
-| Area | Design | What it settles |
-| --- | --- | --- |
-| Who may decide | [delegated-authority](../delegated-authority/1_overview.md) | Classes, day grants and requests, and what no seat may settle |
-| | [rule-catalog](../rule-catalog/1_overview.md) | The operator's standing directions as rules beside grants |
-| How seats talk | [shift-messaging](../shift-messaging/1_overview.md) | Seat mail between providers, delivered by host hooks |
-| | [watch](../watch/1_overview.md) | The watches a group keeps, and the one reader that runs them |
-| | [mail-log](../mail-log/1_overview.md) | Reading a group's mail, threads and one status screen |
-| How it is shown and installed | [terminal-output](../terminal-output/1_overview.md) | One table writer for every read command |
-| | [setup](../setup/1_overview.md) | `formation init` and `formation update` |
-
-Archived, with the reason at the top of each:
+The archived designs explain why each was retired.
 
 - Replaced by version 2: [0-formation](../_archived/0-formation/1_overview.md),
   [admiral-seat](../_archived/admiral-seat/1_overview.md),
@@ -64,7 +99,7 @@ Archived, with the reason at the top of each:
 
 Decisions, trials and closed groups keep the words of their time.
 
-| Older word | Now |
+| Older word | Equivalent in the released CLI |
 | --- | --- |
 | Admiral | General |
 | Chief, manager, lead | Colonel |
@@ -76,86 +111,7 @@ Decisions, trials and closed groups keep the words of their time.
 | Seat card | The brief on a roster entry |
 | Solo, duo, trio, squad | A platoon in attack or defend mode |
 
-A captain now coordinates several platoons, which no older rank did.
-
-## 1. Motivation
-
-Running several AI sessions by hand has three costs:
-
-- **The operator becomes the router.** Sessions that cannot reach each other ask
-  the operator, who carries messages and answers questions another seat could settle.
-- **Sessions pile up.** Nobody knows which are live, what each may do or which one
-  owns a problem. Two of them fix the same thing.
-- **Context is lost at the edges.** A long session compacts and forgets. A new day
-  starts from whatever the last message said.
-
-More sessions do not fix this alone. Each carries its own context, and each message
-costs tokens at both ends. A shift earns its place only if it lowers what reaches
-the operator for each piece of work shipped.
-
-The first line-ups solved part of it. The
-[scale study](../_archived/formation-scale/1_overview.md#1-motivation) then recorded
-one lead session relaying single reports and repeating decisions across repositories.
-Splitting the shift between several leads gave the operator more people to coordinate.
-Fixed line-ups also asked the operator to predict staffing before anyone had seen
-the work.
-
-So each repository gets one accountable lieutenant for the whole shift. A quiet
-repository whose tasks a drain is working may need only that seat. A busy one may
-have several features under way at once. A captain joins when coordinating those
-repositories takes up the colonel's attention.
-
-## 2. Core Concepts
-
-- A **group** is one searchable session across repositories. It contains a
-  single battalion for now.
-- A **unit** groups work at a particular scope. A **rank** describes a duty.
-  A **seat** identifies a participant on the group's roster.
-- A **platoon** covers one repository and uses one provider family. Its
-  **mode** selects the primary executor. In attack, squads implement changes.
-  In defend, automation processes the backlog and the lieutenant handles exceptions.
-- A **company** gives several platoons one captain who can settle shared
-  issues. A **squad** gives one feature or worktree to a sergeant and up to
-  two temporary helpers.
-- One [Formation database](2_design.md#one-store-per-formation-home) holds
-  all groups in a home. The operator edits [duty.toml](2_design.md#duties-from-a-file).
-  Seats are database records. Each group keeps [durable evidence](2_design.md#durable-verification-artifacts)
-  in one artifact directory with the originating seat recorded on each item.
-
-## 3. At a Glance
-
-An illustrative order assigns attack to Orbit and Formation, defend to Scribe
-and Canon, Codex to Orbit and Scribe, Claude to the others, and asks for an
-architecture advisor. The result has eight agent seats before any private
-joins. The general is the human operator.
-
-```text
-g-23  Army group · General
-└── Battalion · Colonel
-    ├── Major · Architecture (advisory)
-    ├── Orbit · Codex · attack · Lieutenant
-    │   └── Squad 1 · Sergeant
-    ├── Formation · Claude · attack · Lieutenant
-    │   └── Squad 1 · Sergeant
-    ├── Scribe · Codex · defend · Lieutenant
-    └── Canon · Claude · defend · Lieutenant
-```
-
-| Concern | Where to read |
-| --- | --- |
-| The first order and subsequent staffing | [Operating model](2_design.md#1-from-an-order-to-a-group) |
-| Changing execution or reporting lines | [Handoffs](2_design.md#3-changing-who-does-the-work) |
-| Closing a shift and briefing the next one | [Seats and handoff](2_design.md#seats-and-handoff) |
-| Commands, compatibility and checks | [CLI](2_design.md#5-command-surface) |
-| How a shift runs from day to day | [How a shift works](2_design.md#7-how-a-shift-works) |
-| What is removed, kept or replaced from before | [Retirement list](references/retirement.md) |
-| How to decide when to delegate | [Decisions](4_decisions.md) |
-
-This hierarchy replaced the line-ups of the first design and the peer leads of the
-scale design. Closed groups keep their original records.
-
 ## Task References
 
-- [#781](https://github.com/constellation-works/formation/pull/781) added the first version of this design.
-- [#782](https://github.com/constellation-works/formation/pull/782) added the home database, `duty.toml` and durable evidence, as approved.
-- [#898](https://github.com/constellation-works/formation/pull/898) made watches work in version 2 groups.
+- #781 introduced the project design.
+- #782 recorded the shared store, duties and evidence.

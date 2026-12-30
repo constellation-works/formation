@@ -36,6 +36,6 @@ scope = "formation procedure, the roster close handoff flags, the version 3 proc
 
 [[adopt.deviation]]
 rule = "STD-01@7 §R35"
-decision = "docs/design/platoon-command/4_decisions.md#legacy-commands-are-removed-at-once-deviating-from-std-017-r35"
+decision = "docs/design/0-formation/4_decisions.md#legacy-commands-are-removed-at-once-deviating-from-std-017-r35"
 kind = "waiver"
-scope = "the legacy room commands, arguments and settings in docs/design/platoon-command/references/retirement.md, removed in one release with hard refusals"
+scope = "the legacy room commands, arguments and settings in docs/design/0-formation/references/retirement.md, removed in one release with hard refusals"

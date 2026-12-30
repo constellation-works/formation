@@ -2,7 +2,7 @@
 title: Formation — Shift messaging
 owner: codex
 created_date: 2026-11-24
-updated_date: 2026-12-06
+updated_date: 2026-12-30
 status: Draft
 feature: shift-messaging
 doc_role: overview
@@ -13,9 +13,11 @@ next: Refresh and trust Codex hooks, then measure delivery on the next shift.
 
 # Formation — Shift messaging
 
+Today a mailbox belongs to a seat in a group that lasts one shift. In the unbuilt [standing-groups design](../standing-groups/2_design.md), the group would persist, but a seat with the same name in a later shift would have a separate mailbox.
+
 The operator approved this shape on 2026-11-25 ([Decided](2_design.md#decided)). A formation on 2026-11-26 showed that the Codex hold delayed typed input. The operator approved the queue wake after trial 5 on the receiving desktop build. The same day he approved [a longer Claude hold](2_design.md#a-claude-seat-after-its-hold) and four trials of it.
 
-Sections that record observations, decisions, trials and builds keep the names of their time. The [names table](../platoon-command/1_overview.md#names-in-older-records) gives today's names.
+Sections that record observations, decisions, trials and builds keep the names of their time. The [names table](../0-formation/1_overview.md#names-in-older-records) gives today's names.
 
 [Design](2_design.md) · [Decisions](4_decisions.md)
 

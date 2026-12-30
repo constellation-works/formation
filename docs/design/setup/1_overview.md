@@ -2,7 +2,7 @@
 title: Formation — Setup
 owner: claude
 created_date: 2026-12-05
-updated_date: 2026-12-14
+updated_date: 2026-12-30
 last_validated: 2026-12-05
 status: Draft
 feature: setup
@@ -18,6 +18,8 @@ related_artifacts: []
 ---
 
 # Formation — Setup
+
+Today `formation init` installs the skill and hooks on a host. The unbuilt [standing-groups design](../standing-groups/2_design.md) would add a separate step to register a project’s group file.
 
 Formation reached a host only through `make update-plugins` from a checkout, so a binary installed through npm or the release installer had no skill and no hooks. `formation init` installs both from the binary itself, the way `scribe init` and `orbit init` do for their tools.
 

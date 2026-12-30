@@ -2,7 +2,7 @@
 title: Formation — Rule catalog design
 owner: claude
 created_date: 2026-12-07
-updated_date: 2026-12-28
+updated_date: 2026-12-30
 last_validated: 2026-12-07
 status: Accepted
 feature: rule-catalog
@@ -16,6 +16,8 @@ related_artifacts: []
 ---
 
 # Formation — Rule catalog design
+
+Today `formation house load` replaces the group’s catalog. In the unbuilt [standing-groups design](../standing-groups/2_design.md), a narrower rule would replace a wider rule only by naming it. Otherwise both would apply.
 
 [Overview](1_overview.md) · [Decisions](4_decisions.md) · [House file migration](references/house-migration.md)
 
