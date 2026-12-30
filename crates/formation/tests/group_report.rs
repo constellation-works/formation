@@ -1,0 +1,1164 @@
+//! Group status, listing, successors and duty reports.
+#![cfg(unix)]
+#![expect(clippy::unwrap_used, reason = "fixture failures should panic")]
+#![expect(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "a test sets up fixture files and runs the built binary; production code may not"
+)]
+
+#[path = "support/evidence.rs"]
+mod evidence;
+#[path = "support/group.rs"]
+mod group;
+#[path = "support/legacy_room.rs"]
+mod legacy_room;
+#[allow(dead_code, reason = "this crate uses the stdin helper")]
+mod support;
+
+use formation_store::contract::{BeginSeatStart, GroupChangeKind};
+use formation_store::{GroupId, HomeStore};
+use serde_json::{Value, json};
+use std::os::unix::fs::PermissionsExt;
+
+use group::{Home, LIEUTENANT, OPENING, PLAN, save_close_fixture, write_report, write_summary};
+
+#[test]
+fn human_status_counts_pickup_gaps_without_retired_seats() {
+    let retired_home = Home::new();
+    retired_home.open_staffed();
+    retired_home.join("orbit-lt", LIEUTENANT);
+    retired_home.ok(
+        &[
+            "roster",
+            "retire",
+            "orbit-sgt-1",
+            "--confirm",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    let retired_store = HomeStore::open(&retired_home.path()).unwrap();
+    let retired_id = GroupId::try_new("g-23").unwrap();
+    let now = time::OffsetDateTime::now_utc();
+    retired_store
+        .write_group(&retired_id, |tx| {
+            assert!(tx.seats().touch("orbit-lt", now.unix_timestamp())?);
+            Ok(())
+        })
+        .unwrap();
+
+    let retired_json = retired_home.ok_as(
+        Some(LIEUTENANT),
+        &["status", "--group", "g-23", "--json"],
+        b"",
+    );
+    let orbit = retired_json["platoons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|platoon| platoon["id"] == "orbit")
+        .unwrap();
+    let retired = orbit["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|seat| seat["seat"] == "orbit-sgt-1")
+        .unwrap();
+    let incumbent = orbit["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|seat| seat["seat"] == "orbit-lt")
+        .unwrap();
+    assert_eq!(incumbent["pickup"], "online");
+    assert_eq!(retired["pickup"], "retired");
+    let mut retired_command = retired_home.command(Some(LIEUTENANT));
+    retired_command.args(["status", "--group", "g-23"]);
+    let retired_human = support::on_terminal(retired_command);
+    assert!(retired_human.status.success(), "{}", retired_human.stderr);
+    assert!(
+        retired_human
+            .stdout
+            .lines()
+            .any(|line| line.starts_with("orbit ") && line.contains("0 pickup gaps")),
+        "{}",
+        retired_human.stdout
+    );
+
+    let pickup_home = Home::new();
+    pickup_home.open_staffed();
+    pickup_home.join("orbit-lt", LIEUTENANT);
+    let store = HomeStore::open(&pickup_home.path()).unwrap();
+    let id = GroupId::try_new("g-23").unwrap();
+    let generation = store
+        .read()
+        .unwrap()
+        .group(&id)
+        .unwrap()
+        .seats()
+        .get("orbit-lt")
+        .unwrap()
+        .unwrap()
+        .generation;
+    let now = time::OffsetDateTime::now_utc();
+    store
+        .write_group(&id, |tx| {
+            assert!(tx.seats().touch("orbit-lt", now.unix_timestamp())?);
+            tx.begin_start(&BeginSeatStart {
+                seat: "orbit-lt",
+                token: "status-replacement",
+                expected_generation: generation,
+                replace: true,
+                supersedes: None,
+                at: now.unix_timestamp(),
+            })?;
+            Ok(())
+        })
+        .unwrap();
+    let pickup_json = pickup_home.ok_as(
+        Some(LIEUTENANT),
+        &["status", "--group", "g-23", "--json"],
+        b"",
+    );
+    let orbit = pickup_json["platoons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|platoon| platoon["id"] == "orbit")
+        .unwrap();
+    let seats = orbit["seats"].as_array().unwrap();
+    assert!(
+        seats
+            .iter()
+            .any(|seat| { seat["seat"] == "orbit-sgt-1" && seat["pickup"] == "pending" })
+    );
+    assert!(seats.iter().any(|seat| {
+        seat["seat"] == "orbit-lt" && seat["replacement_pending"].as_bool() == Some(true)
+    }));
+    let mut pickup_command = pickup_home.command(Some(LIEUTENANT));
+    pickup_command.args(["status", "--group", "g-23"]);
+    let pickup_human = support::on_terminal(pickup_command);
+    assert!(pickup_human.status.success(), "{}", pickup_human.stderr);
+    assert!(
+        pickup_human
+            .stdout
+            .lines()
+            .any(|line| line.starts_with("orbit ") && line.contains("2 pickup gaps")),
+        "{}",
+        pickup_human.stdout
+    );
+}
+
+#[test]
+fn status_polls_are_read_only_and_page_real_changes() {
+    let home = Home::new();
+    home.open("status-fixture", PLAN);
+    home.join("0-colonel", OPENING);
+    let status = |revision: &str| {
+        home.ok_as(
+            Some(OPENING),
+            &[
+                "status",
+                "--group",
+                "g-23",
+                "--after-revision",
+                revision,
+                "--json",
+            ],
+            b"",
+        )
+    };
+    let initial = status("0");
+    assert_eq!(initial["platoons"].as_array().unwrap().len(), 4);
+    assert_eq!(initial["changes"].as_array().unwrap().len(), 1);
+    assert_eq!(initial["watches_on"], 0);
+    assert!(
+        initial["duty_digest"]
+            .as_str()
+            .unwrap()
+            .starts_with("sha256:")
+    );
+    for _ in 0..24 {
+        let view = status("1");
+        assert_eq!(view["revision"], 1);
+        assert!(view["changes"].as_array().unwrap().is_empty());
+    }
+    for revision in 1..=24 {
+        let revision = revision.to_string();
+        let title = format!("Review {revision}");
+        home.ok_as(
+            Some(OPENING),
+            &[
+                "group",
+                "update",
+                "g-23",
+                "--revision",
+                &revision,
+                "--title",
+                &title,
+                "--json",
+            ],
+            b"",
+        );
+    }
+    let after = status("1");
+    let changes = after["changes"].as_array().unwrap();
+    assert_eq!(changes.len(), 24);
+    assert_eq!(changes[0]["revision"], 2);
+    assert_eq!(changes[23]["revision"], 25);
+    assert_eq!(changes[23]["actor"], "0-colonel");
+    assert_eq!(after["next_after"], 25);
+    assert!(status("25")["changes"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn status_reports_pending_replacements_overdue_requests_and_missing_evidence() {
+    use formation_store::contract::{GroupUpdate, Request, RequestState};
+
+    let home = Home::new();
+    home.write_duty(b"[duty.global]\n[duty.lieutenant]\nstarting=\"Check the opening state\"\n");
+    home.open("status-evidence", PLAN);
+    home.join("0-colonel", OPENING);
+    home.join("orbit-lt", LIEUTENANT);
+    let store = HomeStore::open(&home.path()).unwrap();
+    let id = GroupId::try_new("g-23").unwrap();
+    let generation = store
+        .read()
+        .unwrap()
+        .group(&id)
+        .unwrap()
+        .seats()
+        .get("orbit-lt")
+        .unwrap()
+        .unwrap()
+        .generation;
+    let saved = save_close_fixture(
+        &home,
+        "status-evidence",
+        LIEUTENANT,
+        1,
+        b"private evidence bytes",
+    );
+    let artifact = saved["artifact_id"].as_str().unwrap();
+    home.ok_as(
+        Some(LIEUTENANT),
+        &[
+            "duty",
+            "report",
+            "orbit-lt",
+            "--group",
+            "g-23",
+            "--phase",
+            "starting",
+            "--generation",
+            &generation.to_string(),
+            "--reason",
+            "checked",
+            "--artifact",
+            artifact,
+            "--json",
+        ],
+        b"",
+    );
+    let status = |caller: Option<&str>| {
+        let args = ["status", "--group", "g-23", "--json"];
+        if caller.is_some() {
+            return home.ok_as(caller, &args, b"");
+        }
+        let mut command = home.command(None);
+        command.args(args);
+        let view = support::on_terminal(command);
+        assert!(view.status.success(), "{}", view.stderr);
+        serde_json::from_str(&view.stdout).unwrap()
+    };
+    let gaps = status(None)["gaps"].to_string();
+    assert!(gaps.contains("duty/orbit-lt/starting"));
+    assert!(!gaps.contains("required duty evidence unavailable"));
+
+    let bytes = home
+        .path()
+        .join("groups/g-23/artifacts")
+        .join(artifact)
+        .join(saved["file_name"].as_str().unwrap());
+    std::fs::rename(&bytes, bytes.with_extension("retained")).unwrap();
+    let now = time::OffsetDateTime::now_utc();
+    store
+        .write_group(&id, |tx| {
+            assert!(tx.seats().touch("orbit-lt", now.unix_timestamp())?);
+            tx.begin_start(&BeginSeatStart {
+                seat: "orbit-lt",
+                token: "status-fixture-replacement",
+                expected_generation: generation,
+                replace: true,
+                supersedes: None,
+                at: now.unix_timestamp(),
+            })?;
+            for (request_id, updated_at) in [
+                ("overdue", time::OffsetDateTime::UNIX_EPOCH),
+                ("fresh", now),
+            ] {
+                tx.requests().insert(&Request {
+                    id: request_id.to_owned(),
+                    asker: "orbit-lt".to_owned(),
+                    class: "fixture".to_owned(),
+                    workspace: "orbit".to_owned(),
+                    binds: vec![],
+                    record: "example-record".to_owned(),
+                    ask: "Choose the next item".to_owned(),
+                    options: vec![],
+                    recommendation: "first".to_owned(),
+                    blocking: false,
+                    opened_at: time::OffsetDateTime::UNIX_EPOCH,
+                    updated_at,
+                    state: RequestState::Open {
+                        holder: Some("orbit-lt".to_owned()),
+                    },
+                    advice: vec![],
+                    overturned: vec![],
+                })?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let qualified = format!("g-23/{artifact}");
+    let other_group = format!("unrelated/{artifact}");
+    store
+        .write(|tx| {
+            tx.groups().update(
+                &id,
+                &GroupUpdate {
+                    expected_revision: 1,
+                    kind: GroupChangeKind::Update,
+                    title: None,
+                    actor: Some("orbit-lt"),
+                    reason: "preserve original intervention",
+                    at: now.unix_timestamp(),
+                    affected_ids: &[],
+                    evidence_refs: &[
+                        artifact.to_owned(),
+                        qualified.clone(),
+                        other_group.clone(),
+                        "private-external-reference".to_owned(),
+                    ],
+                },
+            )
+        })
+        .unwrap();
+
+    let view = status(None);
+    assert_eq!(view["missed_follow_ups"].as_array().unwrap().len(), 1);
+    assert_eq!(view["missed_follow_ups"][0]["request"], "overdue");
+    let seat = view["platoons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|platoon| platoon["seats"].as_array().unwrap())
+        .find(|seat| seat["seat"] == "orbit-lt")
+        .unwrap();
+    assert_eq!(seat["pickup"], "online");
+    assert_eq!(seat["replacement_pending"], true);
+    assert_eq!(
+        view["gaps"],
+        json!([
+            "duty/canon-lt/starting (canon-lt starting duty lacks current verified evidence)",
+            "duty/formation-lt/starting (formation-lt starting duty lacks current verified evidence)",
+            "duty/orbit-lt/starting (orbit-lt starting duty lacks current verified evidence)",
+            "duty/scribe-lt/starting (scribe-lt starting duty lacks current verified evidence)",
+            "orbit-lt required duty evidence unavailable",
+        ])
+    );
+    assert!(!view.to_string().contains(bytes.to_str().unwrap()));
+    assert!(!view.to_string().contains("private evidence bytes"));
+    assert_eq!(
+        view["changes"][1]["reason"],
+        "preserve original intervention"
+    );
+    assert_eq!(
+        view["changes"][1]["evidence_refs"],
+        json!([
+            artifact,
+            qualified,
+            other_group,
+            "private-external-reference"
+        ])
+    );
+    let author = status(Some(LIEUTENANT));
+    assert_eq!(
+        author["changes"][1]["reason"],
+        "preserve original intervention"
+    );
+    assert_eq!(
+        author["changes"][1]["evidence_refs"],
+        json!([artifact, qualified])
+    );
+    let other = status(Some(OPENING));
+    assert_eq!(other["missed_follow_ups"], json!([]));
+    assert!(other["changes"][1]["reason"].is_null());
+    assert_eq!(
+        other["changes"][1]["evidence_refs"],
+        json!([artifact, qualified])
+    );
+    let repeat = status(None);
+    assert_eq!(repeat["changes"], view["changes"]);
+    assert_eq!(repeat["revision"], view["revision"]);
+    assert_eq!(repeat["gaps"], view["gaps"]);
+}
+
+#[test]
+fn successor_opening_pins_source_and_exports_verified_evidence_within_scope() {
+    use formation_store::contract::handoff::ArchivedHandoffGap;
+    use formation_store::contract::{CloseGroup, GroupCloseKind};
+
+    let home = Home::new();
+    home.write_duty(b"[duty.global]\n");
+    let first = home.open("first-order", PLAN);
+    assert!(first.get("predecessor").is_none());
+    home.join("0-colonel", OPENING);
+    home.join("orbit-lt", LIEUTENANT);
+    let proof = home.root.path().join("successor-proof.log");
+    std::fs::write(&proof, b"artifact body may not appear in an export").unwrap();
+    let published = evidence::save(
+        &home.path(),
+        "g-23",
+        "orbit-lt",
+        Some(LIEUTENANT),
+        &proof,
+        None,
+    );
+    let artifact = published.as_str();
+    let evidence = format!("g-23/{artifact}");
+    std::fs::remove_file(proof).unwrap();
+    write_report(&home, "orbit", LIEUTENANT, "0", Some(&evidence));
+    write_summary(&home, "0", &["orbit=1"]);
+    let store = HomeStore::open(&home.path()).unwrap();
+    let close = |id: &str| {
+        let group = GroupId::try_new(id).unwrap();
+        store
+            .write(|tx| {
+                tx.groups().close(
+                    &group,
+                    &CloseGroup {
+                        expected_revision: 1,
+                        kind: GroupCloseKind::Verified,
+                        actor: Some("general"),
+                        reason: "Fixture closure",
+                        successors: &[],
+                        at: 50,
+                        affected_ids: &[],
+                        evidence_refs: &[],
+                    },
+                )
+            })
+            .unwrap()
+            .revision
+    };
+    let prior_revision = close("g-23");
+    let open_as_operator = |id: &str, attempt: &str, from: Option<&str>| {
+        let mut command = home.command(None);
+        command.args([
+            "group",
+            "add",
+            "--attempt",
+            attempt,
+            "--scribe-id",
+            id,
+            "--json",
+        ]);
+        if let Some(from) = from {
+            command.args(["--from", from]);
+        }
+        support::on_terminal_with_input(command, home.root.path(), PLAN)
+    };
+    let opened = open_as_operator("g-24", "second-order", None);
+    assert!(opened.status.success(), "{}", opened.stderr);
+    let opened: Value = serde_json::from_str(&opened.stdout).unwrap();
+    let prior = json!({"group":"g-23", "revision":prior_revision, "handoff_available":true});
+    assert_eq!(opened["predecessor"], prior);
+    let join = |seat, session| {
+        home.ok_as(
+            Some(session),
+            &["mail", "join", seat, "--group", "g-24", "--json"],
+            b"",
+        )
+    };
+    join("orbit-lt", "successor-orbit-session");
+    join("scribe-lt", "successor-scribe-session");
+    let read = ["group", "handoff", "g-23", "--unit", "orbit", "--json"];
+    let slate = home.ok_as(Some("successor-orbit-session"), &read, b"");
+    assert_eq!(slate["revision"], prior_revision);
+    assert_eq!(
+        slate["drafts"][0]["evidence"],
+        json!([{"group":"g-23", "artifact":artifact}])
+    );
+    assert_eq!(slate["drafts"].as_array().unwrap().len(), 1);
+    home.refused_as(
+        Some("successor-scribe-session"),
+        &read,
+        b"",
+        "group_handoff_refused",
+    );
+    let markdown = home.run_as(
+        Some("successor-orbit-session"),
+        &["group", "handoff", "g-23", "--unit", "orbit", "--markdown"],
+        b"",
+    );
+    assert!(markdown.status.success(), "{markdown:?}");
+    let text = String::from_utf8(markdown.stdout).unwrap();
+    assert!(text.contains(&format!("Revision {prior_revision}")));
+    assert!(text.contains(&evidence));
+    assert!(!text.contains("artifact body may not appear"));
+    let goldens = cw_testkit::Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
+    goldens
+        .check(
+            "output/group-handoff.md",
+            &text.replace(artifact, "ARTIFACT"),
+        )
+        .unwrap();
+    let bytes = home
+        .path()
+        .join("groups/g-23/artifacts")
+        .join(artifact)
+        .join("successor-proof.log");
+    std::fs::remove_file(&bytes).unwrap();
+    let blocked = home.ok_as(Some("successor-orbit-session"), &read, b"");
+    assert_eq!(blocked["drafts"][0]["evidence"], json!([]));
+    assert_eq!(blocked["gaps"][0]["id"], "handoff-evidence/orbit");
+    let missing = home.run_as(
+        Some("successor-orbit-session"),
+        &["group", "handoff", "g-23", "--unit", "orbit", "--markdown"],
+        b"",
+    );
+    assert!(missing.status.success(), "{missing:?}");
+    let text = String::from_utf8(missing.stdout).unwrap();
+    assert!(text.contains("handoff-evidence/orbit"));
+    assert!(!text.contains(&evidence));
+    assert!(!text.contains("artifact body may not appear"));
+    let denied = home.run_as(
+        Some("successor-scribe-session"),
+        &["group", "handoff", "g-23", "--unit", "orbit", "--markdown"],
+        b"",
+    );
+    assert!(!denied.status.success(), "{denied:?}");
+    assert!(denied.stdout.is_empty(), "{denied:?}");
+    let source = GroupId::try_new("g-23").unwrap();
+    let snapshot = store.read().unwrap();
+    let archive = snapshot
+        .group(&source)
+        .unwrap()
+        .handoff_archive()
+        .unwrap()
+        .unwrap();
+    assert_eq!(archive.revision, prior_revision);
+    assert_eq!(archive.drafts[0].evidence.len(), 1);
+    drop(snapshot);
+
+    // A second, independent lineage only creates ambiguity for a new opening.
+    home.ok(
+        &[
+            "group",
+            "add",
+            "--attempt",
+            "independent",
+            "--scribe-id",
+            "g-25",
+            "--json",
+        ],
+        PLAN,
+    );
+    let incomplete_id = GroupId::try_new("g-25").unwrap();
+    store
+        .write(|tx| {
+            tx.groups().close_with_handoff_gaps(
+                &incomplete_id,
+                &CloseGroup {
+                    expected_revision: 1,
+                    kind: GroupCloseKind::Incomplete,
+                    actor: Some("general"),
+                    reason: "Fixture gap",
+                    successors: &["orbit-lt".to_owned()],
+                    at: 51,
+                    affected_ids: &[],
+                    evidence_refs: &[],
+                },
+                &[
+                    ArchivedHandoffGap {
+                        id: "handoff/orbit".to_owned(),
+                        successor: "orbit-lt".to_owned(),
+                    },
+                    ArchivedHandoffGap {
+                        id: "duty/orbit-lt/closing".to_owned(),
+                        successor: "orbit-lt".to_owned(),
+                    },
+                    ArchivedHandoffGap {
+                        id: "duty/scribe-lt/closing".to_owned(),
+                        successor: "orbit-lt".to_owned(),
+                    },
+                ],
+            )
+        })
+        .unwrap();
+    let resumed = open_as_operator("g-24", "second-order", None);
+    assert!(resumed.status.success(), "{}", resumed.stderr);
+    let resumed: Value = serde_json::from_str(&resumed.stdout).unwrap();
+    assert_eq!(resumed["predecessor"], prior);
+    let ambiguous = open_as_operator("g-26", "third-order", None);
+    assert!(!ambiguous.status.success());
+    assert!(ambiguous.stderr.contains("multiple closed groups match"));
+    let selected = open_as_operator("g-26", "third-order", Some("g-25"));
+    assert!(selected.status.success(), "{}", selected.stderr);
+    let selected: Value = serde_json::from_str(&selected.stdout).unwrap();
+    assert_eq!(
+        selected["predecessor"],
+        json!({"group":"g-25","revision":2,"handoff_available":true})
+    );
+    let mut human = home.command(None);
+    human.args([
+        "group",
+        "add",
+        "--attempt",
+        "third-order",
+        "--scribe-id",
+        "g-26",
+    ]);
+    let human = support::on_terminal_with_input(human, home.root.path(), PLAN);
+    assert!(human.status.success(), "{}", human.stderr);
+    assert!(
+        human
+            .stdout
+            .contains("predecessor g-25 at revision 2  handoff available")
+    );
+    home.ok_as(
+        Some("successor-incomplete-session"),
+        &["mail", "join", "orbit-lt", "--group", "g-26", "--json"],
+        b"",
+    );
+    let incomplete = home.ok_as(
+        Some("successor-incomplete-session"),
+        &["group", "handoff", "g-25", "--unit", "orbit", "--json"],
+        b"",
+    );
+    assert_eq!(incomplete["closure"]["kind"], "incomplete");
+    assert_eq!(incomplete["closure"]["successors"], json!(["orbit-lt"]));
+    assert_eq!(
+        incomplete["gaps"],
+        json!([
+            {"id":"handoff/orbit","message":"accepted at incomplete close",
+             "successor":"orbit-lt"},
+            {"id":"duty/orbit-lt/closing","message":"accepted at incomplete close",
+             "successor":"orbit-lt"}
+        ])
+    );
+    let markdown = home.run_as(
+        Some("successor-incomplete-session"),
+        &["group", "handoff", "g-25", "--unit", "orbit", "--markdown"],
+        b"",
+    );
+    assert!(markdown.status.success(), "{markdown:?}");
+    let text = String::from_utf8(markdown.stdout).unwrap();
+    assert!(text.contains("`duty/orbit-lt/closing` accepted at incomplete close by `orbit-lt`"));
+    assert!(!text.contains("duty/scribe-lt/closing"));
+
+    legacy_room::closed(&home.path().join("rooms/legacy-prior"), true);
+    let legacy = open_as_operator("g-27", "from-legacy", Some("legacy-prior"));
+    assert!(legacy.status.success(), "{}", legacy.stderr);
+    let legacy: Value = serde_json::from_str(&legacy.stdout).unwrap();
+    assert_eq!(
+        legacy["predecessor"],
+        json!({"group":"legacy-prior","revision":null,"handoff_available":false})
+    );
+    home.ok_as(
+        Some("legacy-successor-session"),
+        &["mail", "join", "orbit-lt", "--group", "g-27", "--json"],
+        b"",
+    );
+    let legacy = home.ok_as(
+        Some("legacy-successor-session"),
+        &["group", "handoff", "legacy-prior", "--json"],
+        b"",
+    );
+    assert_eq!(legacy["gaps"][0]["id"], "handoff-unavailable");
+}
+
+#[test]
+fn group_list_keeps_last_seen_after_terminal_unbind_rebind_and_mail_leave() {
+    let claude_prompt = |home: &Home, session: &str| {
+        let mut hook = home.command(None);
+        hook.env("CLAUDE_CODE_SESSION_ID", session).args([
+            "hook",
+            "--provider",
+            "claude",
+            "--event",
+            "user-prompt",
+        ]);
+        let input = json!({
+            "session_id": session,
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": "Check the build.",
+            "cwd": "/project",
+        });
+        let out =
+            support::output_with_input(&mut hook, home.root.path(), input.to_string().as_bytes());
+        assert!(out.status.success(), "{session}: {out:?}");
+    };
+    let join_claude = |home: &Home, seat: &str, session: &str| {
+        let mut command = home.command(None);
+        command
+            .env("CLAUDE_CODE_SESSION_ID", session)
+            .args(["mail", "join", seat, "--group", "g-23", "--json"]);
+        let out = support::output_with_input(&mut command, home.root.path(), b"");
+        assert!(out.status.success(), "{seat}: {out:?}");
+    };
+    let terminal_ok = |home: &Home, args: &[&str]| -> Value {
+        let mut command = home.command(None);
+        command.args(args);
+        let out = support::on_terminal(command);
+        assert!(out.status.success(), "{args:?}: {}", out.stderr);
+        serde_json::from_str(&out.stdout).unwrap()
+    };
+    let group_last_seen = |home: &Home| -> Value {
+        home.groups()
+            .into_iter()
+            .find(|group| group["id"] == "g-23")
+            .unwrap()["last_seen"]
+            .clone()
+    };
+    let group_table_last_seen = |home: &Home| -> Option<String> {
+        let mut command = home.command(None);
+        command.args(["group", "list"]);
+        let out = support::on_terminal_sized(command, 200);
+        assert!(out.status.success(), "{}", out.stderr);
+        let header = out
+            .stdout
+            .lines()
+            .find(|line| line.starts_with("GROUP"))
+            .unwrap_or_else(|| panic!("missing header in:\n{}", out.stdout));
+        let col = header.find("LAST SEEN")?;
+        let row = out
+            .stdout
+            .lines()
+            .find(|line| line.starts_with("g-23 "))
+            .unwrap_or_else(|| panic!("missing g-23 row in:\n{}", out.stdout));
+        let cell = row.get(col..).unwrap_or("").trim();
+        (!cell.is_empty() && cell != "-").then(|| cell.to_owned())
+    };
+    let assert_seat_away = |home: &Home, seat: &str, msg_id: &str| {
+        let who = terminal_ok(home, &["mail", "who", "--group", "g-23", "--json"]);
+        let row = who["seats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == seat)
+            .unwrap_or_else(|| panic!("missing {seat} in {who}"));
+        assert_eq!(row["held"], false, "{seat}: {row}");
+        assert_eq!(row["recipient_state"], "away", "{seat}: {row}");
+        assert_eq!(row["seen"], Value::Null, "{seat}: {row}");
+
+        let sent = terminal_ok(
+            home,
+            &[
+                "mail",
+                "send",
+                seat,
+                "--group",
+                "g-23",
+                "--id",
+                msg_id,
+                "--body",
+                "Status check.",
+                "--json",
+            ],
+        );
+        assert_eq!(sent["held"], false, "{seat}: {sent}");
+        assert_eq!(sent["recipient_state"], "away", "{seat}: {sent}");
+        assert_eq!(sent["recipient_seen"], Value::Null, "{seat}: {sent}");
+    };
+
+    // 1. Terminal unbind (`mail join` with no session) keeps `group list` LAST SEEN.
+    let unbind_home = Home::new();
+    unbind_home.open("last-seen-unbind", PLAN);
+    join_claude(&unbind_home, "0-colonel", "claude-unbind-1");
+    claude_prompt(&unbind_home, "claude-unbind-1");
+    let before = group_last_seen(&unbind_home);
+    assert!(before.is_string(), "{before}");
+    let before_cell = group_table_last_seen(&unbind_home);
+    assert!(before_cell.is_some());
+
+    let unbound = terminal_ok(
+        &unbind_home,
+        &["mail", "join", "0-colonel", "--group", "g-23", "--json"],
+    );
+    assert_eq!(unbound["rebound"], true, "{unbound}");
+    assert_eq!(group_last_seen(&unbind_home), before);
+    assert_eq!(group_table_last_seen(&unbind_home), before_cell);
+    assert_seat_away(&unbind_home, "0-colonel", "after-terminal-unbind");
+
+    // 2. Session replacement keeps the recent activity even when another seat was active earlier.
+    let rebind_home = Home::new();
+    rebind_home.open("last-seen-rebind", PLAN);
+    join_claude(&rebind_home, "orbit-lt", "claude-older-1");
+    claude_prompt(&rebind_home, "claude-older-1");
+    rebind_home.sql(
+        "UPDATE group_seat SET seen = seen - 7200 WHERE group_id = 'g-23' AND name = 'orbit-lt';",
+    );
+    join_claude(&rebind_home, "0-colonel", "claude-rebind-1");
+    claude_prompt(&rebind_home, "claude-rebind-1");
+    let recent = group_last_seen(&rebind_home);
+    assert!(recent.is_string(), "{recent}");
+    let recent_cell = group_table_last_seen(&rebind_home);
+    assert!(recent_cell.is_some());
+
+    join_claude(&rebind_home, "0-colonel", "claude-rebind-2");
+    assert_eq!(group_last_seen(&rebind_home), recent);
+    assert_eq!(group_table_last_seen(&rebind_home), recent_cell);
+    assert_seat_away(&rebind_home, "0-colonel", "after-session-rebind");
+
+    // Once the replacement occupant is active, per-seat presence returns.
+    claude_prompt(&rebind_home, "claude-rebind-2");
+    let who_after = terminal_ok(&rebind_home, &["mail", "who", "--group", "g-23", "--json"]);
+    let colonel = who_after["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == "0-colonel")
+        .unwrap();
+    assert_eq!(colonel["held"], true, "{colonel}");
+    assert!(colonel["seen"].is_string(), "{colonel}");
+    assert!(
+        group_last_seen(&rebind_home).as_str().unwrap() >= recent.as_str().unwrap(),
+        "expected last_seen >= {recent}"
+    );
+
+    // 3. `mail leave` on an unrostered seat keeps `group list` LAST SEEN.
+    let leave_home = Home::new();
+    leave_home.open("last-seen-leave", PLAN);
+    join_claude(&leave_home, "stray-helper", "claude-leave-1");
+    claude_prompt(&leave_home, "claude-leave-1");
+    let before_leave = group_last_seen(&leave_home);
+    assert!(before_leave.is_string(), "{before_leave}");
+    let before_leave_cell = group_table_last_seen(&leave_home);
+    assert!(before_leave_cell.is_some());
+
+    let mut leave = leave_home.command(None);
+    leave
+        .env("CLAUDE_CODE_SESSION_ID", "claude-leave-1")
+        .args(["mail", "leave", "--group", "g-23", "--json"]);
+    let left = support::output_with_input(&mut leave, leave_home.root.path(), b"");
+    assert!(left.status.success(), "{left:?}");
+    assert_eq!(group_last_seen(&leave_home), before_leave);
+    assert_eq!(group_table_last_seen(&leave_home), before_leave_cell);
+    assert_seat_away(&leave_home, "stray-helper", "after-mail-leave");
+
+    // 4. Leaving or unbinding a seat that was never active still reports null / no LAST SEEN.
+    let quiet_home = Home::new();
+    quiet_home.open("last-seen-quiet", PLAN);
+    join_claude(&quiet_home, "stray-quiet", "claude-quiet-1");
+    let mut quiet_leave = quiet_home.command(None);
+    quiet_leave
+        .env("CLAUDE_CODE_SESSION_ID", "claude-quiet-1")
+        .args(["mail", "leave", "--group", "g-23", "--json"]);
+    let quiet_left = support::output_with_input(&mut quiet_leave, quiet_home.root.path(), b"");
+    assert!(quiet_left.status.success(), "{quiet_left:?}");
+    assert_eq!(group_last_seen(&quiet_home), Value::Null);
+    assert_eq!(group_table_last_seen(&quiet_home), None);
+}
+
+#[test]
+fn duty_gaps_are_visible_before_and_during_close() {
+    let home = Home::new();
+    home.write_duty(
+        b"[duty.global]\n[duty.lieutenant]\nstarting=\"Start work\"\nclosing=\"Finish work\"\n",
+    );
+    home.open("duty-gap-visibility", PLAN);
+    home.join("0-colonel", OPENING);
+    home.join("orbit-lt", LIEUTENANT);
+    let status = home.ok_as(Some(OPENING), &["status", "--group", "g-23", "--json"], b"");
+    assert!(
+        status["gaps"]
+            .to_string()
+            .contains("duty/orbit-lt/starting"),
+        "{status}"
+    );
+    let text = home.run_as(Some(OPENING), &["status", "--group", "g-23"], b"");
+    assert!(String::from_utf8_lossy(&text.stdout).contains("duty/orbit-lt/starting"));
+    let evidence = home.root.path().join("start-evidence.txt");
+    std::fs::write(&evidence, b"started").unwrap();
+    let mut duty = vec![
+        "duty",
+        "report",
+        "orbit-lt",
+        "--group",
+        "g-23",
+        "--phase",
+        "starting",
+        "--generation",
+        "1",
+        "--reason",
+        "started",
+        "--json",
+    ];
+    duty.extend(["--evidence-file", evidence.to_str().unwrap()]);
+    home.ok_as(Some(LIEUTENANT), &duty, b"");
+    let unverified = home.ok_as(Some(OPENING), &["status", "--group", "g-23", "--json"], b"");
+    assert!(
+        unverified["gaps"]
+            .to_string()
+            .contains("duty/orbit-lt/starting")
+    );
+    duty[1] = "verify";
+    duty.truncate(duty.len() - 2);
+    home.ok_as(Some(OPENING), &duty, b"");
+    let verified = home.ok_as(Some(OPENING), &["status", "--group", "g-23", "--json"], b"");
+    assert!(
+        !verified["gaps"]
+            .to_string()
+            .contains("duty/orbit-lt/starting")
+    );
+    let suspend = home.ok(
+        &[
+            "group",
+            "update",
+            "g-23",
+            "--revision",
+            "1",
+            "--suspend",
+            "--json",
+        ],
+        b"",
+    );
+    assert!(
+        suspend["closing_duty_gaps"]
+            .to_string()
+            .contains("duty/orbit-lt/closing"),
+        "{suspend}"
+    );
+    let receipt = json!({
+        "admission_fence": {"id": "f", "owner": "o"}, "reconciled": true,
+        "active_writers": [], "evidence": [], "outstanding": [],
+    })
+    .to_string();
+    let inventory = save_close_fixture(&home, "gap-inventory", OPENING, 2, receipt.as_bytes());
+    let store = HomeStore::open(&home.path()).unwrap();
+    let id = GroupId::try_new("g-23").unwrap();
+    let (reader, _) = store
+        .write_group(&id, |tx| {
+            tx.watch_reader().register("orbit-lt", 1234, 1, i64::MAX)
+        })
+        .unwrap();
+    let close = [
+        "group",
+        "close",
+        "g-23",
+        "--revision",
+        "2",
+        "--inventory",
+        inventory["artifact_id"].as_str().unwrap(),
+        "--confirm",
+        "--json",
+    ];
+    let output = home.run_as(Some(OPENING), &close, b"");
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(!output.status.success());
+    assert!(
+        error.contains("leases are still live") && error.contains("duty/orbit-lt/closing"),
+        "{error}"
+    );
+    home.sql("DROP TRIGGER group_duty_snapshot_no_update;");
+    let unreadable = concat!(
+        "UPDATE group_duty_snapshot SET text = '[broken', ",
+        "digest = 'sha256:af035063bb96e3848cd647faef081c579c0648bae24a80f9ae2a633935da83c2' ",
+        "WHERE group_id = 'g-23';",
+    );
+    let cases = [
+        (
+            "UPDATE group_duty_snapshot SET digest = 'corrupt' WHERE group_id = 'g-23';",
+            "pinned duties failed integrity verification",
+        ),
+        (unreadable, "pinned duties are unreadable"),
+    ];
+    for (statement, _) in cases {
+        home.sql(statement);
+        let output = home.run_as(Some(OPENING), &close, b"");
+        assert!(!output.status.success(), "{statement}: {output:?}");
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], "group_close_refused", "{error}");
+        let message = error["error"].as_str().unwrap();
+        assert!(
+            message.contains("leases are still live") && message.contains("duty gaps unavailable"),
+            "{message}"
+        );
+    }
+    store
+        .write_group(&id, |tx| tx.watch_reader().leave(reader, 1))
+        .unwrap();
+    for (statement, expected) in cases {
+        home.sql(statement);
+        let output = home.run_as(Some(OPENING), &close, b"");
+        assert!(!output.status.success(), "{statement}: {output:?}");
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], "group_close_refused", "{error}");
+        assert!(
+            error["error"].as_str().unwrap().contains(expected),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn starting_duty_reminders_skip_retired_and_keep_current_seats() {
+    let home = Home::new();
+    home.write_duty(
+        concat!(
+            "[duty.global]\n[duty.lieutenant]\nstarting=\"Start work\"\n",
+            "closing=\"Finish work\"\n[duty.sergeant]\nstarting=\"Start work\"\n",
+            "closing=\"Finish work\"\n"
+        )
+        .as_bytes(),
+    );
+    home.open("starting-duty-current-seats", PLAN);
+    home.join("0-colonel", OPENING);
+    // Unverified incumbent: joined, with no verified starting evidence.
+    home.join("orbit-lt", LIEUTENANT);
+    // Active unjoined: its session moved to another seat in the group, so a seat row
+    // remains without a session.
+    home.join("formation-lt", "formation-lt-session");
+    home.join("0-maj-architecture", "formation-lt-session");
+    // Retired after joining.
+    home.join("orbit-sgt-1", "orbit-sgt-session");
+    home.ok(
+        &[
+            "roster",
+            "retire",
+            "orbit-sgt-1",
+            "--group",
+            "g-23",
+            "--confirm",
+            "--json",
+        ],
+        b"",
+    );
+    // Retired while still planned, with no session.
+    home.ok(
+        &[
+            "roster",
+            "retire",
+            "scribe-lt",
+            "--group",
+            "g-23",
+            "--confirm",
+            "--json",
+        ],
+        b"",
+    );
+    // `canon-lt` stays planned and assignable, with no seat row.
+
+    let status = home.ok_as(Some(OPENING), &["status", "--group", "g-23", "--json"], b"");
+    let gaps = status["gaps"].to_string();
+    for kept in [
+        "duty/orbit-lt/starting",
+        "duty/formation-lt/starting",
+        "duty/canon-lt/starting",
+    ] {
+        assert!(gaps.contains(kept), "missing {kept}: {status}");
+    }
+    for retired in ["duty/orbit-sgt-1/starting", "duty/scribe-lt/starting"] {
+        assert!(!gaps.contains(retired), "retired {retired}: {status}");
+    }
+    let text = home.run_as(Some(OPENING), &["status", "--group", "g-23"], b"");
+    assert!(text.status.success(), "{text:?}");
+    let stdout = String::from_utf8_lossy(&text.stdout);
+    assert!(stdout.contains("duty/orbit-lt/starting"), "{stdout}");
+    assert!(!stdout.contains("duty/scribe-lt/starting"), "{stdout}");
+    assert!(!stdout.contains("duty/orbit-sgt-1/starting"), "{stdout}");
+}
+
+#[test]
+fn suspend_checks_retained_closing_duty_bytes() {
+    let home = Home::new();
+    home.write_duty(b"[duty.global]\n[duty.lieutenant]\nclosing=\"Finish work\"\n");
+    home.open("duty-closing-bytes", PLAN);
+    home.join("0-colonel", OPENING);
+    home.join("orbit-lt", LIEUTENANT);
+    let proof = home.root.path().join("closing-evidence.txt");
+    std::fs::write(&proof, b"finished").unwrap();
+    let mut duty = vec![
+        "duty",
+        "report",
+        "orbit-lt",
+        "--group",
+        "g-23",
+        "--phase",
+        "closing",
+        "--generation",
+        "1",
+        "--reason",
+        "finished",
+        "--json",
+    ];
+    duty.extend(["--evidence-file", proof.to_str().unwrap()]);
+    let report = home.ok_as(Some(LIEUTENANT), &duty, b"");
+    duty[1] = "verify";
+    duty.truncate(duty.len() - 2);
+    home.ok_as(Some(OPENING), &duty, b"");
+
+    let artifact = report["artifact"].as_str().unwrap();
+    let stored = home
+        .path()
+        .join("groups/g-23/artifacts")
+        .join(artifact)
+        .join("closing-evidence.txt");
+    let gap = format!(
+        "duty/orbit-lt/closing (orbit-lt closing duty evidence g-23/{artifact} is unavailable \
+         or failed integrity checks)"
+    );
+    let suspend = |session, revision: &str, json: bool| {
+        let mut args = vec![
+            "group",
+            "update",
+            "g-23",
+            "--revision",
+            revision,
+            "--suspend",
+        ];
+        if json {
+            args.push("--json");
+        }
+        let out = home.run_as(session, &args, b"");
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let resume = |revision: &str| {
+        home.ok(
+            &[
+                "group",
+                "update",
+                "g-23",
+                "--revision",
+                revision,
+                "--resume",
+                "--json",
+            ],
+            b"",
+        );
+    };
+
+    let intact: Value = serde_json::from_str(&suspend(Some(OPENING), "1", true)).unwrap();
+    assert!(intact.get("closing_duty_gaps").is_none(), "{intact}");
+    resume("2");
+
+    std::fs::remove_file(&stored).unwrap();
+    let missing: Value = serde_json::from_str(&suspend(Some(OPENING), "3", true)).unwrap();
+    assert_eq!(missing["closing_duty_gaps"], json!([gap]));
+    assert_eq!(missing["status"], "suspended");
+    resume("4");
+    let text = suspend(None, "5", false);
+    assert!(text.contains(&format!("closing gap  {gap}\n")), "{text}");
+    resume("6");
+
+    std::fs::write(&stored, b"tampered").unwrap();
+    std::fs::set_permissions(&stored, std::fs::Permissions::from_mode(0o400)).unwrap();
+    let tampered: Value = serde_json::from_str(&suspend(None, "7", true)).unwrap();
+    assert_eq!(tampered["closing_duty_gaps"], json!([gap]));
+}
