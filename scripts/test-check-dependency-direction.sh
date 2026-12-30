@@ -83,7 +83,6 @@ for source in \
   $'use crate::app;\nuse app::{mail};' \
   $'use crate::app;\npub(crate) use app::{\n    artifact,\n    mail,\n};' \
   $'use crate::app;\nuse self::app::{mail};' \
-  'use super::super::app::{mail};' \
   $'use crate::app as apps;\nuse apps::mail;' \
   $'use crate::{app as apps};\nuse apps::{mail};' \
   $'use crate::app::{self as apps};\nuse apps::{mail};' \
@@ -129,11 +128,13 @@ check reject 'use super::super::{artifact, grant as permissions};'
 check reject 'use crate::{app as a}; use a::{grant::EffectiveSeat as Seat};'
 check reject 'use super::super as a; use a::{grant};'
 check reject 'use crate::app as a; use a as b; use b::grant;'
-check reject 'use crate::app as a; fn example() { a::grant::read(); }'
+check reject $'mod child {\n\tuse crate::app as a;\n    fn example() { a::grant::read(); }\n}'
 check accept 'use crate::app as a; mod nested { use super::local::a; use a::grant; }'
 check reject 'fn example() { crate::app::grant::read(); }'
 check reject 'use crate::app as a; fn example() { self::a :: grant::read(); }'
-check accept 'use crate::app as a; mod nested { use super::local::a; fn example() { a::grant::read(); } }'
+check accept 'use crate::app as a;
+    mod nested { use super::local::a; fn example() { a::grant::read(); } }
+    mod child { mod a { pub mod grant { pub fn read() {} } } fn example() { a::grant::read(); } }'
 check accept 'use formation_store::contract::{grant as local};'
 message='roster must not import seat_view'
 check reject 'use crate::app::{seat_view as view};'
@@ -168,6 +169,21 @@ check accept 'use super::catalog; use formation_store::contract::roster::Rank;'
 cp "$original" "$file"
 file="$app/roster/mod.rs"
 cp "$file" "$original"
+# From roster/mod.rs two parents reach the crate root.
+message='roster must not import mail'
+check reject 'use super::super::app::{mail};'
 check accept 'pub use crate::app::platoon::plan::{decode_plan, validate_plan};'
+message='roster must not import grant'
+check reject 'fn example() { crate::app::
+    grant::read(); }'
+check accept 'fn example() { crate::app
+    ::rank::read(); }'
+# Tabs in source must not shift the scope of imports or inline paths.
+check reject $'mod child {\n\tuse super::super::grant::TOKEN;\n}'
+check reject $'mod child\n{ fn example() {\n\tsuper::super::super::app::grant::read();\n} }'
+check accept 'mod grant { pub const TOKEN: u8 = 0; }
+    mod child { use super::grant::TOKEN; }'
+check accept 'mod app { pub mod grant { pub const TOKEN: u8 = 0; } }
+    mod child { use super::app::grant::TOKEN; }'
 [[ "$failures" -eq 0 ]] || exit 1
 printf '%s\n' 'dependency-direction self-test: passed'

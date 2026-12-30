@@ -239,28 +239,41 @@ use_leaves() {
       }
       return out
     }
-    # Braces outside use trees identify distinct lexical scopes.
-    function scopes(text,    j, ch, token) {
-      for (j = 1; j <= length(text); j++) {
-        ch = substr(text, j, 1)
-        # Inline paths use the same scope lookup but never introduce a binding.
-        if (references && ch ~ /[A-Za-z_]/ &&
-            (j == 1 || substr(text, j - 1, 1) !~ /[A-Za-z0-9_:]/) &&
-            match(substr(text, j), /^[A-Za-z_][A-Za-z_0-9]*([[:space:]]*::[[:space:]]*[A-Za-z_][A-Za-z_0-9]*)+/)) {
-          token = substr(text, j, RLENGTH)
-          j += RLENGTH - 1
-          gsub(/[[:space:]]/, "", token)
-          printf "%s:%d\t2\t%s\t\t%s\t%s\n", FILENAME, FNR, token, $0, FILENAME scope
+    # A newline is whitespace on either side of ::. Keep the first
+    # identifier and its location until another token ends the path.
+    function finish_reference() {
+      if (ref ~ /::/)
+        printf "%s\t2\t%s\t\t%s\t%s\n", ref_loc, ref, ref_line, ref_scope
+      ref = ""
+      separator = 0
+    }
+    function reference(token, identifier) {
+      if (token == "::" && ref != "" && !separator) {
+        separator = 1
+      } else if (identifier && separator) {
+        ref = ref "::" token
+        separator = 0
+      } else {
+        finish_reference()
+        if (identifier) {
+          ref = token
+          ref_loc = FILENAME ":" FNR
+          ref_line = $0
+          ref_scope = FILENAME scope
         }
-        if (ch == "{") scope = scope "/" ++scope_id
-        else if (ch == "}") {
-          for (k = length(scope); k > 0; k--) {
-            if (substr(scope, k, 1) == "/") {
-              scope = substr(scope, 1, k - 1)
-              break
-            }
-          }
-        }
+      }
+    }
+    # Every brace opens a lexical scope, but only mod NAME { adds
+    # a module level for super. The declaration can also span lines.
+    function scopes(text,    token, identifier) {
+      while (match(text, /[A-Za-z_][A-Za-z_0-9]*|::|[^[:space:]]/)) {
+        token = substr(text, RSTART, RLENGTH)
+        text = substr(text, RSTART + RLENGTH)
+        identifier = token ~ /^[A-Za-z_]/
+        if (references) reference(token, identifier)
+        if (token == "{") scope = scope "/" (module == 2 ? "m" : "") ++scope_id
+        else if (token == "}") sub(/\/m?[0-9]+$/, "", scope)
+        module = token == "mod" ? 1 : (module == 1 && identifier ? 2 : 0)
       }
     }
     # Add the word just read to the path, unless it renames it (`as x`).
@@ -282,7 +295,12 @@ use_leaves() {
       pending = renamed = 0
       alias = ""
     }
-    FNR == 1 { in_use = comment_depth = in_str = in_raw = raw_hashes = scope_id = 0; raw_end = scope = "" }
+    FNR == 1 {
+      finish_reference()
+      module = in_use = comment_depth = in_str = in_raw = raw_hashes = scope_id = 0
+      raw_end = scope = ""
+    }
+    END { finish_reference() }
     {
       line = strip_comments($0) " "
       # One pass per statement: a line may hold several.
@@ -367,20 +385,23 @@ app_order_violations() {
       while (scope != "") {
         key = scope SUBSEP name
         if (key in bound) return key
-        if (scope !~ /\/[0-9]+$/) break
-        sub(/\/[0-9]+$/, "", scope)
+        # Blocks inherit bindings. An inline module (/mN) starts its own namespace.
+        if (!sub(/\/[0-9]+$/, "", scope)) break
       }
       return ""
     }
-    function module_depth(file,    parts, count) {
+    function module_depth(file,    parts, count, nested) {
       sub(/^.*\/app\//, "", file)
+      nested = substr(file, index(file, ".rs") + 3)
       sub(/\.rs.*/, ".rs", file)
       count = split(file, parts, "/")
-      return count - (parts[count] == "mod.rs")
+      return gsub(/\/m[0-9]+/, "", nested) + count - (parts[count] == "mod.rs")
     }
     function is_app(path, scope,    key) {
       sub(/::self$/, "", path)
-      if (path ~ /^(::)?crate::app$/ || path ~ /^super(::super)*::app$/) return 1
+      if (path ~ /^(::)?crate::app$/) return 1
+      if (path ~ /^super(::super)*::app$/)
+        return gsub(/::/, "", path) == module_depth(scope) + 1
       if (path ~ /^super(::super)*$/)
         return 1 + gsub(/::/, "", path) == module_depth(scope)
       sub(/^self::/, "", path)
@@ -389,7 +410,10 @@ app_order_violations() {
       return key != "" ? app[key] : path == "app"
     }
     {
-      loc[NR] = $1; path[NR] = $3; alias[NR] = $4; line[NR] = $5; scope[NR] = $6
+      # Source text can contain tabs. Scope is always the last field.
+      loc[NR] = $1; path[NR] = $3; alias[NR] = $4; scope[NR] = $NF
+      line[NR] = $5
+      for (field = 6; field < NF; field++) line[NR] = line[NR] FS $field
       if ($2 == 2) next
       if (alias[NR] == "" && path[NR] !~ /\*$/) {
         name = path[NR]
@@ -397,7 +421,7 @@ app_order_violations() {
         sub(/^.*::/, "", name)
         alias[NR] = name
       }
-      if (alias[NR] != "" && alias[NR] != "_") bound[$6 SUBSEP alias[NR]] = 1
+      if (alias[NR] != "" && alias[NR] != "_") bound[scope[NR] SUBSEP alias[NR]] = 1
     }
     END {
       do {
@@ -412,7 +436,7 @@ app_order_violations() {
       for (i = 1; i <= NR; i++) {
         file = loc[i]
         sub(/^.*\/app\//, "", file)
-        depth = module_depth(file)
+        depth = module_depth(scope[i])
         from = file
         sub(/[.\/].*$/, "", from)
         if (!(from in level)) continue
@@ -421,7 +445,9 @@ app_order_violations() {
         prefix = path[i]
         if (prefix ~ /^super::/) {
           for (n = 0; sub(/^super::/, "", prefix); n++) {}
-          if (!sub(/^app::/, "", prefix) && n != depth) continue
+          if (n == depth + 1) {
+            if (!sub(/^app::/, "", prefix)) continue
+          } else if (n != depth) continue
         } else if (!sub(/^(::)?crate::app::/, "", prefix)) {
           sub(/^self::/, "", prefix)
           root = prefix
