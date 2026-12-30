@@ -80,6 +80,7 @@ structure:
 	bash scripts/test-record-check.sh
 	bash scripts/test-nextest.sh
 	bash scripts/test-ci-docs-only.sh
+	bash scripts/test-ci-lint.sh
 	bash scripts/test-verify-release-ci.sh
 	bash scripts/test-ci-test-cost.sh
 	bash scripts/test-release.sh
@@ -221,7 +222,12 @@ ci-fast: fmt-check structure standards-check docs-check
 	sh scripts/test-standards-recovery.sh
 	sh scripts/test-canon-agent-context.sh
 
-ci-lint: clippy deny
+# Clippy runs before the dependency policy. Independent prerequisites would let
+# `make -j` start cargo-deny beside a Clippy pass, so the two run as recipe
+# lines of one target, which Make runs in order under any job count.
+ci-lint:
+	$(MAKE) clippy
+	$(MAKE) deny
 
 # Full pass. Keep aligned with .github/workflows/ci.yml.
 ci: ci-fast ci-lint test goldens
