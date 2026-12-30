@@ -1,4 +1,4 @@
-//! Roster, rank and unit command output: wire shape and human view.
+//! Roster, group and unit command output: wire shape and human view.
 
 mod catalog;
 mod group;
@@ -54,8 +54,8 @@ pub(crate) fn legacy_unit_list(
 pub(crate) fn result(result: Result<Outcome, formation_core::Error>, mode: Mode) -> ExitCode {
     match result {
         Ok(Outcome::Plan(plan)) => catalog::plan_output(&plan, mode),
-        Ok(Outcome::Ranks(ranks)) => catalog::ranks_output(ranks, mode),
-        Ok(Outcome::Rank(rank)) => catalog::rank_output(rank, mode),
+        Ok(Outcome::Ranks(ranks)) => super::rank::ranks_output(ranks, mode),
+        Ok(Outcome::Rank(rank)) => super::rank::rank_output(rank, mode),
         Ok(Outcome::Units(units)) => catalog::units_output(units, mode),
         Ok(Outcome::Unit(unit)) => catalog::unit_output(unit, mode),
         Ok(Outcome::Groups(listing)) => group::groups_output(&listing, mode),

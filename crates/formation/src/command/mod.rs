@@ -8,6 +8,7 @@ pub(crate) mod hook;
 pub(crate) mod house;
 pub(crate) mod init;
 pub(crate) mod mail;
+pub(crate) mod rank;
 pub(crate) mod request;
 pub(crate) mod roster;
 pub(crate) mod rule;
@@ -34,7 +35,7 @@ pub(crate) enum Command {
     /// Add, move, change and retire companies, platoons and squads.
     Unit(roster::Unit),
     /// Show each rank's duties, limits and commands.
-    Rank(roster::Rank),
+    Rank(rank::Rank),
     /// Read duties, and report or verify them by phase.
     Duty(duty::Duty),
     /// Exchange messages in a private local group.
@@ -104,7 +105,7 @@ pub(crate) fn dispatch(
         Command::Status(args) => status::run(env, &global, args, children.codex),
         Command::Roster(args) => roster::run(&env, &global, args),
         Command::Unit(args) => roster::run_unit(&env, &global, args),
-        Command::Rank(args) => roster::run_rank(&env, &global, args),
+        Command::Rank(args) => rank::run(&env, &global, args),
         Command::Duty(args) => duty::run(&env, &global, args),
         Command::Mail(args) => mail::run(env, &global, args, queue, children),
         Command::Hook(args) => {

@@ -16,6 +16,7 @@ mod grant;
 mod hook;
 mod init;
 mod mail;
+mod rank;
 mod request;
 mod roster;
 mod rule;
@@ -47,6 +48,7 @@ pub(crate) use hook::{
 };
 pub(crate) use init::write as init;
 pub(crate) use mail::{failure as mail_failure, result as mail_result, unnamed_join};
+pub(crate) use rank::result as rank_result;
 pub(crate) use request::write as request;
 pub(crate) use roster::{legacy_unit_list, result as roster_result};
 pub(crate) use rule::{

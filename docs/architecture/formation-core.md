@@ -4,7 +4,7 @@ summary: Application workflows, domain rules, composition and shared runtime in 
 reader: a contributor adding or changing a subject workflow, domain rule, environment lookup or runtime check
 question: what does formation-core own, how are its apps and runtime structured, and what are its public entry points?
 created_date: 2026-12-08
-updated_date: 2026-12-29
+updated_date: 2026-12-30
 ---
 
 # formation-core
@@ -44,9 +44,10 @@ Each subject under `app/` keeps its command and outcome types beside its workflo
 | `app/init/` | Offline installation and reconciliation of the embedded skill, provider hooks and the init receipt |
 | `app/mail/` | Group join (including optional linked Scribe membership after commit) and leave for each **seat** (participant), the `who` workflow and recipient reach lookup, send, inbox polling, sent history, log, threads and acknowledgements |
 | `app/platoon/` | Offline plan decoding, validation and expansion (`plan.rs`) and the shared rank and unit definitions (`catalog.rs`). Roster re-exports their public items so existing Rust paths use the same definitions |
+| `app/rank/` | Offline rank list and show over the platoon catalog. Existing Rust roster commands use the same lookups within their own dispatch |
 | `app/redact.rs` | Applies the shared durability redactor (`formation_store::contract::redaction::RedactedText`) with the secret values captured in `Env` to descriptive fields before persistence |
 | `app/request/` | Opening, advising, passing, settling, reopening, carrying and listing delegated-authority requests. Known workspaces and settlement membership read the store's borrowed `RosterSeat` workspace view; routing policy stays here |
-| `app/roster/` | Rank and unit commands, group lifecycle and staffing, seat operations, briefs and legacy reads. Grant and request use `keeper.rs` to check the general or opening colonel for house loads, grant revocation and carry-over |
+| `app/roster/` | Unit commands, group lifecycle and staffing, seat operations, briefs and legacy reads. Grant and request use `keeper.rs` to check the general or opening colonel for house loads, grant revocation and carry-over |
 | `app/seat_view.rs` | Completes roster add, show and update from one snapshot. Combines roster data with effective grants and active rule counts for group and legacy briefs. Keeps one runtime dispatch and audit path. |
 | `app/status/` | Read-only single-snapshot overview combining roster, inbox, requests, watch state and recent mail |
 | `app/update/` | Release version selection, executable ownership checks, in-process SHA-256 verification and post-update `init` |
@@ -58,7 +59,7 @@ Each subject under `app/` keeps its command and outcome types beside its workflo
 Each level may import earlier levels. Subjects on the same level stay independent.
 
 1. `artifact`, `platoon`, `redact` and `wake`
-2. `duty`
+2. `duty` and `rank`
 3. `roster`
 4. `grant` and `mail`
 5. `request`, `watch` and `seat_view`
@@ -127,6 +128,7 @@ Public `exec` entry points per subject app:
 | `init` | `app::init::exec` |
 | `mail` | `app::mail::exec` |
 | `request` | `app::request::exec` |
+| `rank` | `app::rank::exec` |
 | `roster` | `app::roster::exec` |
 | `status` | `app::status::exec` |
 | `update` | `app::update::exec` |
