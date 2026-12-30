@@ -4,7 +4,7 @@ summary: Operator procedure for validating, publishing and promoting a Formation
 reader: The Formation release operator
 question: How do I sign, publish and promote a reviewed release?
 created_date: 2026-11-29
-updated_date: 2026-12-17
+updated_date: 2026-12-30
 last_validated: 2026-12-17
 ---
 
@@ -88,24 +88,18 @@ The release workflow signs `formation-checksums.txt` with RSA PKCS#1 v1.5 and SH
 
 ## Prepare and validate the candidate
 
-1. Open and merge the release preparation PR into `agent-main`. Confirm every version file below matches the release version and [CHANGELOG.md](CHANGELOG.md) contains a non-empty `## X.Y.Z - YYYY-MM-DD` section:
+1. Open the release preparation PR against `agent-main`, apply the `mac-ci` label before the final push and wait for Linux and macOS to pass on the final head before merging. Label changes alone start no checks. If the final push already happened, reopen the labeled PR. Confirm every version file below matches the release version and [CHANGELOG.md](CHANGELOG.md) contains a non-empty `## X.Y.Z - YYYY-MM-DD` section:
    - `Cargo.toml`
    - all three Formation entries in `Cargo.lock`: `formation`, `formation-core` and `formation-store`
    - `plugin/.claude-plugin/plugin.json`
    - `plugin/.codex-plugin/plugin.json`
    - `plugin/plugin.json`
    - `npm/package.json`
-2. Confirm hosted CI is green on Linux and macOS for the merged preparation commit on `origin/agent-main`. Take the full commit ID from the merged PR and run the verifier. It accepts only a completed push or manual run whose head SHA is that commit and whose Linux and macOS jobs both succeeded:
+2. Dispatch full CI on the exact merged preparation commit before tagging. Push runs skip macOS. Use a fresh temporary branch so the dispatch stays on that commit even if `agent-main` advances. This run builds and tests without tagging or publishing.
 
    ```sh
    release=$(gh pr view "<PR number>" --json state,mergeCommit --jq 'select(.state == "MERGED") | .mergeCommit.oid') &&
    test -n "$release" &&
-   scripts/verify-release-ci.sh "$release"
-   ```
-
-   If it exits 0, go to step 3. A green macOS job on a later `agent-main` head does not count. Branch pushes share one macOS queue, so a newer push can replace the preparation commit's pending macOS job while an earlier one runs. When the verifier fails, wait for any run still in progress on the commit, then rerun it. If a job was cancelled or never started and the branch has moved, run CI on the exact commit through a temporary branch. A manual run has its own queue, so a push cannot supersede it, and it never tags or publishes:
-
-   ```sh
    ci_branch="ci/release-vX.Y.Z" &&
    git fetch origin &&
    git merge-base --is-ancestor "$release" origin/agent-main &&
@@ -113,11 +107,14 @@ The release workflow signs `formation-checksums.txt` with RSA PKCS#1 v1.5 and SH
    gh workflow run ci.yml --ref "$ci_branch"
    ```
 
-   When that run finishes, rerun `scripts/verify-release-ci.sh "$release"`; it checks the run's head SHA and both jobs. If the run started on some other commit, because someone pushed to `ci_branch` first, the verifier rejects it: delete the branch and start again. Delete the temporary branch afterwards, then continue. Do not tag before the verifier exits 0, and never substitute a newer SHA for the preparation commit.
+   Wait for that manual run to finish. Check that its head is `$release` and both Linux and macOS succeeded. Verify it before deleting the temporary branch:
 
    ```sh
+   scripts/verify-release-ci.sh "$release" &&
    git push origin --delete "$ci_branch"
    ```
+
+   Stop if verification fails. A skipped or cancelled job, a PR run or a green run on a newer commit cannot qualify. Resolve the failure and verify the exact candidate again before proceeding.
 3. Check out that exact merged commit cleanly (`git status --short` prints nothing; `git rev-parse HEAD` matches the merged PR commit).
 4. Run the full strict gate and check that it exits 0:
 

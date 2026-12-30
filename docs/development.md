@@ -4,7 +4,7 @@ summary: The one command to run before handoff, and what to run after a change t
 reader: a contributor who is about to hand off a change to Formation
 question: what must I run before handoff, and what else does my kind of change need?
 created_date: 2026-11-24
-updated_date: 2026-12-29
+updated_date: 2026-12-30
 last_validated: 2026-12-12
 ---
 
@@ -170,26 +170,15 @@ On a pull request or an `agent-main` push, the Linux CI job runs documentation a
 
 A push also needs a successful push run of the same workflow at the previous branch tip. Missing evidence keeps the full push checks. Documentation runs skip native builds and any minimum Rust version job. Manual runs keep full coverage. A closed pull request runs no job.
 
-Before tagging, verify both platforms on the exact candidate, dispatching full CI if necessary.
+### When macOS runs
 
-For pull requests outside the prose allowlist, the workflow's `changes` job also checks portability. It compares the pull request's base commit with the commit CI checks out, and it prints `portable=true` only when every changed path is one of:
+Linux checks each ordinary pull request and branch push. The required `ci (macos-latest)` job reports a skip on those events. GitHub runs the Mac job for a manual dispatch or for a pull request with the `mac-ci` label. Use the label on the release preparation PR and when a change needs native file or process behavior checked on macOS.
 
-- a Markdown file at the repository root, directly in `npm/`, or anywhere under `docs/`;
-- a Rust file under `crates/*-core/src/app/` or `crates/*-core/src/format/`, under `crates/cw-base/src/`, or under a crate's `tests/` or `src/tests/` directory.
+Changing labels starts no workflow. Add `mac-ci` before the next push or reopen the labeled PR. For an immediate check, dispatch CI on the PR branch. Proven prose-only PRs still run only documentation and policy checks. If detection fails, a labeled PR runs the full suite. CI sets `STANDARDS_STRICT=1` so a missing `docs/standards/` fails.
 
-Each path must be a regular, non-executable file. A Rust file also qualifies only when it has no NUL byte, and when neither its path nor its text, before or after the change, contains one of the detector's risk words, such as platform or process names, file-system and environment access, or `unsafe`. A rename counts as both of its paths. The `detect` step in the workflow holds the full list, and the [pinned condition check](../scripts/test-ci-docs-only.sh) covers these selection cases.
+Before tagging, [dispatch full CI on the merged release commit](../RELEASING.md#prepare-and-validate-the-candidate). The [verifier](../scripts/verify-release-ci.sh) requires successful Linux and macOS jobs in one completed manual run on that exact SHA. A skipped job gives no release evidence.
 
-Some examples:
-
-- `docs/guide.md`, `README.md` or `npm/README.md` is portable, so macOS is skipped.
-- A new test file such as `crates/formation/tests/math.rs` is portable while its text is plain Rust. Adding `use std::fs;` to it makes it not portable.
-- `Cargo.toml`, `crates/formation/src/output/mail.rs`, and a non-Markdown file under `docs/` such as `docs/standards/check.sh` are not portable, so macOS runs.
-
-macOS also runs when change detection fails or times out, and when a pull request changes no path.
-
-For a portable pull request, GitHub skips the macOS job rather than reporting it as passed (STD-04 §R15). CI sets `STANDARDS_STRICT=1`, so a missing `docs/standards/` fails.
-
-Pushes to one branch share a native concurrency group, which holds one running macOS job and one pending job. A newer push replaces the pending job, so the superseded commit gets no macOS result. The Linux job stays per commit. Each manual run has its own group, which is why [RELEASING.md](../RELEASING.md) recovers a superseded commit with a manual run on a temporary branch. The [same check](../scripts/test-ci-docs-only.sh) models that queue. `scripts/verify-release-ci.sh` accepts a commit only when one push or manual run on that exact SHA passed both jobs.
+### npm smoke tests
 
 The [smoke npm install workflow](../.github/workflows/smoke-npm-install.yml) has two jobs. Neither starts on a closed pull request.
 
