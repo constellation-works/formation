@@ -312,7 +312,7 @@ impl GroupSeats<'_> {
         session: Option<&SessionId>,
         at: i64,
     ) -> Result<SeatBindResult, Error> {
-        bind_seat(self.conn, self.group_id, name, None, session, None, at)
+        bind_seat(self.conn, self.group_id, name, None, session, at)
     }
 
     /// Retire an active seat against `expected_generation`, clearing its indexed route, session,
@@ -376,13 +376,7 @@ impl GroupSeats<'_> {
         now: i64,
     ) -> Result<GroupSeatState, Error> {
         let _ = verify_generation(self.conn, self.group_id, name, expected_generation)?;
-        unbind_seat_in_group(
-            self.conn,
-            self.group_id,
-            name,
-            SeatHistoryEvent::Unbind,
-            now,
-        )
+        unbind_seat_in_group(self.conn, self.group_id, name, now)
     }
 
     /// Permanently retire a planned seat that has never joined, recording generation 1 with
@@ -928,14 +922,12 @@ pub(super) fn verify_occupant(
     Ok(seat)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn bind_seat(
     conn: &Connection,
     group_id: &GroupId,
     name: &str,
     expected_generation: Option<u64>,
     session: Option<&SessionId>,
-    event_override: Option<SeatHistoryEvent>,
     at: i64,
 ) -> Result<SeatBindResult, Error> {
     let existing = load_seat(conn, group_id, name)?;
@@ -995,7 +987,7 @@ pub(super) fn bind_seat(
                 .into());
             }
             if holder_seat != name {
-                unbind_seat_in_group(conn, group_id, &holder_seat, SeatHistoryEvent::Unbind, at)?;
+                unbind_seat_in_group(conn, group_id, &holder_seat, at)?;
             }
         }
     }
@@ -1020,7 +1012,7 @@ pub(super) fn bind_seat(
                 group_id,
                 name,
                 1,
-                event_override.unwrap_or(SeatHistoryEvent::Join),
+                SeatHistoryEvent::Join,
                 session_str,
                 None,
                 at,
@@ -1053,7 +1045,7 @@ pub(super) fn bind_seat(
                 if let Some(session_value) = session_str {
                     insert_route(conn, session_value, group_id, name, next_gen, at)?;
                 }
-                let default_event = if session_str.is_some() {
+                let event = if session_str.is_some() {
                     SeatHistoryEvent::Rebind
                 } else {
                     SeatHistoryEvent::Unbind
@@ -1063,7 +1055,7 @@ pub(super) fn bind_seat(
                     group_id,
                     name,
                     next_gen,
-                    event_override.unwrap_or(default_event),
+                    event,
                     session_str,
                     prior.as_deref(),
                     at,
@@ -1086,11 +1078,10 @@ pub(super) fn bind_seat(
     })
 }
 
-pub(super) fn unbind_seat_in_group(
+fn unbind_seat_in_group(
     conn: &Connection,
     group_id: &GroupId,
     name: &str,
-    event: SeatHistoryEvent,
     at: i64,
 ) -> Result<GroupSeatState, Error> {
     let Some(current) = load_seat(conn, group_id, name)? else {
@@ -1116,7 +1107,7 @@ pub(super) fn unbind_seat_in_group(
         group_id,
         name,
         next_gen,
-        event,
+        SeatHistoryEvent::Unbind,
         None,
         current.session_id.as_ref().map(SessionId::as_str),
         at,

@@ -429,7 +429,6 @@ pub(super) fn confirm_start(
         confirm.seat,
         expected_generation,
         Some(confirm.session),
-        None,
         confirm.at,
     )?;
     conn.execute(

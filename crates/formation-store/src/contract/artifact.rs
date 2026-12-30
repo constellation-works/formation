@@ -454,39 +454,6 @@ impl ArtifactRecord {
             ArtifactAttribution::VerifiedSeat { seat_id, .. } => Some(seat_id.as_str()),
         }
     }
-
-    /// Build a portable export/handoff citation that never inlines private file content.
-    #[must_use]
-    pub fn to_export_ref(&self) -> ArtifactRef {
-        ArtifactRef {
-            group_id: self.group_id.clone(),
-            artifact_id: self.artifact_id.clone(),
-            file_name: self.file_name.clone(),
-            visibility: self.visibility,
-            opaque_ref: self.opaque_ref.clone(),
-            byte_size: self.byte_size,
-            sha256: self.sha256.clone(),
-        }
-    }
-}
-
-/// Portable artifact citation suitable for handoffs and exports without inlining private bytes.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ArtifactRef {
-    /// Originating group identifier.
-    pub group_id: GroupId,
-    /// Immutable artifact identifier.
-    pub artifact_id: ArtifactId,
-    /// Safe filename recorded for this artifact.
-    pub file_name: ArtifactFileName,
-    /// Visibility policy of the artifact.
-    pub visibility: ArtifactVisibility,
-    /// Opaque external reference for restricted artifacts, if applicable.
-    pub opaque_ref: Option<String>,
-    /// Verified byte count, if known.
-    pub byte_size: Option<u64>,
-    /// Verified lowercase hex SHA-256 digest, if known.
-    pub sha256: Option<String>,
 }
 
 /// Caller scope enforced before reading, listing or verifying artifacts.

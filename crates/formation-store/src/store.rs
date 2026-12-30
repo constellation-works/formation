@@ -329,15 +329,6 @@ impl HomeStore {
         artifact::verify(&self.db, group_id, artifact_id, access)
     }
 
-    /// Verify every ready artifact in `group_id` visible to `access`.
-    pub fn verify_group_artifacts(
-        &self,
-        group_id: &GroupId,
-        access: ArtifactAccess<'_>,
-    ) -> Result<Vec<ArtifactVerification>, Error> {
-        artifact::verify_group(&self.db, group_id, access)
-    }
-
     /// Read and verify the private bytes of one file-backed artifact after enforcing `access` and
     /// visibility rules. Refuses restricted external references and missing or tampered files.
     pub fn read_artifact_bytes(

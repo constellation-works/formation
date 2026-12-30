@@ -775,17 +775,6 @@ fn binds_author_across_replacement_and_enforces_visibility_and_access_control()
         .ok_or("successor must not access RestrictedReference artifact")?;
     assert_eq!(denied_restricted.kind(), Kind::Refused);
 
-    // Export references carry metadata and opaque ID only, never private file bytes.
-    let refs = home.read()?.group(&g1)?.artifacts().export_refs()?;
-    assert_eq!(refs.len(), 4);
-    let restricted_ref = refs
-        .iter()
-        .find(|item| item.artifact_id == art_restricted.artifact_id)
-        .ok_or("restricted ref missing")?;
-    assert_eq!(
-        restricted_ref.opaque_ref.as_deref(),
-        Some("vault://restricted/audit-99")
-    );
     Ok(())
 }
 
@@ -990,9 +979,8 @@ fn retains_and_verifies_after_source_removal_seat_retirement_group_close_and_res
         occupant_generation: 1,
         session_id: Some(&sess2),
     };
-    let group_verified = reopened.verify_group_artifacts(&g1, successor)?;
-    assert_eq!(group_verified.len(), 1);
-    assert_eq!(group_verified[0].record.artifact_id, record.artifact_id);
+    let cited = reopened.verify_artifact(&g1, &record.artifact_id, successor)?;
+    assert_eq!(cited.record.artifact_id, record.artifact_id);
 
     // Weakened file permissions fail verification.
     let stored_path = reopened.artifact_path(&g1, &record.artifact_id, &record.file_name);

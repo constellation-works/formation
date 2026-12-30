@@ -33,7 +33,7 @@ pub use home::{
     GroupHookWaiter, GroupHookWaiterRead, GroupMessages, GroupMessagesMut, GroupRequestMut,
     GroupRequestRead, GroupRosterRead, GroupRosterSeats, GroupRuleMut, GroupRuleRead, GroupSeats,
     GroupSeatsRead, GroupSnapshot, GroupTx, GroupWatch, GroupWatchLease, GroupWatchRead,
-    HomeGroupMut, HomeGroupRead, HomeSnapshot, HomeTransferMut, HomeTransferRead, HomeTx,
+    HomeGroupMut, HomeGroupRead, HomeSnapshot, HomeTx,
 };
 pub(crate) use message::Messages;
 pub use message::{LogQuery, PriorDelivery};

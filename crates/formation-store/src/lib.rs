@@ -20,7 +20,7 @@ pub use repository::{
     GroupMessagesMut, GroupRequestMut, GroupRequestRead, GroupRosterRead, GroupRosterSeats,
     GroupRuleMut, GroupRuleRead, GroupSeats, GroupSeatsRead, GroupSnapshot, GroupTx, GroupWatch,
     GroupWatchLease, GroupWatchRead, HomeArtifactRead, HomeGroupMut, HomeGroupRead, HomeSnapshot,
-    HomeTransferMut, HomeTransferRead, HomeTx, LogQuery, PriorDelivery, RequestRead, RosterRead,
-    RosterSeat, RuleRead, SeatsRead, Snapshot, WatchRead,
+    HomeTx, LogQuery, PriorDelivery, RequestRead, RosterRead, RosterSeat, RuleRead, SeatsRead,
+    Snapshot, WatchRead,
 };
 pub use store::{HomeStore, Store};
