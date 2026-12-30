@@ -146,7 +146,7 @@ impl<'a> Reader<'a> {
             role,
             next_unread: Instant::now(),
             lease_expires_at: Instant::now() + ctx.env.wall_duration(LEASE_DURATION),
-            io_backoff: IO_BACKOFF_INITIAL,
+            io_backoff: ctx.env.wall_duration(IO_BACKOFF_INITIAL),
         }
     }
 
@@ -198,7 +198,7 @@ impl<'a> Reader<'a> {
             let pass_start = Instant::now();
             let alive = match self.run_pass(scope, &mut next_beat) {
                 Ok(alive) => {
-                    self.io_backoff = IO_BACKOFF_INITIAL;
+                    self.io_backoff = self.ctx.env.wall_duration(IO_BACKOFF_INITIAL);
                     alive
                 }
                 Err(StorePassError::Retry(error)) => {
@@ -273,14 +273,16 @@ impl<'a> Reader<'a> {
             retry_in_ms = delay.as_millis(),
             "watch reader store error; retrying within lease"
         );
-        self.io_backoff = self.io_backoff.saturating_mul(2).min(IO_BACKOFF_MAX);
+        let max_backoff = self.ctx.env.wall_duration(IO_BACKOFF_MAX);
+        self.io_backoff = self.io_backoff.saturating_mul(2).min(max_backoff);
+        let stop_poll = self.ctx.env.wall_duration(IO_STOP_POLL);
         let deadline = now + delay;
         while !self.runner.stopped() {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 break;
             }
-            std::thread::sleep(remaining.min(IO_STOP_POLL));
+            std::thread::sleep(remaining.min(stop_poll));
         }
         Ok(!self.runner.stopped())
     }
