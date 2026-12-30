@@ -13,7 +13,7 @@ struct Scope {
     module: String,
     // Only blocks inherit unqualified names. Modules reach parents through super.
     enclosing: Option<usize>,
-    imports: HashMap<String, String>,
+    imports: HashMap<String, Vec<String>>,
 }
 
 struct Reference {
@@ -35,13 +35,15 @@ impl Graph {
     pub(super) fn violations(&self) -> Vec<String> {
         let mut failures = Vec::new();
         for reference in &self.references {
-            let path = self.resolve(reference.scope, &reference.path, &mut Vec::new());
-            if let Some(reason) = super::violation(
-                &reference.file,
-                &reference.path,
-                &path,
-                reference.export.as_deref(),
-            ) {
+            let paths = self.resolve_all(reference.scope, &reference.path, Vec::new());
+            if let Some(reason) = paths.iter().find_map(|path| {
+                super::violation(
+                    &reference.file,
+                    &reference.path,
+                    path,
+                    reference.export.as_deref(),
+                )
+            }) {
                 failures.push(format!(
                     "{}:{}: {reason}: {}",
                     reference.file, reference.line, reference.path
@@ -51,18 +53,19 @@ impl Graph {
         failures
     }
 
-    fn binding(&self, mut scope: usize, name: &str) -> Option<(usize, &str)> {
+    fn bindings(&self, mut scope: usize, name: &str) -> Option<(usize, Vec<String>)> {
         loop {
-            if let Some(target) = self.scopes[scope].imports.get(name) {
-                return Some((scope, target));
+            if let Some(targets) = self.scopes[scope].imports.get(name) {
+                return Some((scope, targets.clone()));
             }
             scope = self.scopes[scope].enclosing?;
         }
     }
 
-    fn resolve(&self, scope: usize, path: &str, seen: &mut Vec<(usize, String)>) -> String {
+    fn resolve_all(&self, scope: usize, path: &str, seen: Vec<(usize, String)>) -> Vec<String> {
         if let Some(absolute) = path.strip_prefix("::") {
-            return absolute.into();
+            let _ = seen;
+            return vec![absolute.into()];
         }
         let mut module = self.scopes[scope].module.as_str();
         let mut parts = path.split("::").peekable();
@@ -74,46 +77,89 @@ impl Graph {
         }
         while parts.next_if_eq(&"super").is_some() {
             let Some((parent, _)) = module.rsplit_once("::") else {
-                return path.into();
+                return vec![path.into()];
             };
             module = parent;
             base = Some(module);
         }
         let Some(name) = parts.next() else {
-            return base.unwrap_or(path).into();
+            return vec![base.unwrap_or(path).into()];
         };
         let owner = match base {
             Some(prefix) => self.modules.get(prefix).copied(),
             None => Some(scope),
         };
-        let mut target =
-            if let Some((owner, imported)) = owner.and_then(|owner| self.binding(owner, name)) {
+        let mut targets =
+            if let Some((owner, imported)) = owner.and_then(|owner| self.bindings(owner, name)) {
                 let key = (owner, name.to_owned());
                 if seen.contains(&key) {
-                    return path.into();
+                    return vec![path.into()];
                 }
-                seen.push(key);
-                self.resolve(owner, imported, seen)
+                let mut targets = Vec::new();
+                for target in imported {
+                    let mut branch = seen.clone();
+                    branch.push(key.clone());
+                    targets.extend(self.resolve_all(owner, &target, branch));
+                }
+                targets
             } else if let Some(prefix) = base {
                 let local = format!("{prefix}::{name}");
                 if path.starts_with("super::")
                     && !self.modules.contains_key(&local)
                     && super::short_parent_import(&self.scopes[scope].module, name)
                 {
-                    format!("crate::app::{name}")
+                    vec![format!("crate::app::{name}")]
                 } else {
-                    local
+                    vec![local]
                 }
             } else if name == "app" {
-                "crate::app".into()
+                vec!["crate::app".into()]
             } else {
-                name.into()
+                vec![name.into()]
             };
         for part in parts {
-            target.push_str("::");
-            target.push_str(part);
+            targets = self.expand_intermediate(targets, part, path, &seen);
         }
-        target
+        dedup(targets)
+    }
+
+    fn expand_intermediate(
+        &self,
+        targets: Vec<String>,
+        part: &str,
+        path: &str,
+        seen: &[(usize, String)],
+    ) -> Vec<String> {
+        let mut expanded = Vec::new();
+        for target in targets {
+            if self.modules.contains_key(&format!("{target}::{part}")) {
+                expanded.push(format!("{target}::{part}"));
+                continue;
+            }
+            let Some(module) = self.modules.get(&target).copied() else {
+                expanded.push(format!("{target}::{part}"));
+                continue;
+            };
+            let Some((owner, imported)) = self.bindings(module, part) else {
+                expanded.push(format!("{target}::{part}"));
+                continue;
+            };
+            let key = (owner, part.to_owned());
+            for imported in imported {
+                if imported.trim_start_matches("::") == format!("{target}::{part}") {
+                    expanded.push(format!("{target}::{part}"));
+                    continue;
+                }
+                if seen.contains(&key) {
+                    expanded.push(path.into());
+                    continue;
+                }
+                let mut branch = seen.to_vec();
+                branch.push(key.clone());
+                expanded.extend(self.resolve_all(owner, &imported, branch));
+            }
+        }
+        expanded
     }
 
     pub(super) fn add(&mut self, file: &str, source: &str) -> syn::Result<()> {
@@ -136,6 +182,13 @@ impl Graph {
         }
         .visit_file(&tree);
         Ok(())
+    }
+
+    fn insert_binding(&mut self, scope: usize, name: String, target: String) {
+        let targets = self.scopes[scope].imports.entry(name).or_default();
+        if !targets.contains(&target) {
+            targets.push(target);
+        }
     }
 
     fn module(&mut self, name: String) -> usize {
@@ -175,9 +228,7 @@ impl Collector<'_> {
         let export =
             matches!(vis, Some(Visibility::Public(_))).then(|| alias.clone().unwrap_or_default());
         if let Some(name) = alias.filter(|name| name != "_") {
-            self.graph.scopes[self.scope]
-                .imports
-                .insert(name, path.clone());
+            self.graph.insert_binding(self.scope, name, path.clone());
         }
         self.graph.references.push(Reference {
             file: self.file.into(),
@@ -254,6 +305,14 @@ impl Collector<'_> {
                 continue;
             }
             let fork = input.fork();
+            if (input.peek(Token![extern]) || input.peek(Token![pub]))
+                && let Ok(item) = fork.parse::<ItemExternCrate>()
+            {
+                self.visit_item_extern_crate(&item);
+                input.advance_to(&fork);
+                continue;
+            }
+            let fork = input.fork();
             if let Ok(path) = fork.parse::<ExprPath>() {
                 self.visit_expr_path(&path);
                 input.advance_to(&fork);
@@ -277,9 +336,8 @@ impl<'ast> Visit<'ast> for Collector<'_> {
         let parent = self.scope;
         let name = item.ident.unraw().to_string();
         let module = format!("{}::{name}", self.graph.scopes[parent].module);
-        self.graph.scopes[parent]
-            .imports
-            .insert(name, format!("::{module}"));
+        self.graph
+            .insert_binding(parent, name, format!("::{module}"));
         self.scope = self.graph.module(module);
         visit::visit_item_mod(self, item);
         self.scope = parent;
@@ -328,4 +386,14 @@ impl<'ast> Visit<'ast> for Collector<'_> {
             .unwrap_or_else(|error| panic!("{}: {error}", self.file));
         self.scope = parent;
     }
+}
+
+fn dedup(targets: Vec<String>) -> Vec<String> {
+    let mut unique = Vec::new();
+    for target in targets {
+        if !unique.contains(&target) {
+            unique.push(target);
+        }
+    }
+    unique
 }
