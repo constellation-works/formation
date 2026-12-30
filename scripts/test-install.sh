@@ -52,24 +52,73 @@ export PATH="$fixture/bin:$PATH"
 export EXPECTED_TAG="$version" EXPECTED_ASSET="$asset" FIXTURE_ASSETS="$fixture/assets"
 export FORMATION_INSTALL_DIR="$fixture/install"
 
+no_path_guidance() {
+    if grep -F 'export PATH=' "$1"; then
+        printf 'Unexpected PATH guidance in %s\n' "$1" >&2
+        exit 1
+    fi
+}
+
 if sh install.sh "$version" > "$fixture/error" 2>&1; then
     printf 'Installer trusted a different signing key\n' >&2
     exit 1
 fi
 grep -F 'invalid release checksum signature' "$fixture/error"
+no_path_guidance "$fixture/error"
 test ! -e "$FORMATION_INSTALL_DIR/formation"
 
-sh "$fixture/install.sh" "$version"
+sh "$fixture/install.sh" "$version" > "$fixture/output"
+grep -F 'export PATH=' "$fixture/output"
 installed="$FORMATION_INSTALL_DIR/formation"
 test "$("$installed" --version)" = "formation ${version#v}"
 cmp "$artifact" "$installed"
 
+# Follow the printed command in a fresh home and in a custom directory with
+# shell-sensitive characters. A child shell represents a client hook.
+for install_case in default custom; do
+    case "$install_case" in
+        default)
+            HOME="$fixture/home"
+            export HOME
+            unset FORMATION_INSTALL_DIR
+            expected_dir="$HOME/.local/bin"
+            ;;
+        custom)
+            FORMATION_INSTALL_DIR="$fixture/custom dir's bin"
+            export FORMATION_INSTALL_DIR
+            expected_dir=$FORMATION_INSTALL_DIR
+            ;;
+    esac
+    sh "$fixture/install.sh" "$version" > "$fixture/output"
+    grep -F 'future terminals and clients' "$fixture/output"
+    path_command=$(sed -n '/^  export PATH=/s/^  //p' "$fixture/output")
+    test -n "$path_command"
+    (
+        eval "$path_command"
+        test "$(formation --version)" = "formation ${version#v}"
+        test "$(sh -c 'command -v formation')" = "$expected_dir/formation"
+    )
+done
+
+# No correction is needed when PATH already resolves the new executable.
+PATH="$FORMATION_INSTALL_DIR:$PATH" sh "$fixture/install.sh" "$version" > "$fixture/output"
+no_path_guidance "$fixture/output"
+
+# An older executable earlier on PATH must not hide the new installation.
+printf '#!/bin/sh\nexit 0\n' > "$fixture/bin/formation"
+chmod +x "$fixture/bin/formation"
+sh "$fixture/install.sh" "$version" > "$fixture/output"
+grep -F 'export PATH=' "$fixture/output"
+
+FORMATION_INSTALL_DIR="$fixture/install"
+export FORMATION_INSTALL_DIR
 cp "$manifest" "$fixture/valid"
 for header in '' '# release v99.88.77'; do
     { if [ -n "$header" ]; then echo "$header"; fi; tail -n +2 "$fixture/valid"; } > "$manifest"
     openssl dgst -sha256 -sign "$fixture/key.pem" -out "$manifest.sig" "$manifest"
     if sh "$fixture/install.sh" "$version" > "$fixture/error" 2>&1; then exit 1; fi
     grep -F 'missing or invalid signed' "$fixture/error"
+    no_path_guidance "$fixture/error"
     cmp "$artifact" "$installed"
 done
 cp "$fixture/valid" "$manifest"
@@ -82,6 +131,7 @@ if sh "$fixture/install.sh" "$version" > "$fixture/error" 2>&1; then
     exit 1
 fi
 grep -F 'SHA-256 mismatch' "$fixture/error"
+no_path_guidance "$fixture/error"
 cmp "$artifact" "$installed"
 
 # Invalid or absent signatures cannot authorize even the original binary.
@@ -92,6 +142,7 @@ if sh "$fixture/install.sh" "$version" > "$fixture/error" 2>&1; then
     exit 1
 fi
 grep -F 'invalid release checksum signature' "$fixture/error"
+no_path_guidance "$fixture/error"
 cmp "$artifact" "$installed"
 
 mv "$manifest.sig" "$fixture/unused.sig"
@@ -100,4 +151,5 @@ if sh "$fixture/install.sh" "$version" > "$fixture/error" 2>&1; then
     exit 1
 fi
 grep -F 'could not download' "$fixture/error"
+no_path_guidance "$fixture/error"
 cmp "$artifact" "$installed"
