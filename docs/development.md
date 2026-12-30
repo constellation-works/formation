@@ -172,7 +172,11 @@ A push also needs a successful push run of the same workflow at the previous bra
 
 ### When macOS runs
 
-Linux checks each ordinary pull request and branch push. The required `ci (macos-latest)` job reports a skip on those events. GitHub runs the Mac job for a manual dispatch or for a pull request with the `mac-ci` label. Use the label on the release preparation PR and when a change needs native file or process behavior checked on macOS.
+`agent-main` requires `ci (ubuntu-latest)` for merges. Linux checks pull requests and pushes to `main` and `agent-main`.
+
+To conserve scarce macOS runners, Formation runs `ci (macos-latest)` on request and before releases. On ordinary pull requests and branch pushes the job reports a skip, even when uncertain change detection triggers the full Linux suite. A skipped Mac job does not block a merge.
+
+Request macOS checks by dispatching CI manually or adding the `mac-ci` label to a pull request. Use the label on the release preparation PR and when a change needs native file or process behavior checked on macOS.
 
 Changing labels starts no workflow. Add `mac-ci` before the next push or reopen the labeled PR. For an immediate check, dispatch CI on the PR branch. Proven prose-only PRs still run only documentation and policy checks. If detection fails, a labeled PR runs the full suite. CI sets `STANDARDS_STRICT=1` so a missing `docs/standards/` fails.
 
