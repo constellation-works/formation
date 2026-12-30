@@ -4,7 +4,7 @@ summary: Persistence contracts, SQLite driver and transactional repositories in 
 reader: a contributor adding a record type, SQLite migration, repository query or filesystem adapter
 question: what does formation-store own, how are records and storage separated, and how do callers reach stored state?
 created_date: 2026-12-08
-updated_date: 2026-12-28
+updated_date: 2026-12-30
 ---
 
 # formation-store
@@ -122,7 +122,7 @@ Links are followed by `canonical`, `is_executable`, `chmod`, and `write`'s mode-
 
 ### Internal boundaries
 
-[The dependency gate](../../scripts/check-dependency-direction.sh) and `clippy.toml` enforce four boundaries inside `formation-store`:
+[The Rust dependency test](../../crates/formation/tests/dependency_direction.rs) checks contract imports, access to SQLite through the kit and the ban on public SQLite re-exports. [The shell script](../../scripts/check-dependency-direction.sh) checks crate edges, layout, contract naming and clock rules, schema ownership and names in other public items. Clippy enforces file access.
 
 | Boundary | Rule |
 | --- | --- |

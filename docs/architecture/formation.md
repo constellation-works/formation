@@ -84,7 +84,7 @@ Per-command modules render tables and JSON payloads for each subject.
 
 ### Internal boundaries
 
-[The dependency gate](../../scripts/check-dependency-direction.sh) and `clippy.toml` enforce three boundaries inside `formation`:
+[The Rust dependency test](../../crates/formation/tests/dependency_direction.rs) checks that output never imports the parser or command handlers. [The shell script](../../scripts/check-dependency-direction.sh) checks crate edges, layout and forbidden names in handlers. Clippy and [the terminal guard](../../scripts/check-terminal-guard.sh) check stream, environment and process ownership.
 
 | Boundary | Rule |
 | --- | --- |

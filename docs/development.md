@@ -60,14 +60,15 @@ Install the two cargo tools with `cargo install cargo-nextest --locked` and `car
 | `test` | All unit and integration tests, including the CLI tests, and doctests |
 | `goldens` | Help and output match their stored copies |
 
-`make ci-fast` runs the first four rows with no compile, plus two self-tests of the standards checks. Use it to iterate on a docs-only change, since it needs no compile. It skips the `ci-lint`, `test` and `goldens` rows, so it does not satisfy the handoff rule: every change, docs-only included, needs `make ci` to pass before handoff.
+`make ci-fast` runs the first four rows and two self-tests of the standards checks. The `structure` step builds and runs the `dependency_direction` integration test. For a docs-only iteration, run `make docs-check`. Every change still needs `make ci` before handoff.
 
 See [What CI adds](#what-ci-adds) for hosted check selection.
 
 `structure` runs these checks:
 
 - The architecture unit map matches the crates, and each unit's production code imports only the units and external crates its `may import` sentence names.
-- Crate dependencies follow the direction in [ARCHITECTURE.md](../ARCHITECTURE.md). Both CI runners check the source tree. The dependency checker’s full set of import fixtures runs on Linux in GitHub Actions and on all platforms locally.
+- [The dependency script](../scripts/check-dependency-direction.sh) checks Cargo edges against [ARCHITECTURE.md](../ARCHITECTURE.md), required and retired paths, schema statements and naming rules.
+- [The Rust dependency test](../crates/formation/tests/dependency_direction.rs) parses production sources with `syn` and checks module paths and app order. Both Linux and macOS run the source scan and import fixtures in full CI. To run them alone, use `cargo test -p formation --test dependency_direction --locked`.
 - Every unit-test module is reachable.
 - The terminal guard confirms which code owns standard output.
 - The test-process guard counts bare child spawns in `crates/formation/tests/*.rs` and in the helpers under `crates/formation/tests/support/` (except the owner, `support/mod.rs`) against the per-file baseline in `scripts/test-processes-baseline.txt`.
