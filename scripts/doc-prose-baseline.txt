@@ -24,7 +24,6 @@ docs/design/terminal-output/2_design.md contents 12
 docs/design/terminal-output/4_decisions.md contents 7
 docs/design/watch/2_design.md contents 6
 docs/development.md list-item 61
-docs/development.md paragraph 87
 docs/development.md table-cell 63
 docs/usage.md list-item 101
 docs/usage.md list-item 82
