@@ -15,6 +15,7 @@ use serde::Serialize;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
+use super::chain;
 use crate::app::artifact;
 use crate::composition;
 use crate::runtime::Ctx;
@@ -689,24 +690,14 @@ fn has_scope(roster: &[RosterSeat], seat: &str, unit: &GroupUnitRecord) -> bool 
     })
 }
 
-fn reports_through<'a>(roster: &'a [RosterSeat], mut seat: &'a str, command: &str) -> bool {
-    let mut seen = BTreeSet::new();
-    loop {
-        if seat == command {
-            return true;
-        }
-        if !seen.insert(seat) {
-            return false;
-        }
-        let Some(parent) = roster
-            .iter()
-            .find(|entry| entry.name == seat)
-            .and_then(|entry| entry.reports_to.as_deref())
-        else {
-            return false;
-        };
-        seat = parent;
+fn reports_through(roster: &[RosterSeat], seat: &str, command: &str) -> bool {
+    if seat == command {
+        return true;
     }
+    let Some(start) = roster.iter().find(|entry| entry.name == seat) else {
+        return false;
+    };
+    chain(roster, start).any(|name| name == command)
 }
 
 fn citation(value: &str) -> Result<HandoffEvidence, Error> {

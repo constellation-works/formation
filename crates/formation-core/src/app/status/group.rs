@@ -423,21 +423,16 @@ fn platoons(
 }
 
 fn reports_through(roster: &[RosterSeat], seat: &RosterSeat, command: Option<&String>) -> bool {
-    let mut current = Some(&seat.name);
-    let mut seen = BTreeSet::new();
-    while let Some(name) = current {
-        if current == command {
-            return true;
-        }
-        if !seen.insert(name) {
-            return false;
-        }
-        current = roster
-            .iter()
-            .find(|entry| entry.name == *name)
-            .and_then(|entry| entry.reports_to.as_ref());
+    let Some(command) = command else {
+        return false;
+    };
+    if seat.name == *command {
+        return true;
     }
-    false
+    let Some(start) = roster.iter().find(|entry| entry.name == seat.name) else {
+        return false;
+    };
+    roster::chain(roster, start).any(|name| name == command.as_str())
 }
 
 fn check_duties(
