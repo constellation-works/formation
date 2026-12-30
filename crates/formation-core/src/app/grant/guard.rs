@@ -3,14 +3,53 @@
 use cw_base::Error;
 use formation_store::contract::roster::Rank;
 use formation_store::contract::{GENERAL, GrantRecord};
-use formation_store::{GroupSnapshot, GroupTx, RosterSeat, Snapshot};
-use std::collections::BTreeSet;
+use formation_store::{GroupId, GroupSnapshot, GroupTx, RosterSeat, Snapshot};
+use std::collections::{BTreeSet, HashSet};
 
 use super::{ClassSpec, GrantEffect, rule};
 use crate::app::roster::catalog::GroupVersion;
 use crate::app::roster::keeper;
 use crate::composition::Caller;
 use crate::runtime::retired_seat_refusal;
+
+/// Keep the applied roster for reach and precedence, and track which seats can hold authority.
+pub(super) struct GrantRoster<'a> {
+    pub(super) seats: &'a [RosterSeat],
+    retired: HashSet<String>,
+}
+
+impl<'a> GrantRoster<'a> {
+    pub(super) fn new(seats: &'a [RosterSeat]) -> Self {
+        Self {
+            seats,
+            retired: HashSet::new(),
+        }
+    }
+
+    pub(super) fn group(
+        seats: &'a [RosterSeat],
+        snapshot: &GroupSnapshot<'_>,
+    ) -> Result<Self, Error> {
+        let retired = snapshot
+            .seats()
+            .list()?
+            .into_iter()
+            .filter(|seat| seat.retired_at.is_some())
+            .map(|seat| seat.name)
+            .collect();
+        Ok(Self { seats, retired })
+    }
+
+    pub(super) fn is_retired(&self, seat: &str) -> bool {
+        self.retired.contains(seat)
+    }
+
+    pub(super) fn current_seats(&self) -> impl Iterator<Item = &'a RosterSeat> {
+        self.seats
+            .iter()
+            .filter(|seat| !self.is_retired(&seat.name))
+    }
+}
 
 /// One side of an authority change, including that side's house class definitions.
 pub(super) struct Authority<'a> {
@@ -142,6 +181,13 @@ pub(in crate::app) fn find_roster_seat<'a>(
             format!("seat `{name}` is not in the applied roster"),
         )
     })
+}
+
+pub(super) fn retired_target(seat: &str, group: &GroupId) -> Error {
+    rule::refused(
+        "seat_retired",
+        format!("seat `{seat}` is retired in group `{group}`"),
+    )
 }
 
 /// Resolve the active joined seat or terminal general entering a group grant change.

@@ -6,6 +6,7 @@ use formation_store::contract::{GrantEffect, GrantOrigin, GrantRecord};
 use std::collections::BTreeSet;
 
 use super::catalog::ClassSpec;
+use super::guard::GrantRoster;
 use super::rule::{self, ALL_WORKSPACES, EffectiveEntry, EffectiveSeat};
 use crate::app::roster::catalog::GroupVersion;
 
@@ -119,7 +120,7 @@ pub struct AuthorityList {
 /// Build the authority view over the applied roster under `version`.
 pub(super) fn authority_list_for(
     version: GroupVersion,
-    roster: &[RosterSeat],
+    roster: &GrantRoster<'_>,
     grants: &[GrantRecord],
     classes: &[ClassSpec<'_>],
     query: ListQuery,
@@ -143,7 +144,7 @@ pub(super) fn authority_list_for(
         ));
     }
     if let Some(seat) = query.seat.as_deref() {
-        super::find_roster_seat(roster, seat)?;
+        super::find_roster_seat(roster.seats, seat)?;
     }
     let by = query.by.unwrap_or(GroupBy::Class);
 
@@ -177,15 +178,22 @@ pub(super) fn authority_list_for(
         }
     }
 
-    for seat in roster {
+    for seat in roster.current_seats() {
         if query.seat.as_deref().is_some_and(|name| name != seat.name)
             || query.rank.as_deref().is_some_and(|rank| rank != seat.role)
         {
             continue;
         }
-        let effective = rule::effective_for_seat_for(version, seat, roster, grants, classes);
+        let effective = rule::effective_for_seat_for(version, seat, roster.seats, grants, classes);
         let mut entries = resolve_in_workspace(
-            version, &query, seat, roster, grants, classes, &order, effective,
+            version,
+            &query,
+            seat,
+            roster.seats,
+            grants,
+            classes,
+            &order,
+            effective,
         );
         entries.sort_by_key(|entry| {
             order
