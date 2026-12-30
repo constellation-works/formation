@@ -112,3 +112,13 @@ install -m 0755 "$scratch/formation" "$staged"
 mv -f "$staged" "$destination"
 staged=
 printf 'Installed Formation %s to %s\n' "$version" "$destination"
+resolved=$(command -v formation || :)
+if [ -z "$resolved" ] || [ ! "$resolved" -ef "$destination" ]; then
+    # Single-quote the literal directory for a command the user can paste.
+    quoted_dir=$(printf '%s' "$install_dir" | sed "s/'/'\\\\''/g")
+    printf '\n%s\n' 'The installed Formation is not the formation found on PATH.' \
+        'Run this in your current shell:'
+    printf "  export PATH='%s':\"\$PATH\"\n" "$quoted_dir"
+    printf '%s\n' 'For future terminals and clients, add the same export to your shell startup configuration' \
+        'and start clients with that PATH. Restart any clients already running.'
+fi
