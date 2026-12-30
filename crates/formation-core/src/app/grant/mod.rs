@@ -38,14 +38,14 @@ pub use formation_store::contract::{
     GrantEffect, GrantLifetime, GrantOrigin, GrantTargetKind, RuleLifetime, RuleOrigin,
 };
 pub(super) use guard::{
-    authorizing, find_roster_seat, listed_roster_snapshot, require_group_authority_tx,
+    GrantRoster, authorizing, find_roster_seat, listed_roster_snapshot, require_group_authority_tx,
     require_roster_group_snapshot, require_roster_group_tx, require_roster_snapshot,
 };
 pub use house::{CheckedHouse, MAX_RULE_WORKSPACES};
 pub use load::Loaded;
 pub use read::{Attribution, HistoryEntry};
 pub(super) use read::{
-    active_rule_count, active_rule_count_group, check_authority_for, effective_seat,
+    active_rule_count, active_rule_count_group, check_authority, effective_seat,
     effective_seat_group, validate_class,
 };
 pub use rule::{ALL_WORKSPACES, EffectiveEntry, EffectiveSeat};

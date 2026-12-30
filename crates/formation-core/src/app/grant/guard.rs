@@ -12,21 +12,21 @@ use crate::app::roster::keeper;
 use crate::composition::Caller;
 use crate::runtime::retired_seat_refusal;
 
-/// Keep the applied roster for reach and precedence, and track which seats can hold authority.
-pub(super) struct GrantRoster<'a> {
+/// Keep the full roster for attribution and parent chains. Only current seats count as staff.
+pub(in crate::app) struct GrantRoster<'a> {
     pub(super) seats: &'a [RosterSeat],
     retired: HashSet<String>,
 }
 
 impl<'a> GrantRoster<'a> {
-    pub(super) fn new(seats: &'a [RosterSeat]) -> Self {
+    pub(super) fn legacy(seats: &'a [RosterSeat]) -> Self {
         Self {
             seats,
             retired: HashSet::new(),
         }
     }
 
-    pub(super) fn group(
+    pub(in crate::app) fn group(
         seats: &'a [RosterSeat],
         snapshot: &GroupSnapshot<'_>,
     ) -> Result<Self, Error> {
@@ -68,16 +68,16 @@ impl<'a> Authority<'a> {
         &self,
         after: &Authority<'_>,
         version: GroupVersion,
-        roster: &[RosterSeat],
+        roster: &GrantRoster<'_>,
         writer: &str,
         caller: &Caller,
     ) -> Result<(), Error> {
         if matches!(caller, Caller::Admiral) {
             return Ok(());
         }
-        let seat = find_roster_seat(roster, writer)?;
+        let seat = find_roster_seat(roster.seats, writer)?;
         let mut workspaces = BTreeSet::from([rule::ALL_WORKSPACES]);
-        for member in roster {
+        for member in roster.seats {
             workspaces.extend(member.assigned_workspace_names());
         }
         let mut classes = BTreeSet::new();

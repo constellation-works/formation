@@ -10,6 +10,7 @@ use formation_store::{Role, RosterSeat};
 use std::collections::BTreeSet;
 
 use super::catalog::{ClassSpec, DefaultHolder, names_list};
+use super::guard::GrantRoster;
 use crate::app::roster::catalog::GroupVersion;
 use crate::app::roster::chain;
 
@@ -69,7 +70,7 @@ pub struct EffectiveSeat {
 }
 
 impl EffectiveSeat {
-    pub(super) fn empty(seat: &RosterSeat) -> Self {
+    fn empty(seat: &RosterSeat) -> Self {
         Self {
             seat: seat.name.clone(),
             role: seat.role.clone(),
@@ -365,7 +366,7 @@ pub(super) fn is_self_entered(grant: &GrantRecord, roster: &[RosterSeat]) -> boo
 pub(super) fn reach_for<'a>(
     version: GroupVersion,
     seat: &'a RosterSeat,
-    roster: &'a [RosterSeat],
+    roster: &GrantRoster<'a>,
 ) -> Reach<'a> {
     match version {
         GroupVersion::Legacy => {
@@ -378,6 +379,7 @@ pub(super) fn reach_for<'a>(
                 };
             }
             let chiefs = roster
+                .seats
                 .iter()
                 .filter(|other| other.role == Role::Chief.as_str())
                 .count();
@@ -389,7 +391,7 @@ pub(super) fn reach_for<'a>(
         GroupVersion::Platoon => match seat.role.as_str() {
             "colonel" => {
                 let colonels = roster
-                    .iter()
+                    .current_seats()
                     .filter(|other| other.role == Rank::Colonel.as_str())
                     .count();
                 if colonels <= 1 {
@@ -413,11 +415,11 @@ pub(super) fn reach_for<'a>(
     }
 }
 
-fn subordinate_workspaces<'a>(seat: &'a RosterSeat, roster: &'a [RosterSeat]) -> BTreeSet<&'a str> {
+fn subordinate_workspaces<'a>(seat: &'a RosterSeat, roster: &GrantRoster<'a>) -> BTreeSet<&'a str> {
     roster
-        .iter()
+        .current_seats()
         .filter(|other| {
-            other.name != seat.name && chain(roster, other).any(|name| name == seat.name)
+            other.name != seat.name && chain(roster.seats, other).any(|name| name == seat.name)
         })
         .flat_map(assigned_workspaces)
         .filter(|workspace| *workspace != ALL_WORKSPACES)
@@ -437,17 +439,25 @@ pub(super) fn effective_for_seat(
     grants: &[GrantRecord],
     catalog: &[ClassSpec<'_>],
 ) -> EffectiveSeat {
-    effective_for_seat_for(GroupVersion::Legacy, seat, roster, grants, catalog)
+    effective_for_seat_for(
+        GroupVersion::Legacy,
+        seat,
+        &GrantRoster::legacy(roster),
+        grants,
+        catalog,
+    )
 }
 
 pub(super) fn effective_for_seat_for(
     version: GroupVersion,
     seat: &RosterSeat,
-    roster: &[RosterSeat],
+    roster: &GrantRoster<'_>,
     grants: &[GrantRecord],
     catalog: &[ClassSpec<'_>],
 ) -> EffectiveSeat {
-    if version.is_platoon() && seat.role == Rank::Private.as_str() {
+    if roster.is_retired(&seat.name)
+        || (version.is_platoon() && seat.role == Rank::Private.as_str())
+    {
         return EffectiveSeat::empty(seat);
     }
     let reach = reach_for(version, seat, roster);
@@ -532,7 +542,7 @@ pub(super) fn evaluate_one(
         seat,
         class,
         query_workspace,
-        roster,
+        &GrantRoster::legacy(roster),
         grants,
         catalog,
     )
@@ -544,7 +554,7 @@ pub(super) fn evaluate_one_for(
     seat: &RosterSeat,
     class: &str,
     query_workspace: &str,
-    roster: &[RosterSeat],
+    roster: &GrantRoster<'_>,
     grants: &[GrantRecord],
     catalog: &[ClassSpec<'_>],
 ) -> Option<EffectiveEntry> {
@@ -568,7 +578,7 @@ fn evaluate_in(
     reach: &Reach<'_>,
     class: &str,
     query_workspace: &str,
-    roster: &[RosterSeat],
+    roster: &GrantRoster<'_>,
     grants: &[GrantRecord],
     catalog: &[ClassSpec<'_>],
 ) -> Option<EffectiveEntry> {
@@ -634,7 +644,7 @@ fn evaluate_in(
                     effect: grant.effect,
                     grant_id: Some(grant.id),
                     limit: grant.limit.clone(),
-                    self_entered: is_self_entered(grant, roster),
+                    self_entered: is_self_entered(grant, roster.seats),
                     relayed_by: relayed_by(grant.entered_by.as_deref()).map(str::to_owned),
                 },
             ));
@@ -742,7 +752,7 @@ fn holds_catalog_default(
     reach: &Reach<'_>,
     holder: DefaultHolder,
     query_workspace: &str,
-    roster: &[RosterSeat],
+    roster: &GrantRoster<'_>,
 ) -> bool {
     match (version, holder) {
         (_, DefaultHolder::Admiral | DefaultHolder::Nobody) => false,
@@ -763,7 +773,7 @@ fn holds_catalog_default(
                 if !assigned_workspaces(seat).contains(query_workspace) {
                     return false;
                 }
-                let has_sergeant = roster.iter().any(|other| {
+                let has_sergeant = roster.seats.iter().any(|other| {
                     other.role == Role::Sergeant.as_str()
                         && (assigned_workspaces(other).contains(query_workspace)
                             || other.reports_to.as_deref() == Some(seat.name.as_str()))
@@ -780,7 +790,7 @@ fn holds_catalog_default(
                 if !assigned_workspaces(seat).contains(query_workspace) {
                     return false;
                 }
-                let has_sergeant = roster.iter().any(|other| {
+                let has_sergeant = roster.current_seats().any(|other| {
                     other.role == Rank::Sergeant.as_str()
                         && (assigned_workspaces(other).contains(query_workspace)
                             || other.reports_to.as_deref() == Some(seat.name.as_str()))

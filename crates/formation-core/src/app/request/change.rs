@@ -44,19 +44,7 @@ impl GroupMutation<'_> {
                 if matches!(request.state, RequestState::Settled(_)) {
                     return Err(Failure::Settled(request.id).into());
                 }
-                let grants = grant::authorizing(self.tx.grants().active()?, false);
-                let house = self.tx.grants().house_classes()?;
-                settle_request(
-                    self.version,
-                    self.actor,
-                    self.roster,
-                    &grants,
-                    &house,
-                    &mut request,
-                    option,
-                    note,
-                    self.now,
-                )?;
+                settle_request(self, &mut request, option, note)?;
                 self.tx.messages().ack_request(operator, &request.id)?;
                 let recipients = joined_group_settlement_recipients(
                     self.tx,
@@ -129,19 +117,7 @@ impl GroupMutation<'_> {
             overturned: Vec::new(),
         };
         let (action, recipients) = if let Some(option) = input.settle {
-            let grants = grant::authorizing(self.tx.grants().active()?, false);
-            let house = self.tx.grants().house_classes()?;
-            settle_request(
-                self.version,
-                self.actor,
-                self.roster,
-                &grants,
-                &house,
-                &mut request,
-                option,
-                None,
-                self.now,
-            )?;
+            settle_request(self, &mut request, option, None)?;
             let recipients =
                 joined_group_settlement_recipients(self.tx, self.version, &request, self.roster)?;
             ("opened and settled", recipients)
@@ -241,33 +217,33 @@ fn advise_request(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn settle_request(
-    version: GroupVersion,
-    actor: &RosterSeat,
-    roster: &[RosterSeat],
-    grants: &[formation_store::contract::GrantRecord],
-    house: &[formation_store::contract::HouseClass],
+    mutation: &GroupMutation<'_>,
     request: &mut Request,
     option: String,
     note: Option<String>,
-    now: OffsetDateTime,
 ) -> Result<(), Error> {
-    rule::check_not_former_parent(version, actor, request, roster)?;
+    let version = mutation.version;
+    let actor = mutation.actor;
+    let now = mutation.now;
+    rule::check_not_former_parent(version, actor, request, mutation.roster)?;
     let bound = rule::bound_workspaces(&request.workspace, &request.binds);
     if bound.contains(&grant::ALL_WORKSPACES) {
         return Err(Failure::RoomWideBinding(version.operator()).into());
     }
+    let roster = grant::GrantRoster::group(mutation.roster, &mutation.tx.snapshot()?)?;
+    let grants = grant::authorizing(mutation.tx.grants().active()?, false);
+    let house = mutation.tx.grants().house_classes()?;
     let mut covering: Vec<WorkspaceAuthority> = Vec::new();
     for workspace in bound {
-        let entry = grant::check_authority_for(
+        let entry = grant::check_authority(
             version,
             actor,
             &request.class,
             workspace,
-            roster,
-            grants,
-            house,
+            &roster,
+            &grants,
+            &house,
         )?;
         covering.push(WorkspaceAuthority {
             workspace: workspace.to_owned(),
