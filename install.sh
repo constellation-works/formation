@@ -111,14 +111,22 @@ staged=$(mktemp "$install_dir/.formation.XXXXXX")
 install -m 0755 "$scratch/formation" "$staged"
 mv -f "$staged" "$destination"
 staged=
+
+# Only suggest a command for a single, printable PATH entry.
+export LC_ALL=C
+case "$install_dir" in
+    *[!a-zA-Z0-9/._+@\ -]*)
+        display_dir=$(printf '%s' "$install_dir" | tr -c '[:print:]' '?')
+        printf 'Installed Formation %s in %s (use the full path or reinstall in a directory on PATH).\n' \
+            "$version" "$display_dir"
+        exit 0
+        ;;
+esac
 printf 'Installed Formation %s to %s\n' "$version" "$destination"
 resolved=$(command -v formation || :)
 if [ -z "$resolved" ] || [ ! "$resolved" -ef "$destination" ]; then
-    # Single-quote the literal directory for a command the user can paste.
-    quoted_dir=$(printf '%s' "$install_dir" | sed "s/'/'\\\\''/g")
-    printf '\n%s\n' 'The installed Formation is not the formation found on PATH.' \
-        'Run this in your current shell:'
-    printf "  export PATH='%s':\"\$PATH\"\n" "$quoted_dir"
+    printf '\n%s\n' 'Run this command to use this installation in your current shell.'
+    printf "  export PATH='%s'\"\${PATH:+:\$PATH}\"\n" "$install_dir"
     printf '%s\n' 'For future terminals and clients, add the same export to your shell startup configuration' \
         'and start clients with that PATH. Restart any clients already running.'
 fi
