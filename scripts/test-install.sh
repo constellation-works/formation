@@ -73,8 +73,7 @@ installed="$FORMATION_INSTALL_DIR/formation"
 test "$("$installed" --version)" = "formation ${version#v}"
 cmp "$artifact" "$installed"
 
-# Follow the printed command in a fresh home and in a custom directory with
-# shell-sensitive characters. A child shell represents a client hook.
+# A child shell represents a client hook.
 for install_case in default custom; do
     case "$install_case" in
         default)
@@ -84,7 +83,7 @@ for install_case in default custom; do
             expected_dir="$HOME/.local/bin"
             ;;
         custom)
-            FORMATION_INSTALL_DIR="$fixture/custom dir's bin"
+            FORMATION_INSTALL_DIR="$fixture/custom dir +@_-.bin"
             export FORMATION_INSTALL_DIR
             expected_dir=$FORMATION_INSTALL_DIR
             ;;
@@ -100,6 +99,24 @@ for install_case in default custom; do
     )
 done
 
+# An empty or unset PATH must leave just the installed directory.
+(
+    PATH=
+    eval "$path_command"
+    test "$PATH" = "$expected_dir"
+    unset PATH
+    eval "$path_command"
+    test "$PATH" = "$expected_dir"
+)
+
+# Keep unusual names out of commands and control characters off the terminal.
+for suffix in "dir:bin" "dir's bin" "$(printf 'two\nlines')"; do
+    FORMATION_INSTALL_DIR="$fixture/$suffix" sh "$fixture/install.sh" "$version" > "$fixture/output"
+    no_path_guidance "$fixture/output"
+    grep -F 'use the full path' "$fixture/output"
+    test "$(wc -l < "$fixture/output")" -eq 1
+done
+
 # No correction is needed when PATH already resolves the new executable.
 PATH="$FORMATION_INSTALL_DIR:$PATH" sh "$fixture/install.sh" "$version" > "$fixture/output"
 no_path_guidance "$fixture/output"
@@ -107,8 +124,13 @@ no_path_guidance "$fixture/output"
 # An older executable earlier on PATH must not hide the new installation.
 printf '#!/bin/sh\nexit 0\n' > "$fixture/bin/formation"
 chmod +x "$fixture/bin/formation"
-sh "$fixture/install.sh" "$version" > "$fixture/output"
-grep -F 'export PATH=' "$fixture/output"
+(
+    export PATH="$fixture/bin:$FORMATION_INSTALL_DIR:$PATH"
+    sh "$fixture/install.sh" "$version" > "$fixture/output"
+    grep -Fx "  $path_command" "$fixture/output"
+    eval "$path_command"
+    test "$(command -v formation)" = "$FORMATION_INSTALL_DIR/formation"
+)
 
 FORMATION_INSTALL_DIR="$fixture/install"
 export FORMATION_INSTALL_DIR
