@@ -367,7 +367,7 @@ fn platoons(
         let requested_mode = group
             .mode_checkpoint(&unit.unit_id)?
             .as_deref()
-            .map(roster::requested_mode)
+            .map(crate::app::unit::requested_mode)
             .transpose();
         let requested_mode = available(requested_mode, &format!("{} mode", unit.unit_id), gaps)
             .flatten()

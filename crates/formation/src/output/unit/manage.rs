@@ -1,6 +1,6 @@
 //! Output rendering for `unit add` and `unit retire` results.
 
-use formation_core::app::roster::{UnitAddition, UnitRetirement};
+use formation_core::app::unit::{CompanyChange, ModeState, UnitAddition, UnitRetirement};
 use std::io::{self, Write};
 use std::process::ExitCode;
 
@@ -161,7 +161,7 @@ fn write_retired(out: &mut impl Write, retired: &UnitRetirement) -> io::Result<(
     Ok(())
 }
 
-pub(super) fn mode_output(state: &formation_core::app::roster::ModeState, mode: Mode) -> ExitCode {
+pub(super) fn mode_output(state: &ModeState, mode: Mode) -> ExitCode {
     if mode == Mode::Json {
         return json::write_json(&serde_json::json!(state));
     }
@@ -169,10 +169,7 @@ pub(super) fn mode_output(state: &formation_core::app::roster::ModeState, mode: 
     stdout_result(json::to_writer_pretty(&mut out, state).and_then(|()| writeln!(out)))
 }
 
-pub(super) fn company_output(
-    change: &formation_core::app::roster::CompanyChange,
-    mode: Mode,
-) -> ExitCode {
+pub(super) fn company_output(change: &CompanyChange, mode: Mode) -> ExitCode {
     if mode == Mode::Json {
         return json::write_json(&serde_json::json!(change));
     }

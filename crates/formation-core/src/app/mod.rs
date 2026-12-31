@@ -16,6 +16,7 @@ pub mod request;
 pub mod roster;
 mod seat_view;
 pub mod status;
+pub mod unit;
 pub mod update;
 mod wake;
 pub mod watch;

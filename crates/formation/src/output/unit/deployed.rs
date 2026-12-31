@@ -1,7 +1,7 @@
 //! Output rendering for deployed unit instances.
 
 use cw_cli::{Cell, Column, Sink, Table};
-use formation_core::app::roster::{DeployedUnit, DeployedUnitListing};
+use formation_core::app::unit::{DeployedUnit, DeployedUnitListing};
 use std::io::{self, Write};
 use std::process::ExitCode;
 

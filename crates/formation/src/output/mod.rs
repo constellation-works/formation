@@ -22,6 +22,7 @@ mod request;
 mod roster;
 mod rule;
 mod status;
+mod unit;
 mod update;
 mod watch;
 
@@ -52,12 +53,13 @@ pub(crate) use init::{uninstall, write as init};
 pub(crate) use mail::{failure as mail_failure, result as mail_result, unnamed_join};
 pub(crate) use rank::result as rank_result;
 pub(crate) use request::write as request;
-pub(crate) use roster::{legacy_unit_list, result as roster_result};
+pub(crate) use roster::result as roster_result;
 pub(crate) use rule::{
     Filter as RuleFilter, group_list as rule_group_list, house_check, seat_list as rule_seat_list,
     show as rule_show,
 };
 pub(crate) use status::write as status;
+pub(crate) use unit::{legacy_unit_list, result as unit_result};
 pub(crate) use update::write as update;
 pub(crate) use watch::{
     SetListFormat as WatchSetListFormat, checked as watch_checked, exited as watch_exited,

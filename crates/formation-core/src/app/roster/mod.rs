@@ -12,7 +12,6 @@ pub(in crate::app) mod snapshot;
 pub(in crate::app) mod start;
 #[cfg(test)]
 mod tests;
-pub(in crate::app) mod unit;
 
 use cw_base::Kind;
 use formation_store::contract::roster::{GENERAL, PlatoonPlan, Rank};
@@ -48,37 +47,13 @@ pub use seat::{
 pub use snapshot::{GroupUnlistedSeat, GroupView, GroupViewSeat};
 pub use start::DutyPin;
 pub(in crate::app) use start::start_holds_seat;
-pub use unit::company::{CompanyAction, CompanyChange, CompanyRequest};
-pub use unit::deployed::{DeployedUnit, DeployedUnitListing, UnitMember};
-pub(in crate::app) use unit::mode::requested_mode;
-pub use unit::mode::{ModeRequest, ModeState};
-pub use unit::{
-    AddUnitRequest, PrivateHelperSpec, RetireUnitRequest, UnitAddOutcome, UnitAddition,
-    UnitManageKind, UnitPickupRecord, UnitPrivateSummary, UnitRetirement, UnitSeatSummary,
-};
 
 /// Roster commands.
 pub enum Command {
-    /// Move platoons under a prepared commander.
-    Company(CompanyRequest),
     /// List platoon-command rank definitions from the shared catalog.
     ListRanks,
     /// Show one platoon-command rank definition by full rank name.
     ShowRank(String),
-    /// List platoon-command unit definitions from the shared catalog.
-    ListUnits,
-    /// Show one platoon-command unit definition by reserved unit kind name.
-    ShowUnit(String),
-    /// List deployed unit instances derived from the selected group's roster workspaces.
-    ListDeployedUnits,
-    /// Show one deployed unit instance derived from the selected group's roster workspaces.
-    ShowDeployedUnit(String),
-    /// Add a repository platoon or reinforce a platoon with a feature squad.
-    AddUnit(AddUnitRequest),
-    /// Prepare or accept a platoon handoff.
-    UpdateUnit(ModeRequest),
-    /// Permanently retire an active platoon or squad with confirmed pickup.
-    RetireUnit(RetireUnitRequest),
     /// Add one individual seat with a stable seat ID to a versioned group.
     AddSeat(AddSeatRequest),
     /// List individual seats in one group or across all versioned groups.
@@ -93,26 +68,10 @@ pub enum Command {
 
 /// A successful roster command.
 pub enum Outcome {
-    /// Committed command tree revision.
-    Company(CompanyChange),
     /// Every rank definition in hierarchy order.
     Ranks(&'static [RankDefinition]),
     /// One rank definition.
     Rank(&'static RankDefinition),
-    /// Every unit kind definition from echelon 5 to echelon 1.
-    Units(&'static [UnitDefinition]),
-    /// One unit kind definition.
-    Unit(&'static UnitDefinition),
-    /// Deployed unit instances for one selected group.
-    DeployedUnits(DeployedUnitListing),
-    /// One deployed unit instance from a selected group.
-    DeployedUnit(Box<DeployedUnit>),
-    /// A repository platoon or feature squad added or replayed in a versioned group.
-    UnitAdded(Box<UnitAddition>),
-    /// Durable mode checkpoint.
-    UnitUpdated(Box<ModeState>),
-    /// A platoon or squad permanently retired with confirmed pickup.
-    UnitRetired(Box<UnitRetirement>),
     /// Individual seats matching a roster list query.
     SeatListed(SeatListing),
     /// One seat and its live brief.
@@ -222,14 +181,6 @@ impl Roster {
         match cmd {
             Command::ListRanks
             | Command::ShowRank(_)
-            | Command::ListUnits
-            | Command::ShowUnit(_)
-            | Command::ListDeployedUnits
-            | Command::ShowDeployedUnit(_)
-            | Command::Company(_)
-            | Command::AddUnit(_)
-            | Command::UpdateUnit(_)
-            | Command::RetireUnit(_)
             | Command::AddSeat(_)
             | Command::ListSeats(_)
             | Command::ShowSeat(_)
@@ -242,14 +193,6 @@ impl Roster {
         match cmd {
             Command::ListRanks
             | Command::ShowRank(_)
-            | Command::ListUnits
-            | Command::ShowUnit(_)
-            | Command::ListDeployedUnits
-            | Command::ShowDeployedUnit(_)
-            | Command::Company(_)
-            | Command::AddUnit(_)
-            | Command::UpdateUnit(_)
-            | Command::RetireUnit(_)
             | Command::AddSeat(_)
             | Command::ListSeats(_)
             | Command::ShowSeat(_)
@@ -262,23 +205,6 @@ impl Roster {
         match cmd {
             Command::ListRanks => Ok(Outcome::Ranks(rank::list())),
             Command::ShowRank(name) => rank::show(&name).map(Outcome::Rank),
-            Command::ListUnits => Ok(Outcome::Units(catalog::units())),
-            Command::ShowUnit(name) => show_unit(&name).map(Outcome::Unit),
-            Command::ListDeployedUnits => {
-                unit::deployed::list_deployed_units(ctx).map(Outcome::DeployedUnits)
-            }
-            Command::ShowDeployedUnit(name) => unit::deployed::show_deployed_unit(ctx, &name)
-                .map(|unit| Outcome::DeployedUnit(Box::new(unit))),
-            Command::Company(request) => unit::company::change(ctx, request).map(Outcome::Company),
-            Command::UpdateUnit(request) => {
-                unit::mode::update(ctx, request).map(|state| Outcome::UnitUpdated(Box::new(state)))
-            }
-            Command::AddUnit(request) => {
-                unit::add(ctx, request).map(|added| Outcome::UnitAdded(Box::new(added)))
-            }
-            Command::RetireUnit(request) => {
-                unit::retire(ctx, request).map(|retired| Outcome::UnitRetired(Box::new(retired)))
-            }
             Command::AddSeat(request) => {
                 return seat::add(ctx, request).map(Box::new).map(Dispatch::Changed);
             }
@@ -314,7 +240,9 @@ pub(in crate::app) fn decode_stored_plan(
         .transpose()
 }
 
-fn expand_stored_plan(stored: Option<GroupPlanRecord>) -> Result<Option<ExpandedPlan>, PlanError> {
+pub(in crate::app) fn expand_stored_plan(
+    stored: Option<GroupPlanRecord>,
+) -> Result<Option<ExpandedPlan>, PlanError> {
     decode_stored_plan(stored)?
         .as_ref()
         .map(plan::validate_plan)
@@ -323,19 +251,6 @@ fn expand_stored_plan(stored: Option<GroupPlanRecord>) -> Result<Option<Expanded
 
 pub(in crate::app) fn plan_error(error: PlanError) -> cw_base::Error {
     cw_base::Error::new(Kind::Usage, error.code(), error)
-}
-
-fn show_unit(name: &str) -> Result<&'static UnitDefinition, cw_base::Error> {
-    catalog::unit(name).ok_or_else(|| {
-        cw_base::Error::new(
-            Kind::Usage,
-            "unknown_unit",
-            std::io::Error::other(format!(
-                "unknown unit {name:?}; expected one of: {}",
-                catalog::unit_names_list()
-            )),
-        )
-    })
 }
 
 pub(crate) fn view_snapshot(
@@ -394,7 +309,7 @@ pub(crate) fn view_snapshot(
     })
 }
 
-fn check_not_closed(record: &GroupRecord) -> Result<(), cw_base::Error> {
+pub(in crate::app) fn check_not_closed(record: &GroupRecord) -> Result<(), cw_base::Error> {
     if matches!(record.lifecycle, GroupLifecycle::Closed(_)) {
         return Err(
             Failure::Refused("group_state", format!("group `{}` is closed", record.id)).into(),
@@ -486,7 +401,7 @@ pub(super) fn seat_obligations(
 
 /// List what still ties `seat` to the group. `retiring_seats` leave in the same change, so their
 /// reporting lines do not count.
-fn occupied_obligations(
+pub(in crate::app) fn occupied_obligations(
     group: &GroupTx<'_>,
     roster: &[RosterSeat],
     seat: &str,
@@ -559,7 +474,7 @@ fn occupied_obligations(
     Ok(blockers)
 }
 
-fn retire_seat_tx(
+pub(in crate::app) fn retire_seat_tx(
     group: &GroupTx<'_>,
     seat: &str,
     state: Option<GroupSeatState>,
@@ -576,13 +491,18 @@ fn retire_seat_tx(
     Ok((retired, session_released))
 }
 
-fn clear_retired_start_tx(group: &GroupTx<'_>, seat: &str) -> Result<(), cw_base::Error> {
+pub(in crate::app) fn clear_retired_start_tx(
+    group: &GroupTx<'_>,
+    seat: &str,
+) -> Result<(), cw_base::Error> {
     let seats = [seat.to_owned()];
     group.drop_planned_starts(&seats)?;
     group.invalidate_start_assignments(&seats)
 }
 
-fn retired_set_tx(group: &GroupTx<'_>) -> Result<BTreeSet<String>, cw_base::Error> {
+pub(in crate::app) fn retired_set_tx(
+    group: &GroupTx<'_>,
+) -> Result<BTreeSet<String>, cw_base::Error> {
     let all_names = group.seats().all_names()?;
     let active: HashSet<String> = group.seats().all_active_names()?.into_iter().collect();
     Ok(all_names
@@ -592,7 +512,7 @@ fn retired_set_tx(group: &GroupTx<'_>) -> Result<BTreeSet<String>, cw_base::Erro
 }
 
 /// `reserved` completes the refusal of a unit kind name used as a unit ID.
-fn validate_unit_id(unit: &str, reserved: &str) -> Result<(), cw_base::Error> {
+pub(in crate::app) fn validate_unit_id(unit: &str, reserved: &str) -> Result<(), cw_base::Error> {
     if catalog::is_reserved_id(unit) {
         return Err(Failure::Usage(
             "reserved_id",
@@ -604,7 +524,7 @@ fn validate_unit_id(unit: &str, reserved: &str) -> Result<(), cw_base::Error> {
 }
 
 /// `example` is the stable instance ID suggested in place of a reserved one.
-fn validate_seat_id(seat: &str, example: &str) -> Result<(), cw_base::Error> {
+pub(in crate::app) fn validate_seat_id(seat: &str, example: &str) -> Result<(), cw_base::Error> {
     if seat == Rank::Private.as_str() {
         return Err(private_no_seat().into());
     }
@@ -618,7 +538,10 @@ fn validate_seat_id(seat: &str, example: &str) -> Result<(), cw_base::Error> {
     validate_identifier(seat, "seat ID")
 }
 
-fn validate_identifier(value: &str, subject: &str) -> Result<(), cw_base::Error> {
+pub(in crate::app) fn validate_identifier(
+    value: &str,
+    subject: &str,
+) -> Result<(), cw_base::Error> {
     if !bounded_identifier(value) {
         return Err(Failure::Usage(
             "invalid_identifier",
@@ -640,7 +563,10 @@ fn private_no_seat() -> Failure {
     )
 }
 
-fn validate_optional_text(value: Option<&str>, field: &str) -> Result<(), cw_base::Error> {
+pub(in crate::app) fn validate_optional_text(
+    value: Option<&str>,
+    field: &str,
+) -> Result<(), cw_base::Error> {
     let Some(value) = value else {
         return Ok(());
     };

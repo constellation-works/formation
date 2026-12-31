@@ -13,9 +13,9 @@ mod pickup;
 mod retire;
 mod sync;
 
-use cw_base::Error;
+use cw_base::{Error, Kind};
 use formation_store::contract::roster::{
-    GENERAL, PlanPrivate, PlanUnit, PlatoonMode, PlatoonPlan, Rank, UnitKind,
+    GENERAL, PlanPrivate, PlanUnit, PlatoonPlan, Rank, UnitKind,
 };
 use formation_store::contract::{
     ArtifactId, ArtifactStatus, AuditInput, GroupChangeKind, GroupSeatState,
@@ -29,18 +29,25 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::time::Instant;
 
 use self::pickup::validate_pickup_text;
-use super::catalog;
-use super::plan::{self, ExpandedPlan, ExpandedPrivate, ExpandedUnit};
-use super::seat::guard_start_in_flight;
-use super::start::{Checked, DutyPin, start_action, start_view};
-use super::{
+use crate::Env;
+use crate::app::platoon::catalog;
+use crate::app::platoon::plan::{self, ExpandedPlan, ExpandedPrivate, ExpandedUnit};
+use crate::app::roster::seat::guard_start_in_flight;
+use crate::app::roster::start::{Checked, DutyPin, start_action, start_view};
+use crate::app::roster::{
     AssignableKind, Failure, authorize_structural, check_assignable, check_not_closed,
-    decode_stored_plan, expand_stored_plan, occupied_obligations, retired_set_tx,
+    decode_stored_plan, expand_stored_plan, occupied_obligations, plan_error, retired_set_tx,
     validate_identifier, validate_optional_text, validate_seat_id, validate_unit_id,
 };
 use crate::composition;
-use crate::runtime::{self, Ctx};
+use crate::runtime::{self, App, AuditAction, Ctx, RoomAccess};
 
+pub use self::company::{CompanyAction, CompanyChange, CompanyRequest};
+pub use self::deployed::{DeployedUnit, DeployedUnitListing, UnitMember};
+pub(in crate::app) use self::mode::requested_mode;
+pub use self::mode::{ModeRequest, ModeState};
+pub use crate::app::platoon::catalog::UnitDefinition;
+pub use formation_store::contract::roster::PlatoonMode;
 pub(super) use retire::retire;
 pub(in crate::app) use sync::{
     guard_retained_commanders, seed_units_from_expanded, sync_units_from_expanded, unit_diff_ids,
@@ -57,6 +64,84 @@ const UNIT_ID_RESERVED: &str = "and cannot be used for a deployed instance";
 
 /// Who may change units, as the refusal words it.
 pub(in crate::app) const STRUCTURAL_RULE: &str = "only the colonel or the general changes units";
+
+/// Unit commands.
+pub enum Command {
+    /// Move platoons under a prepared commander.
+    Company(CompanyRequest),
+    /// List platoon-command unit definitions from the shared catalog.
+    ListUnits,
+    /// Show one platoon-command unit definition by reserved unit kind name.
+    ShowUnit(String),
+    /// List deployed unit instances derived from the selected group's roster workspaces.
+    ListDeployedUnits,
+    /// Show one deployed unit instance derived from the selected group's roster workspaces.
+    ShowDeployedUnit(String),
+    /// Add a repository platoon or reinforce a platoon with a feature squad.
+    AddUnit(AddUnitRequest),
+    /// Prepare or accept a platoon handoff.
+    UpdateUnit(ModeRequest),
+    /// Permanently retire an active platoon or squad with confirmed pickup.
+    RetireUnit(RetireUnitRequest),
+}
+
+/// A successful unit command.
+pub enum Outcome {
+    /// Committed command tree revision.
+    Company(CompanyChange),
+    /// Every unit kind definition from echelon 5 to echelon 1.
+    Units(&'static [UnitDefinition]),
+    /// One unit kind definition.
+    Unit(&'static UnitDefinition),
+    /// Deployed unit instances for one selected group.
+    DeployedUnits(DeployedUnitListing),
+    /// One deployed unit instance from a selected group.
+    DeployedUnit(Box<DeployedUnit>),
+    /// A repository platoon or feature squad added or replayed in a versioned group.
+    UnitAdded(Box<UnitAddition>),
+    /// Durable mode checkpoint.
+    UnitUpdated(Box<ModeState>),
+    /// A platoon or squad permanently retired with confirmed pickup.
+    UnitRetired(Box<UnitRetirement>),
+}
+
+struct Unit;
+
+impl App for Unit {
+    type Command = Command;
+
+    type Outcome = Outcome;
+
+    fn room_access(_: &Command) -> RoomAccess<'_> {
+        RoomAccess::None
+    }
+
+    fn audit(_: &Command) -> Option<AuditAction> {
+        None
+    }
+
+    fn run(ctx: &Ctx<'_>, cmd: Command) -> Result<Outcome, Error> {
+        match cmd {
+            Command::ListUnits => Ok(Outcome::Units(catalog::units())),
+            Command::ShowUnit(name) => show_unit(&name).map(Outcome::Unit),
+            Command::ListDeployedUnits => {
+                deployed::list_deployed_units(ctx).map(Outcome::DeployedUnits)
+            }
+            Command::ShowDeployedUnit(name) => deployed::show_deployed_unit(ctx, &name)
+                .map(|unit| Outcome::DeployedUnit(Box::new(unit))),
+            Command::Company(request) => company::change(ctx, request).map(Outcome::Company),
+            Command::UpdateUnit(request) => {
+                mode::update(ctx, request).map(|state| Outcome::UnitUpdated(Box::new(state)))
+            }
+            Command::AddUnit(request) => {
+                add(ctx, request).map(|added| Outcome::UnitAdded(Box::new(added)))
+            }
+            Command::RetireUnit(request) => {
+                retire(ctx, request).map(|retired| Outcome::UnitRetired(Box::new(retired)))
+            }
+        }
+    }
+}
 
 /// Unit kinds managed directly by `unit add` and `unit retire`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -382,6 +467,24 @@ struct SquadPlatoon<'a> {
     lt_seat: &'a str,
     provider: &'a str,
     via: String,
+}
+
+/// Run a unit command through the shared execution boundary.
+pub fn exec<R>(env: &Env, cmd: Command, finish: impl FnOnce(Result<Outcome, Error>) -> R) -> R {
+    runtime::exec::<Unit, R>(env, cmd, finish)
+}
+
+fn show_unit(name: &str) -> Result<&'static UnitDefinition, Error> {
+    catalog::unit(name).ok_or_else(|| {
+        Error::new(
+            Kind::Usage,
+            "unknown_unit",
+            std::io::Error::other(format!(
+                "unknown unit {name:?}; expected one of: {}",
+                catalog::unit_names_list()
+            )),
+        )
+    })
 }
 
 /// Add a repository platoon or reinforce a platoon with a feature squad.
@@ -2029,7 +2132,7 @@ fn decode_unit_plan_tx(group: &GroupTx<'_>) -> Result<Option<PlatoonPlan>, Error
 
 fn commit_plan_tx(group: &GroupTx<'_>, plan: &PlatoonPlan, revision: u64) -> Result<(), Error> {
     Checked::from_plan(plan)
-        .map_err(super::plan_error)?
+        .map_err(plan_error)?
         .replace_plan(group, revision)
 }
 

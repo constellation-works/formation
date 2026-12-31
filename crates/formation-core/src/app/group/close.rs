@@ -21,7 +21,8 @@ use std::time::Duration;
 
 use super::{handoff, staffing};
 use crate::app::artifact;
-use crate::app::roster::{authorize_structural, unit};
+use crate::app::roster::authorize_structural;
+use crate::app::unit;
 use crate::app::{duty, redact};
 use crate::composition;
 use crate::runtime::Ctx;
