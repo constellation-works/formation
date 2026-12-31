@@ -179,11 +179,16 @@ fn retire(
         };
         let layout = provider::layout(roots.resolve_provider(provider)?, provider);
         if provider == HookProvider::Codex
-            && !owned.files.is_empty()
             && let Some(agents) = layout.root.parent()
-            && let Some(error) = provider::dir_refusal(agents, &layout.root)
         {
-            return Err(error);
+            let base = layout.plugin_root.as_deref().unwrap_or(&layout.skill);
+            let has_local = owned
+                .files
+                .keys()
+                .any(|key| local_file(base, Path::new(key)).is_some());
+            if has_local && let Some(error) = provider::dir_refusal(agents, &layout.root) {
+                return Err(error);
+            }
         }
         retire_files(&layout, command, owned, items)?;
         let exact_hook = layout.hooks.as_ref().map(|(_, path)| file::key(path));
