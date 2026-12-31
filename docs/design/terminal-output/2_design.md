@@ -2,7 +2,7 @@
 title: Formation — Terminal output design
 owner: claude
 created_date: 2026-11-28
-updated_date: 2026-12-28
+updated_date: 2026-12-30
 status: Accepted
 feature: terminal-output
 doc_role: design
@@ -10,6 +10,8 @@ summary: The house rules for every human view and the proposed output of each re
 ---
 
 # Formation — Terminal output design
+
+Today the roster table lists seats. The unbuilt [standing-groups design](../standing-groups/2_design.md) would add `roster show --texts`, with one line for each duty or rule that applies to the selected seat.
 
 This document says how every read command will print for a person. The operator approved it on 2026-11-28. Each "Now" block is what the command printed before the build, and each "Proposed" block is the design. The reasons are in the [overview](1_overview.md).
 

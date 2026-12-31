@@ -2,7 +2,7 @@
 title: "Design: formations composed from units"
 owner: claude
 created_date: 2026-11-16
-updated_date: 2026-12-21
+updated_date: 2026-12-30
 status: Deprecated
 feature: 0-formation
 doc_role: design
@@ -23,7 +23,7 @@ rebuilt the skill from it on a branch. The operator had it merged the same day, 
 paths. The rules, the day, the
 messages and the measures in [1_overview.md](1_overview.md) carry over unchanged; this doc
 replaces its Roles, Authority columns and The formations sections. Where it leads, a channel between the layers that settles into its pathways, is in
-[3_vision.md](../../platoon-command/3_vision.md). A
+[3_vision.md](../../0-formation/3_vision.md). A
 proposal to run formations outside the Claude desktop app and without Orbit is in
 [references/portable.md](references/portable.md); the operator parked it on 2026-11-19.
 

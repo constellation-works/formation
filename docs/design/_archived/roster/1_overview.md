@@ -2,7 +2,7 @@
 title: Formation — Roster view
 owner: claude
 created_date: 2026-11-27
-updated_date: 2026-12-21
+updated_date: 2026-12-30
 status: Deprecated
 feature: roster
 doc_role: overview
@@ -13,7 +13,7 @@ next: Maintain the roster commands and skill guidance together.
 
 # Formation — Roster view
 
-Replaced by `group list`, `group show` and the seat commands in [platoon-command](../../platoon-command/2_design.md#5-command-surface).
+Replaced by `group list`, `group show` and the seat commands in [platoon-command](../../0-formation/2_design.md#5-command-surface).
 
 The operator approved this design on 2026-11-27 ([Decided](2_design.md#decided)).
 

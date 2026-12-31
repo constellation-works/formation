@@ -2,7 +2,7 @@
 title: Formation — Scale
 owner: claude
 created_date: 2026-12-10
-updated_date: 2026-12-21
+updated_date: 2026-12-30
 last_validated: 2026-12-10
 status: Deprecated
 feature: formation-scale
@@ -19,7 +19,7 @@ related_artifacts: []
 
 # Formation — Scale
 
-Replaced by companies and one colonel in [platoon-command](../../platoon-command/1_overview.md). Its rules on models and design rounds moved [there](../../platoon-command/2_design.md#7-how-a-shift-works).
+Replaced by companies and one colonel in [platoon-command](../../0-formation/1_overview.md). Its rules on models and design rounds moved [there](../../0-formation/2_design.md#7-how-a-shift-works).
 
 A shift today has one chief and at most one advisor, and every captain reports to that chief.
 This design removes both limits. A shift staffs as many advisors as it needs, and a design task

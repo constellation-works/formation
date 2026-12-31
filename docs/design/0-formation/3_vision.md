@@ -2,21 +2,23 @@
 title: "Vision: a channel that settles into its pathways"
 owner: claude
 created_date: 2026-11-16
-updated_date: 2026-12-25
+updated_date: 2026-12-31
 status: Draft
-feature: platoon-command
+feature: 0-formation
 doc_role: vision
 summary: "Where Formation leads: the channel for directives, requests and information between the layers of a one-to-many-to-many-to-many network, tuned by use so that useful flow settles into confident pathways, useless kinds are pruned and a new project comes to receive what bears on it. Formation is only the channel and adds or removes no node."
 ---
 
 # Vision: a channel that settles into its pathways
 
+> New for standing groups (unbuilt). A group keeps its identity across shifts so a new lead can follow up an unanswered question.
+
 Bearing: a direction, not a commitment. The operator set the direction on 2026-12-06,
 and [The outcome](#the-outcome) states that adopted direction in this document's words;
 the operator's own wording is kept in the private record, not here.
 [The questions after it](#questions-the-direction-leaves-open) are Claude's draft, which
 the operator has not reviewed. Nothing here is approved to build. The
-committed design is [2_design.md](2_design.md).
+released design is [the CLI reference](references/released-cli.md).
 
 An earlier direction, a self-regulating formation modelled on the immune system, was
 accepted on 2026-11-16 and removed on 2026-12-06 at the operator's word
@@ -88,7 +90,11 @@ These came from earlier trials and have no recorded run that settles them:
 **Project-internal**
 
 - [Overview](1_overview.md) maps the project and its mechanisms.
-- [Design](2_design.md) records the current model.
+- [Design](2_design.md) describes the proposed model. The [released CLI](references/released-cli.md) records the current model.
 - [Mail log](../mail-log/1_overview.md) describes the durable message record.
 - [Session network](../_archived/0-formation/references/network.md) is the first design's message routes and open questions.
 - [Direction decision](../_archived/0-formation/4_decisions.md#formation-is-the-channel-and-adds-or-removes-no-node) records the retired direction and the present boundary.
+
+## Task References
+
+- No public reference yet.

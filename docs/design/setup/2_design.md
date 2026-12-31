@@ -2,7 +2,7 @@
 title: Formation — Setup design
 owner: claude
 created_date: 2026-12-05
-updated_date: 2026-12-30
+updated_date: 2026-12-31
 last_validated: 2026-12-13
 status: Draft
 feature: setup
@@ -16,6 +16,8 @@ related_artifacts: []
 ---
 
 # Formation — Setup design
+
+Today hooks find a joined seat by session ID. The unbuilt [standing-groups design](../standing-groups/2_design.md) would keep that lookup when `FORMATION_SHIFT` replaces `FORMATION_GROUP`, so an open chat would need no new variable.
 
 This covers `formation init`, `formation update` and `formation uninstall` as built.
 

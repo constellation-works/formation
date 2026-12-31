@@ -2,9 +2,9 @@
 title: Formation — Retiring the legacy rooms
 type: reference
 created_date: 2026-12-21
-updated_date: 2026-12-30
+updated_date: 2026-12-31
 summary: Every legacy command, flag, setting, hook route and design, marked remove, keep or replace, with what must be fixed before the old writers go.
-tags: [platoon-command]
+tags: [0-formation]
 ---
 
 # Formation — Retiring the legacy rooms

@@ -2,7 +2,7 @@
 title: Formation — Delegated authority design
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-30
+updated_date: 2026-12-31
 status: Accepted
 feature: delegated-authority
 doc_role: design
@@ -10,6 +10,8 @@ summary: Authority classes, grants, request routing, settlement and the roster r
 ---
 
 # Formation — Delegated authority design
+
+Today a day grant ends when the group closes. In the unbuilt [standing-groups design](../standing-groups/2_design.md), day grants would end with the shift. Only confirmed standing grants could give authority across shifts.
 
 [Overview](1_overview.md) · [Decisions](4_decisions.md)
 

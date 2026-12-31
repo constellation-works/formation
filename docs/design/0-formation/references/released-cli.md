@@ -2,13 +2,12 @@
 title: Formation — Platoon command design
 owner: codex
 created_date: 2026-12-19
-updated_date: 2026-12-28
+updated_date: 2026-12-31
 status: Accepted
-feature: platoon-command
-doc_role: design
-type: design
+feature: 0-formation
+type: reference
 summary: How a colonel staffs a group, switches between manual work and drains, moves platoons and migrates existing sessions safely.
-tags: [platoon-command]
+tags: [0-formation]
 paths: ["crates/formation/**", "crates/formation-core/**", "crates/formation-store/**", "plugin/skills/formation/**"]
 related_features: [delegated-authority, watch, shift-messaging]
 related_artifacts: []
@@ -16,8 +15,10 @@ related_artifacts: []
 
 # Formation — Platoon command design
 
+> This reference describes the released CLI until the switch to [standing groups](../../standing-groups/1_overview.md).
+
 This covers staffing, reporting, work ownership and the public CLI. The
-[overview](1_overview.md) shows the starting tree. [Usage](../../usage.md) is authoritative for exact
+[overview](released-overview.md) shows the starting tree. [Usage](../../../usage.md) is authoritative for exact
 flags and refusals.
 
 ## Contents
@@ -48,8 +49,8 @@ flags and refusals.
 
 The operator can give the skill a single order in ordinary language.
 
-> Start a formation with Orbit and Formation in attack mode and Scribe and
-> Canon in defend mode. Put Orbit and Scribe on Codex and the others on Claude.
+> Start a formation with Library and Garden in attack mode and Handbook and
+> Catalog in defend mode. Put Library and Handbook on Codex and the others on Claude.
 > Add an architecture advisor.
 
 1. Resolve each repository to its owner, provider and mode. Report ambiguous
@@ -74,8 +75,8 @@ The operator can give the skill a single order in ordinary language.
 
 Each visible chat uses `[<group>] <seat>: <short scope>`. The opening chat
 retitles once the group ID exists. Other seats use their roster title on first
-turn. For example, `[g-23] 0-colonel: orbit, formation, scribe, canon` and
-`[g-23] orbit-sgt-1: scheduler` remain searchable together after a transfer.
+turn. For example, `[g-7] 0-colonel: library, garden, handbook, catalog` and
+`[g-7] library-sgt-1: scheduler` remain searchable together after a transfer.
 Keep exactly one prefix on rename or replacement. Report an unavailable host
 rename once. Headless workers have no sidebar duty. A title is display text.
 Authenticate the session against the seat binding.
@@ -97,7 +98,7 @@ on the general's behalf.
 A major advises the colonel on a subject such as architecture or research.
 Several majors can serve concurrently. Advice confers no operational command.
 There is no aide. Automated watches feed the responsible lieutenant. The
-existing [watch reader](../watch/2_design.md) and standby leases still apply.
+existing [watch reader](../../watch/2_design.md) and standby leases still apply.
 
 A lieutenant owns repository health and represents the platoon up the chain.
 Each sergeant directs at most two concurrent private subagents. A private has
@@ -119,7 +120,7 @@ to lieutenant to captain if present, then colonel and finally general. A major
 reports directly to the colonel. A captain consolidates shared issues and
 settles only decisions covered by a checked grant. Only the colonel brings new
 unresolved decisions to the general. Direct questions from the general may be
-answered in place. Keep the [authority checks](../delegated-authority/2_design.md)
+answered in place. Keep the [authority checks](../../delegated-authority/2_design.md)
 on actor, class, workspace, limits and withholds at settlement. Rank, assignment,
 provider and message delivery confer no permissions.
 
@@ -265,7 +266,7 @@ unique group that is not closed for a terminal, suspended ones included. Refuse 
 conflicting selectors before writes.
 Group history and global definitions remain readable without joining.
 Use full rank names in commands and short forms in seat IDs. For example,
-`rank show sergeant` describes the job held by `orbit-sgt-1`.
+`rank show sergeant` describes the job held by `library-sgt-1`.
 
 | Resource | Verbs | Contract |
 | --- | --- | --- |
@@ -283,7 +284,7 @@ claims. Closing is final. Inactive and offline are different states.
 
 Reserve unit kind names for definitions. `unit kinds` lists kinds offline and
 `unit list --deployed` lists instances in the selected group. `unit show platoon`
-explains a kind. `unit show orbit` resolves an instance. Rank names are
+explains a kind. `unit show library` resolves an instance. Rank names are
 repeatable, so `roster show` takes a unique seat ID. List filters accept
 `--active true` and `--active false`. The default includes retired seats.
 From a terminal without an agent session, `roster list` defaults to all groups
@@ -299,7 +300,7 @@ close applies. Where the checker is incomplete or not protected, the close refus
 `group_close_refused` and asks an administrator to repair or remove it, so the closer is not told
 what the full close needs. Without `--confirm` the command says what it found and changes nothing.
 The archive records the general and the reason "unused". See
-[the decision](4_decisions.md#an-unused-group-closes-on-the-generals-word).
+[the decision](../4_decisions.md#an-unused-group-closes-on-the-generals-word).
 
 Use is decided from the schema. Every table is read for rows of the group, on either side of a link.
 A short list names the tables and conditions that opening a group or changing its plan produces.
@@ -326,43 +327,43 @@ intent with the same author, content and group revision. The final close still v
 bytes, current evidence and outstanding writers. A host with an admission-fence checker must also
 answer that the fence holds. Without one, the closer's confirmation in the inventory stands in, and
 the archive records it as a statement. See
-[Closing without a fence checker](4_decisions.md#closing-without-a-fence-checker-rests-on-the-closers-statement).
+[Closing without a fence checker](../4_decisions.md#closing-without-a-fence-checker-rests-on-the-closers-statement).
 
 ### Example session
 
 The following is an alternative to the opening order, using one repository.
-Here the allocator returns `g-23`. A host starts the planned seats and confirms
+Here the allocator returns `g-7`. A host starts the planned seats and confirms
 pickup between changes. Unit creation plans the required commander seats,
 including a first squad for attack. The examples assume valid authority.
 
 ```sh
 formation group add --attempt opening-1 < plan.json
-formation mail join 0-colonel --group g-23
-formation unit add platoon orbit --provider codex --mode attack --group g-23
-formation roster list --rank lieutenant --active true --group g-23
-formation roster show orbit-lt --group g-23
-formation unit add squad dashboard --parent orbit --reason "UI backlog" \
-  --scope crates/ui --exit-condition "dashboard merged" --group g-23
-formation unit update orbit --mode defend --group g-23
-formation status --group g-23
+formation mail join 0-colonel --group g-7
+formation unit add platoon library --provider codex --mode attack --group g-7
+formation roster list --rank lieutenant --active true --group g-7
+formation roster show library-lt --group g-7
+formation unit add squad dashboard --parent library --reason "UI backlog" \
+  --scope crates/ui --exit-condition "dashboard merged" --group g-7
+formation unit update library --mode defend --group g-7
+formation status --group g-7
 formation duty show lieutenant
-formation duty show orbit-lt --assigned --group g-23
-formation group show g-23
+formation duty show library-lt --assigned --group g-7
+formation group show g-7
 ```
 
 Creating a company must name at least one existing platoon. The captain's session
 joins under the new seat name first, before that seat is on the roster, and the
 company takes it over. The colonel gives the captain's generation, the current
-group revision and an explicit yes to the wider reach. Here Scribe and Canon start
+group revision and an explicit yes to the wider reach. Here Handbook and Catalog start
 as independent platoons.
 
 ```sh
-formation mail join tools-capt --group g-23
-formation unit add company tools --platoon scribe --seat tools-capt --generation 1 \
-  --authorize-expansion --revision 5 --reason "Shared releases" --group g-23
-formation unit move canon --parent tools --generation 1 --authorize-expansion \
-  --revision 6 --reason "Shared releases" --group g-23
-formation unit list --deployed --group g-23
+formation mail join tools-capt --group g-7
+formation unit add company tools --platoon handbook --seat tools-capt --generation 1 \
+  --authorize-expansion --revision 5 --reason "Shared releases" --group g-7
+formation unit move catalog --parent tools --generation 1 --authorize-expansion \
+  --revision 6 --reason "Shared releases" --group g-7
+formation unit list --deployed --group g-7
 ```
 
 A session can also sit in a seat that never gets on the roster, for example after a
@@ -393,14 +394,14 @@ one, use `--from`. Only the operator can do that, from a terminal. An agent sess
 is refused with `predecessor_operator_required`.
 
 ```sh
-formation group handoff g-23 --unit orbit --write --revision 0 < orbit.md
-formation group handoff g-23 --write --revision 0 < summary.md
-formation group update g-23 --revision 8 --suspend --reason "Shift complete"
-formation group close g-23 --revision 9 --inventory-file inventory.json --json
-formation group close g-23 --revision 9 --inventory <artifact> --confirm
-formation group handoff g-23 --markdown
-formation group handoff g-23 --unit orbit --json
-formation group add --attempt opening-2 --from g-23 < plan.json
+formation group handoff g-7 --unit library --write --revision 0 < library.md
+formation group handoff g-7 --write --revision 0 < summary.md
+formation group update g-7 --revision 8 --suspend --reason "Shift complete"
+formation group close g-7 --revision 9 --inventory-file inventory.json --json
+formation group close g-7 --revision 9 --inventory <artifact> --confirm
+formation group handoff g-7 --markdown
+formation group handoff g-7 --unit library --json
+formation group add --attempt opening-2 --from g-7 < plan.json
 ```
 
 ### One store per Formation home
@@ -414,7 +415,7 @@ installation and one integrated with a transcript service use the same layout.
 ├── formation.sqlite3
 ├── duty.toml
 └── groups/
-    └── g-23/
+    └── g-7/
         └── artifacts/
             └── <artifact-id>/
                 └── verification.log
@@ -539,7 +540,7 @@ together against a consistent manifest and verify restored references.
 
 The CLI maps arguments and outcomes, the core checks intent and owns transitions,
 and the store owns snapshots, transactions and compatibility readers per
-[Architecture](../../../ARCHITECTURE.md). Keep host starts, renames and external
+[Architecture](../../../../ARCHITECTURE.md). Keep host starts, renames and external
 task effects outside database locks. Persist pending work before invoking a
 host. If pickup is uncertain, reconcile by session identity before retrying.
 One run at a time sends a seat's host requests: it holds the seat's advisory
@@ -553,7 +554,7 @@ available. A replacement retry requires rechecking the generation and keeping
 `--replace --generation <n>`. A new request replaces a
 `starting` one only by naming its token. `group start` reaches each host through a `formation-host-<provider>` adapter
 with `start`, `status` and `rename` requests; see the
-[pickup decision](4_decisions.md#host-pickup-goes-through-a-per-provider-adapter).
+[pickup decision](../4_decisions.md#host-pickup-goes-through-a-per-provider-adapter).
 
 Proposed size budgets below are targets to test with fixtures. They exclude
 existing mail and task bodies. Retain evidence by reference and page history
@@ -587,13 +588,13 @@ Keep the new hierarchy distinct from the historical meaning of a rank.
 | Solo, duo, trio and squad sizes | Explicit platoon mode and actual squad membership |
 | Aide, dedicated sentry and repair toggle | No aide, watch coverage and explicit duties in both modes |
 
-The [retirement list](references/retirement.md) marks every legacy command, flag,
+The [retirement list](retirement.md) marks every legacy command, flag,
 setting, hook route and design as remove, keep or replace.
 
 The steps below record how these commands were introduced beside the old ones, behind a
 `--cli-version` flag. The last step, removing the old commands and the flag, is done. It
 skipped the warning release under a
-[recorded deviation](4_decisions.md#legacy-commands-are-removed-at-once-deviating-from-std-017-r35).
+[recorded deviation](../4_decisions.md#legacy-commands-are-removed-at-once-deviating-from-std-017-r35).
 `group import`, described under the transition, went with them, and so did the reader of the interim
 singleton format. No release had either.
 
@@ -606,7 +607,7 @@ singleton format. No release had either.
    meanings behind a global `--cli-version 2` for updated clients. The version
    selects the command contract independently of the stored group schema.
    Accept renamed flags and config keys for at least one release with warnings
-   per [STD-01 §R35](../../standards/STD-01-cli-surface/STD-01.md#rules).
+   per [STD-01 §R35](../../../standards/STD-01-cli-surface/STD-01.md#rules).
    Reject incompatible selectors. Preserve old JSON shapes for legacy callers.
 3. Ship matching skill, host hooks, completion scripts, usage, help, changelog,
    routing tables and golden fixtures before switching defaults at an announced
@@ -683,7 +684,7 @@ rows as history only.
 ## 7. How a shift works
 
 These rules came from the first shifts and hold for every seat. The
-[skill](../../../plugin/skills/formation/SKILL.md) carries the steps.
+[skill](../../../../plugin/skills/formation/SKILL.md) carries the steps.
 
 ### What a host gives and limits
 

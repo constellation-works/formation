@@ -2,22 +2,26 @@
 title: Formation — Delegated authority
 owner: claude
 created_date: 2026-11-27
-updated_date: 2026-12-21
+updated_date: 2026-12-31
 status: Accepted
 feature: delegated-authority
 doc_role: overview
 summary: Authority becomes a record the general changes with one command, every ask above a lieutenant's row is a request that goes to the colonel first, and the general reads one list of what no seat may settle.
 stage: building
-next: Move the thirteen directions to the operator's grants file, link it and verify next shift.
+next: Review which standing directions need a confirmed grant and which are rules.
 ---
 
 # Formation — Delegated authority
 
-The operator approved this design on 2026-11-27 ([Decided](2_design.md#decided)). Phases 0, 1, 2 and 4 are built: the authority and request commands, the public skill's request rule, and the notice rule in the colonel and provider references. Phase 3 is built in this repository: the grants file, `formation house load` and the start and close-out steps. What is left before `shipped` is the operator's part, writing the file and naming it in the house file.
+Today some ranks carry decision rights by default. Under the unbuilt [standing-groups design](../standing-groups/2_design.md), units would carry no rights of their own. Standing grants would require operator confirmation.
+
+The operator [approved the original design](2_design.md#decided) on 2026-11-27. Phases 0, 1, 2 and 4 delivered the authority and request commands, the public skill's request rule and the notice rule in the colonel and provider references. Phase 3 delivered the grants file, `formation house load` and the start and close-out steps. The rollout plan called for moving thirteen directions into the grants file, linking it from the house file and verifying it the following shift.
+
+Today the house catalog can restrict authority. It cannot confer a positive grant. The [current grant rules](../../usage.md#standing-restrictions-and-house-rules) explain what a catalog can load.
 
 The notice rule is written as not available on both Claude and Codex: no run has exercised a host notification from a colonel's session, so each provider reference sends the colonel to its next turn's list.
 
-Sections that record observations, decisions, trials and builds keep the names of their time. The [names table](../platoon-command/1_overview.md#names-in-older-records) gives today's names.
+Sections that record observations, decisions, trials and builds keep the names of their time. The [names table](../0-formation/1_overview.md#names-in-older-records) gives today's names.
 
 [Design](2_design.md) · [Decisions](4_decisions.md)
 

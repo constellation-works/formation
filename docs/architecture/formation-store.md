@@ -4,7 +4,7 @@ summary: Persistence contracts, SQLite driver and transactional repositories in 
 reader: a contributor adding a record type, SQLite migration, repository query or filesystem adapter
 question: what does formation-store own, how are records and storage separated, and how do callers reach stored state?
 created_date: 2026-12-08
-updated_date: 2026-12-30
+updated_date: 2026-12-31
 ---
 
 # formation-store
@@ -24,7 +24,7 @@ updated_date: 2026-12-30
 
 It persists one versioned per-home database (`formation.sqlite3` via `HomeStore`, `HomeSnapshot`, `HomeTx`, single-group scoped `GroupSnapshot` and `GroupTx`), immutable private verification artifacts under `groups/<id>/artifacts/` with manifest-backed home backup and restore, read-only private local **rooms** of older releases (SQLite-backed mailboxes and rosters, never written by this build) and provider skill or hook scaffolds. Every storage handle stays behind `HomeStore`, `HomeSnapshot`, `HomeTx`, `GroupSnapshot`, `GroupTx`, `Store` and `Snapshot`.
 
-See the [Formation overview](../design/platoon-command/1_overview.md), [platoon-command](../design/platoon-command/2_design.md), [shift-messaging](../design/shift-messaging/2_design.md), [mail-log](../design/mail-log/2_design.md), [seat-folder](../design/_archived/seat-folder/2_design.md), [seat-card](../design/_archived/seat-card/2_design.md), [seat-procedures](../design/_archived/seat-procedures/2_design.md) (removed) and [setup](../design/setup/2_design.md) designs for intent.
+See the [Formation overview](../design/0-formation/1_overview.md), [platoon-command](../design/0-formation/2_design.md), [shift-messaging](../design/shift-messaging/2_design.md), [mail-log](../design/mail-log/2_design.md), [seat-folder](../design/_archived/seat-folder/2_design.md), [seat-card](../design/_archived/seat-card/2_design.md), [seat-procedures](../design/_archived/seat-procedures/2_design.md) (removed) and [setup](../design/setup/2_design.md) designs for intent.
 
 `Store::read_compat` is how the CLI reads a room. It refuses a room that holds a group record, which only unreleased builds wrote.
 Closed legacy groups are read in place and never written. `HomeStore::restore_home` restores the

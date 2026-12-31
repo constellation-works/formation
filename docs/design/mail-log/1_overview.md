@@ -2,7 +2,7 @@
 title: Formation — Mail log and status
 owner: claude
 created_date: 2026-11-27
-updated_date: 2026-12-21
+updated_date: 2026-12-30
 status: Accepted
 feature: mail-log
 doc_role: overview
@@ -13,9 +13,11 @@ next: Verify the group status figures against mail, roster, request and watch co
 
 # Formation — Mail log and status
 
-The operator approved this design on 2026-11-27 ([Decided](2_design.md#decided)). It builds on the rule that a call from the operator's own terminal is the general's ([how a shift works](../platoon-command/2_design.md#7-how-a-shift-works)). The [read-only status command](../../usage.md#room-status) is available.
+Today the mail log covers one group’s working session. In the unbuilt [standing-groups design](../standing-groups/2_design.md), the log would stay with the shift even when the group starts another one.
 
-Sections that record observations, decisions, trials and builds keep the names of their time. The [names table](../platoon-command/1_overview.md#names-in-older-records) gives today's names.
+The operator approved this design on 2026-11-27 ([Decided](2_design.md#decided)). It builds on the rule that a call from the operator's own terminal is the general's ([how a shift works](../0-formation/2_design.md#7-how-a-shift-works)). The [read-only status command](../../usage.md#room-status) is available.
+
+Sections that record observations, decisions, trials and builds keep the names of their time. The [names table](../0-formation/1_overview.md#names-in-older-records) gives today's names.
 
 [Design](2_design.md) · [Decisions](4_decisions.md)
 

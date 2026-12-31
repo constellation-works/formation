@@ -1,20 +1,69 @@
 ---
-title: Formation — Platoon command decisions
+title: Formation — Project decisions
 owner: codex
 created_date: 2026-12-19
-updated_date: 2026-12-28
-status: Accepted
-feature: platoon-command
+updated_date: 2026-12-31
+status: Draft
+feature: 0-formation
 doc_role: decisions
 type: design
 summary: Standing choices for delegation, accountability and temporary help in a group.
-tags: [platoon-command]
+tags: [0-formation]
 paths: ["crates/formation/**", "crates/formation-core/**", "crates/formation-store/**", "plugin/skills/formation/**"]
-related_features: [delegated-authority, watch, shift-messaging]
+related_features: [standing-groups, delegated-authority, watch, shift-messaging]
 related_artifacts: []
 ---
 
-# Formation — Platoon command decisions
+# Formation — Project decisions
+
+> Standing groups are unbuilt. [Current behavior](2_design.md#today) · [Accepted choices](../standing-groups/4_decisions.md)
+
+The first entry describes the target model. The earlier decisions below it
+preserve the reasoning behind the released CLI. In the target design, the
+lead takes the colonel's coordinating role, a seat carries the assignment and
+the [new files](../standing-groups/2_design.md#1-two-files-one-format)
+replace the machine duty file and house catalog.
+
+## Contents
+
+- [Separate the group from the shift](#separate-the-group-from-the-shift)
+- [Company formation follows workload](#company-formation-follows-workload)
+- [One operator contact throughout the shift](#one-operator-contact-throughout-the-shift)
+- [A private works through the sergeant](#a-private-works-through-the-sergeant)
+- [One database, editable duties and durable files](#one-database-editable-duties-and-durable-files)
+- [Host pickup goes through a per-provider adapter](#host-pickup-goes-through-a-per-provider-adapter)
+- [Closing without a fence checker rests on the closer's statement](#closing-without-a-fence-checker-rests-on-the-closers-statement)
+- [An unused group closes on the general's word](#an-unused-group-closes-on-the-generals-word)
+- [Legacy commands are removed at once, deviating from STD-01@7 §R35](#legacy-commands-are-removed-at-once-deviating-from-std-017-r35)
+- [Warn before changing the default for unit list](#warn-before-changing-the-default-for-unit-list)
+- [Task References](#task-references)
+
+## Separate the group from the shift
+
+**Recorded:** 2026-12-30
+
+**Principles:** CP-1 and CP-3. Make the lifetime of every right and record explicit.
+
+### Context
+
+Reopening a working roster for a new day could carry old authority into
+new work. Starting from scratch each time loses continuity when the set
+of workspaces changes.
+
+### Decision
+
+Give each team a stable registered group. Open a fresh shift with a copy
+of its definition and preserve the records of the previous shift. Route
+unanswered operator questions forward once. Apply this distinction to
+future records by asking whether they describe the team or one period
+of work.
+
+### Consequences
+
+- Cost: operators must maintain a definition separately from the active
+  roster and decide when changes should apply to work in progress.
+- See the [three accepted choices](../standing-groups/4_decisions.md)
+  on operator presence, explicit grants and unit definitions.
 
 ## Company formation follows workload
 
@@ -109,7 +158,7 @@ at every scope. Freeze the text a group used for historical verification.
 Keep durable files under `groups/<id>/artifacts/`. Store seat identity and
 occupant generation with each artifact. A roster entry needs no filesystem
 location. Workspace scratch remains disposable.
-See [storage and duty contracts](2_design.md#one-store-per-formation-home).
+See [storage and duty contracts](references/released-cli.md#one-store-per-formation-home).
 
 ### Consequences
 
@@ -170,7 +219,7 @@ is an authenticated handoff by the seat's
 own session, the colonel or the general at the observed generation; a joined
 or stale session cannot take an online seat back. Rename online chats to the
 live brief title with one group prefix and record an unavailable rename once
-per occupant. See [records and readers](2_design.md#records-and-readers).
+per occupant. See [records and readers](references/released-cli.md#records-and-readers).
 
 ### Consequences
 
@@ -301,6 +350,12 @@ Closed legacy groups stay readable. The operator approved this on 2026-12-21.
 
 **Recorded:** 2026-12-28
 
+**Principles:** CP-1 over CP-4. Keep machine-readable results predictable across releases.
+
+**Update, 2026-12-30.** The [seat decision](../standing-groups/4_decisions.md#a-seat-carries-its-unit)
+withdraws the future switch to deployed units. The original warning and
+its rationale below describe the released behavior.
+
 ### Context
 
 Scripts can read definitions offline from `unit list --json`. A group query
@@ -318,7 +373,7 @@ a separate go from the general after the warning release.
 
 ### Consequences
 
-Callers that require empty stderr should switch to `unit kinds` as soon as
+Cost: callers that require empty stderr should switch to `unit kinds` as soon as
 they upgrade. Clients spanning releases can keep using `unit list --deployed`
 for instances. The meaning of `unit show` stays the same.
 

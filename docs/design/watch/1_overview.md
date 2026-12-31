@@ -2,7 +2,7 @@
 title: Formation — Watch set
 owner: claude
 created_date: 2026-11-26
-updated_date: 2026-12-21
+updated_date: 2026-12-30
 status: Accepted
 feature: watch
 doc_role: overview
@@ -12,6 +12,8 @@ next: Verify each lieutenant's watch set and count stopped-reader notices on a f
 ---
 
 # Formation — Watch set
+
+Today the group owns the watch set. In the unbuilt [standing-groups design](../standing-groups/2_design.md), each shift would have its own set. Watches would not carry over automatically.
 
 The operator approved this shape on 2026-11-26 ([Decided](2_design.md#decided)). The group stores the watch set and runs it with a leased reader and standbys.
 
