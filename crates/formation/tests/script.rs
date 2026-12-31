@@ -2027,3 +2027,34 @@ fn ci_read_validates_repository_segments_before_any_gh_call() {
         );
     }
 }
+
+#[test]
+fn make_help_lists_plugin_check_after_ci() {
+    // `make ci` does not run `plugin-check` (a local pre-release step), so its
+    // "Everything above" line must not cover it: plugin-check lists below ci.
+    let mut cmd = Command::new("make");
+    cmd.arg("help").current_dir(repo_root());
+    let out = SpawnedChild::spawn(&mut cmd).wait_within(Duration::from_secs(30));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let lines: Vec<&str> = stdout.lines().collect();
+    let ci = lines
+        .iter()
+        .position(|line| {
+            line.trim_start().starts_with("make ci ") && line.contains("Everything above")
+        })
+        .expect("`make help` has no `make ci` line saying \"Everything above\"");
+    let plugin_check = lines
+        .iter()
+        .position(|line| line.trim_start().starts_with("make plugin-check"))
+        .expect("`make help` has no `make plugin-check` line");
+    assert!(
+        plugin_check > ci,
+        "`make help` lists `make plugin-check` above `make ci`, so \"Everything \
+         above; what CI runs\" covers a target CI does not run:\n{stdout}"
+    );
+}
