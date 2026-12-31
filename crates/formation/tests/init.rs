@@ -84,6 +84,68 @@ fn init_checks_formation_home_root_kinds() {
     }
 }
 
+/// A `.` segment in a provider directory must follow an existing real directory: resolution
+/// refuses a missing component, a regular file or a symlink there by `lstat`, before any write.
+#[test]
+fn init_refuses_provider_dir_with_dot_after_missing_file_or_link() {
+    for (kind, fragment) in [
+        ("missing", "does not exist"),
+        ("ordinary-file", "is not a directory"),
+        ("claude-link", "is a symbolic link"),
+    ] {
+        let root = TempRoot::new("FORMATION").unwrap();
+        let home = root.home();
+        let base = root.path();
+        let dir = match kind {
+            "missing" => base.join("missing").join(".").join("claude"),
+            "ordinary-file" => {
+                std::fs::write(base.join("ordinary-file"), "keep").unwrap();
+                base.join("ordinary-file").join(".")
+            }
+            _ => {
+                let target = base.join("claude-target");
+                make_dir(&target, 0o755);
+                let link = base.join("claude-link");
+                std::os::unix::fs::symlink(&target, &link).unwrap();
+                link.join(".")
+            }
+        };
+        let output = SpawnedChild::spawn(
+            root.command(env!("CARGO_BIN_EXE_formation"))
+                .env("HOME", &home)
+                .env("FORMATION_HOME", home.join(".formation"))
+                .env("CLAUDE_CONFIG_DIR", &dir)
+                .args(["init", "--provider", "claude", "--json"]),
+        )
+        .wait_within(Duration::from_secs(10));
+        assert!(!output.status.success(), "{kind}: {output:?}");
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(text.contains(fragment), "{kind}: {text}");
+        assert!(!base.join("missing").exists(), "{kind}");
+    }
+
+    // A `.` after an existing directory still installs under the resolved root.
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home();
+    let existing = root.path().join("existing");
+    make_dir(&existing, 0o755);
+    let dir = existing.join(".").join("claude-alt");
+    let output = SpawnedChild::spawn(
+        root.command(env!("CARGO_BIN_EXE_formation"))
+            .env("HOME", &home)
+            .env("FORMATION_HOME", home.join(".formation"))
+            .env("CLAUDE_CONFIG_DIR", &dir)
+            .args(["init", "--provider", "claude", "--json"]),
+    )
+    .wait_within(Duration::from_secs(10));
+    assert!(output.status.success(), "existing: {output:?}");
+    assert!(dir.join("skills/formation").is_dir());
+}
+
 fn init(root: &TempRoot, args: &[&str]) -> Value {
     init_at_home(root, &root.home(), args)
 }
