@@ -42,6 +42,8 @@ Both handlers print `{}` and exit 0 when `formation` is not on PATH. Hook delive
 
 A Stop that continues the turn can run again on the same mail. Formation does not read Antigravity's `continuationActive` input, and no run has ruled out a loop.
 
+A background `formation mail inbox --wait 900 --group <group>` keeps an idle Antigravity seat `listening` (15s presence heartbeat) and returns unread mail without marking it `delivered` or waking the chat. It takes no reader, standby or hook-waiter lease, so it does not block `group close` by lease; stop it before closing if a busy mark remains, since its heartbeat keeps the 1-hour expiry open.
+
 ## Collaboration inside an Antigravity tree
 
 Antigravity's subagent tools, `invoke_subagent` and `send_message`, carry work between conversations of one tree. Formation has not exercised them. Keep work inside the tree on those tools. Use Formation mail for an edge that crosses providers or reaches a seat outside the tree. Whether a subagent's hooks run under its own conversation id or its parent's is not known, so do not assume a subagent has a mailbox of its own.
