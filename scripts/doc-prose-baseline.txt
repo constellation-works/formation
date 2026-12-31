@@ -14,7 +14,6 @@ docs/architecture/formation-store.md paragraph 170
 docs/architecture/formation-store.md table-cell 80
 docs/architecture/formation.md paragraph 115
 docs/design/mail-log/2_design.md contents 5
-docs/design/platoon-command/4_decisions.md contents 10
 docs/design/rule-catalog/2_design.md contents 13
 docs/design/rule-catalog/4_decisions.md contents 6
 docs/design/rule-catalog/references/house-migration.md contents 9

@@ -2,7 +2,7 @@
 title: Formation — Setup decisions
 owner: claude
 created_date: 2026-12-05
-updated_date: 2026-12-30
+updated_date: 2026-12-31
 last_validated: 2026-12-05
 status: Draft
 feature: setup
@@ -157,7 +157,7 @@ A refusal shows on every run, with its path. **Cost:** a run where one provider 
 
 ### Context
 
-The platoon-command transition selects a command contract with `--cli-version`, and the matching host hooks must ship before the default changes ([platoon-command §6](../0-formation/2_design.md#6-migration-and-verification)). While it lasts, one machine holds legacy room sessions and versioned group sessions under the same installed hooks, and a session can move from one contract to the other without its chat reloading the hooks.
+The platoon-command transition selects a command contract with `--cli-version`, and the matching host hooks must ship before the default changes ([platoon-command §6](../0-formation/references/released-cli.md#6-migration-and-verification)). While it lasts, one machine holds legacy room sessions and versioned group sessions under the same installed hooks, and a session can move from one contract to the other without its chat reloading the hooks.
 
 ### Decision
 
