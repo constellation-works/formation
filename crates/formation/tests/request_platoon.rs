@@ -879,6 +879,95 @@ fn scoped_settlements_refuse_private_ungranted_captain_former_parent_and_bad_ses
 }
 
 #[test]
+fn settle_refusals_name_only_holders_that_are_not_retired() {
+    let env = PlatoonGroup::new();
+    let group = "g-retired-holder";
+    let seats = [
+        PlatoonGroup::seat("0-colonel", "colonel", None, Some("general")),
+        PlatoonGroup::seat("orbit-lt", "lieutenant", Some("orbit"), Some("0-colonel")),
+        PlatoonGroup::seat("canon-lt", "lieutenant", Some("canon"), Some("0-colonel")),
+        PlatoonGroup::seat("scribe-lt", "lieutenant", Some("scribe"), Some("0-colonel")),
+    ];
+    for entry in &seats {
+        env.join(group, &entry.name, &format!("sess-{}", entry.name));
+    }
+    env.apply_seats(group, &seats, "0-colonel");
+    for seat in ["canon-lt", "scribe-lt"] {
+        let mut cmd = env.command();
+        cmd.args(["grant", "add", "--group", group, "--to", seat]);
+        cmd.args(["--class", "operator", "--workspace", "canon"]);
+        let out = support::on_terminal(cmd);
+        assert!(out.status.success(), "{}", out.stderr);
+    }
+
+    // `ship` has one holder by default; `operator` has the two granted above.
+    let requests = ["ship", "operator"].map(|class| {
+        let opened = env.json(
+            Some("sess-0-colonel"),
+            Some(group),
+            &[
+                "request",
+                "open",
+                "--class",
+                class,
+                "--record",
+                class,
+                "--binds",
+                "canon",
+                "--ask",
+                "Proceed?",
+                "--option",
+                "a: Yes",
+                "--option",
+                "b: No",
+                "--recommend",
+                "a",
+            ],
+        );
+        (class, opened["id"].as_str().unwrap().to_owned())
+    });
+
+    let assert_hints = |hints: [&str; 2]| {
+        for ((class, id), hint) in requests.iter().zip(hints) {
+            let settle = env.refuse(
+                Some("sess-orbit-lt"),
+                Some(group),
+                &["request", "settle", id, "--option", "a"],
+                "not_authorized",
+            );
+            let check = env.refuse(
+                None,
+                Some(group),
+                &[
+                    "grant",
+                    "check",
+                    "--seat",
+                    "orbit-lt",
+                    "--class",
+                    class,
+                    "--workspace",
+                    "canon",
+                ],
+                "not_authorized",
+            );
+            assert_eq!(settle["error"], check["error"]);
+            let message = settle["error"].as_str().unwrap();
+            assert!(message.ends_with(&format!("({hint})")), "{message}");
+        }
+    };
+    assert_hints([
+        "current holders: canon-lt",
+        "current holders: canon-lt, scribe-lt",
+    ]);
+    env.json(
+        Some("sess-0-colonel"),
+        Some(group),
+        &["roster", "retire", "canon-lt", "--confirm"],
+    );
+    assert_hints(["default holder: lieutenant", "current holders: scribe-lt"]);
+}
+
+#[test]
 fn cross_group_carry_requires_named_endpoints_and_recomputes_holders() {
     let env = PlatoonGroup::new();
     let src = "g-src";
