@@ -4,7 +4,7 @@ summary: The one command to run before handoff, and what to run after a change t
 reader: a contributor who is about to hand off a change to Formation
 question: what must I run before handoff, and what else does my kind of change need?
 created_date: 2026-11-24
-updated_date: 2026-12-30
+updated_date: 2026-12-31
 last_validated: 2026-12-12
 ---
 
@@ -151,6 +151,8 @@ python3 -I scripts/check-source-style.py names
 The `source_style` integration test covers only an older subset (blank lines, line width, one module per `use`, `rustfmt::skip` comments, and file names), not import grouping.
 
 The store tests also check that a new room's table names are singular, except `seats` and `messages`.
+
+Before moving a module, trace each companion test to the entry point it exercises, and keep dispatch tests with their public caller.
 
 ## After a change to the npm package
 
