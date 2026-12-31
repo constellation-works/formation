@@ -2459,10 +2459,21 @@ fn handoff_command(ctx: &Ctx<'_>, request: CommandHandoffRequest) -> Result<Comm
             .seats()
             .get(&old_commander)?
             .is_some_and(|state| state.retired_at.is_some());
-        let affected = [
+        let mut affected = vec![
             target.unit_id.clone(),
             format!("{}:{old_commander}->{}", target.unit_id, request.to),
         ];
+        let mut requests_to_transfer = Vec::new();
+        for req in group.requests().list()? {
+            if let RequestState::Open {
+                holder: Some(holder),
+            } = &req.state
+                && holder == &old_commander
+            {
+                affected.push(format!("{}:{old_commander}->{}", req.id, request.to));
+                requests_to_transfer.push(req);
+            }
+        }
         let updated = tx.groups().update(
             &group_id,
             &GroupUpdate {
@@ -2487,6 +2498,14 @@ fn handoff_command(ctx: &Ctx<'_>, request: CommandHandoffRequest) -> Result<Comm
         }
         for name in &watches_transferred {
             group.watch().transfer(&old_commander, &request.to, name)?;
+        }
+        for mut req in requests_to_transfer {
+            req.state = RequestState::Open {
+                holder: Some(request.to.clone()),
+            };
+            req.updated_at = now;
+            group.requests().update(&req)?;
+            group.messages().ack_request(&old_commander, &req.id)?;
         }
         if let Some(mut plan) = decode_unit_plan_tx(&group)?
             && let Some(entry) = plan

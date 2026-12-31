@@ -1744,3 +1744,323 @@ fn unit_handoff_transfers_command_from_retired_and_offline_lieutenants() {
         assert!(change["at"].as_i64().unwrap() > 0, "{change}");
     }
 }
+
+#[test]
+fn unit_handoff_transfers_open_requests_from_offline_lieutenant() {
+    let home = Home::new();
+    home.open("unit-handoff-request-fixture", PLAN);
+    home.join("0-colonel", OPENING);
+    home.join("orbit-lt", LIEUTENANT);
+    home.join("orbit-sgt-1", "orbit-sgt-session");
+    home.join("formation-lt", "formation-lt-1-session");
+    home.join("formation-sgt-1", "formation-sgt-session");
+
+    home.ok_as(
+        Some(OPENING),
+        &[
+            "roster",
+            "add",
+            "formation-lt-2",
+            "--rank",
+            "lieutenant",
+            "--workspace",
+            "formation",
+            "--reports-to",
+            "0-colonel",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    home.join("formation-lt-2", "formation-lt-2-session");
+
+    let open_req = |session: &str, record: &str, ask: &str| -> Value {
+        home.ok_as(
+            Some(session),
+            &[
+                "request",
+                "open",
+                "--class",
+                "design",
+                "--record",
+                record,
+                "--ask",
+                ask,
+                "--option",
+                "a: Keep local",
+                "--option",
+                "b: Share service",
+                "--recommend",
+                "a",
+                "--blocking",
+                "--group",
+                "g-23",
+                "--json",
+            ],
+            b"",
+        )
+    };
+
+    let pass_req = open_req("formation-sgt-session", "task-pass", "Pass after handoff?");
+    let pass_id = pass_req["id"].as_str().unwrap().to_owned();
+    assert_eq!(pass_req["holder"], "formation-lt", "{pass_req}");
+
+    let settle_req = open_req(
+        "formation-sgt-session",
+        "task-settle",
+        "Settle after handoff?",
+    );
+    let settle_id = settle_req["id"].as_str().unwrap().to_owned();
+    assert_eq!(settle_req["holder"], "formation-lt", "{settle_req}");
+
+    let other_req = open_req(
+        "orbit-sgt-session",
+        "task-orbit",
+        "Unrelated orbit request?",
+    );
+    let other_id = other_req["id"].as_str().unwrap().to_owned();
+    assert_eq!(other_req["holder"], "orbit-lt", "{other_req}");
+
+    // Age `formation-lt` so it reports active but offline, and backdate both requests so the
+    // test deterministically verifies `updated_at` advances on transfer.
+    let store = HomeStore::open(&home.path()).unwrap();
+    let gid = GroupId::try_new("g-23").unwrap();
+    let stale_at = time::OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
+    store
+        .write_group(&gid, |tx| {
+            assert!(tx.seats().touch("formation-lt", 1)?);
+            for req_id in [&pass_id, &settle_id] {
+                let mut req = tx
+                    .requests()
+                    .get(req_id)?
+                    .unwrap_or_else(|| panic!("missing request {req_id}"));
+                req.updated_at = stale_at;
+                tx.requests().update(&req)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+
+    let unread_before: Vec<String> = store
+        .read()
+        .unwrap()
+        .group(&gid)
+        .unwrap()
+        .messages()
+        .unread("formation-lt")
+        .unwrap()
+        .into_iter()
+        .filter_map(|msg| msg.request_id)
+        .collect();
+    assert!(unread_before.contains(&pass_id), "{unread_before:?}");
+    assert!(unread_before.contains(&settle_id), "{unread_before:?}");
+
+    let status_before = home.ok_as(Some(OPENING), &["status", "--group", "g-23", "--json"], b"");
+    let formation_status = status_before["platoons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|platoon| platoon["id"] == "formation")
+        .unwrap();
+    let old_lt_status = formation_status["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|seat| seat["seat"] == "formation-lt")
+        .unwrap();
+    assert_eq!(old_lt_status["pickup"], "offline", "{old_lt_status}");
+
+    // Before handoff, retiring `formation-lt` is refused with `open requests:`.
+    let retire_before = home.run_as(
+        Some(OPENING),
+        &[
+            "roster",
+            "retire",
+            "formation-lt",
+            "--confirm",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    assert!(!retire_before.status.success(), "{retire_before:?}");
+    let retire_err: Value = serde_json::from_slice(&retire_before.stderr).unwrap();
+    assert_eq!(retire_err["code"], "seat_obligations", "{retire_err}");
+    let retire_msg = retire_err["error"].as_str().unwrap();
+    assert!(retire_msg.contains("open requests:"), "{retire_err}");
+
+    let current = home.show("g-23")["revision"].as_u64().unwrap().to_string();
+    let handoff = home.ok_as(
+        Some(OPENING),
+        &[
+            "unit",
+            "handoff",
+            "formation",
+            "--to",
+            "formation-lt-2",
+            "--revision",
+            &current,
+            "--reason",
+            "replace offline lieutenant holding open requests",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    assert_eq!(handoff["unit"], "formation", "{handoff}");
+    assert_eq!(handoff["from"], "formation-lt", "{handoff}");
+    assert_eq!(handoff["to"], "formation-lt-2", "{handoff}");
+    assert_eq!(handoff["reports_reparented"], json!(["formation-sgt-1"]));
+
+    // Waiting lists reflect the transfer, and `orbit-lt`'s request is untouched.
+    let waiting_new = home.ok_as(
+        Some(OPENING),
+        &[
+            "request",
+            "list",
+            "--waiting",
+            "formation-lt-2",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    let waiting_new_ids: Vec<&str> = waiting_new
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|req| req["id"].as_str().unwrap())
+        .collect();
+    assert!(waiting_new_ids.contains(&pass_id.as_str()), "{waiting_new}");
+    assert!(
+        waiting_new_ids.contains(&settle_id.as_str()),
+        "{waiting_new}"
+    );
+    let waiting_old_out = home.run_as(
+        Some(OPENING),
+        &[
+            "request",
+            "list",
+            "--waiting",
+            "formation-lt",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    assert!(waiting_old_out.status.success(), "{waiting_old_out:?}");
+    let waiting_old: Value = serde_json::from_slice(&waiting_old_out.stdout).unwrap();
+    assert_eq!(waiting_old, json!([]), "{waiting_old}");
+
+    let other_after = home.ok_as(
+        Some(OPENING),
+        &["request", "show", &other_id, "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(other_after["holder"], "orbit-lt", "{other_after}");
+
+    // Both transferred requests have updated `holder` and `updated_at`, and former holder's
+    // request mail is acknowledged.
+    let read_store = store.read().unwrap();
+    let group_read = read_store.group(&gid).unwrap();
+    for req_id in [&pass_id, &settle_id] {
+        let req = group_read.requests().get(req_id).unwrap().unwrap();
+        assert!(
+            matches!(
+                &req.state,
+                formation_store::contract::RequestState::Open { holder: Some(holder) }
+                    if holder == "formation-lt-2"
+            ),
+            "{req:?}"
+        );
+        assert!(req.updated_at > stale_at, "{req:?}");
+    }
+    let unread_after: Vec<String> = group_read
+        .messages()
+        .unread("formation-lt")
+        .unwrap()
+        .into_iter()
+        .filter_map(|msg| msg.request_id)
+        .collect();
+    assert!(!unread_after.contains(&pass_id), "{unread_after:?}");
+    assert!(!unread_after.contains(&settle_id), "{unread_after:?}");
+
+    let history = group_read.history().unwrap();
+    let handoff_rev = handoff["revision"].as_u64().unwrap();
+    let entry = history
+        .iter()
+        .find(|change| change.revision == handoff_rev)
+        .unwrap_or_else(|| panic!("missing handoff history entry for rev {handoff_rev}"));
+    for expected in [
+        "formation".to_owned(),
+        "formation:formation-lt->formation-lt-2".to_owned(),
+        format!("{pass_id}:formation-lt->formation-lt-2"),
+        format!("{settle_id}:formation-lt->formation-lt-2"),
+    ] {
+        assert!(
+            entry.affected_ids.contains(&expected),
+            "missing {expected} in {:?}",
+            entry.affected_ids
+        );
+    }
+    drop(read_store);
+
+    // Former offline lieutenant can now retire cleanly without `seat_obligations`.
+    home.ok_as(
+        Some(OPENING),
+        &[
+            "roster",
+            "retire",
+            "formation-lt",
+            "--confirm",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+
+    // Replacement lieutenant can pass one transferred request and settle the other.
+    let passed = home.ok_as(
+        Some("formation-lt-2-session"),
+        &["request", "pass", &pass_id, "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(passed["holder"], "0-colonel", "{passed}");
+
+    home.ok_as(
+        Some(OPENING),
+        &[
+            "grant",
+            "add",
+            "--to",
+            "formation-lt-2",
+            "--class",
+            "design",
+            "--workspace",
+            "formation",
+            "--limit",
+            "reversible settings",
+            "--source",
+            "operator chat",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    let settled = home.ok_as(
+        Some("formation-lt-2-session"),
+        &[
+            "request", "settle", &settle_id, "--option", "a", "--group", "g-23", "--json",
+        ],
+        b"",
+    );
+    assert_eq!(settled["settlement"]["seat"], "formation-lt-2", "{settled}");
+    assert_eq!(settled["settlement"]["option"], "a", "{settled}");
+}
