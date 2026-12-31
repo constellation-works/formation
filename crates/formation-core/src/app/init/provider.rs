@@ -6,14 +6,14 @@ use formation_store::contract::HookProvider;
 use formation_store::scaffold::{self, Entry};
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use super::file::{self, FILE_MODE, SCRIPT_MODE};
 use super::hook::{self, Groups};
 use super::receipt::{Owned, Receipt};
 use super::uninstall::Command;
 use super::{Item, Payload, ProviderReport, ProviderStatus, Status};
-use crate::composition::InitRoots;
+use crate::composition::ProviderRoots;
 
 /// Mode for a hook configuration file `init` creates.
 const CONFIG_MODE: u32 = 0o600;
@@ -21,19 +21,21 @@ const CONFIG_MODE: u32 = 0o600;
 /// Plugin identifiers start with this name and an `@marketplace`.
 const PLUGIN_PREFIX: &str = "formation@";
 
-/// One provider's targets.
-pub(super) struct Layout<'r> {
+/// One provider's verified targets.
+pub(super) struct Layout {
+    /// The directory whose existence enables auto-detection.
+    pub(super) detect: PathBuf,
     /// The provider directory under which missing directories may be created.
-    pub(super) root: &'r Path,
+    pub(super) root: PathBuf,
     /// The skill directory.
     pub(super) skill: PathBuf,
     /// Directory managed as a whole when the payload is a plugin rather than a skill.
     pub(super) plugin_root: Option<PathBuf>,
     /// Root and path of the shared hook document.
-    pub(super) hooks: Option<(&'r Path, PathBuf)>,
+    pub(super) hooks: Option<(PathBuf, PathBuf)>,
 }
 
-impl Layout<'_> {
+impl Layout {
     fn extra<'a>(&self, payload: &Payload<'a>) -> Vec<(PathBuf, &'a [u8])> {
         match &self.plugin_root {
             Some(plugin) => vec![
@@ -45,9 +47,21 @@ impl Layout<'_> {
     }
 }
 
+/// Whether `path` is absolute and free of `.` or `..` components, so a legacy relative or
+/// ambiguous receipt key is never rebound against the current working directory.
+pub(super) fn is_absolute_clean(path: &Path) -> bool {
+    path.is_absolute()
+        && !path
+            .components()
+            .any(|part| matches!(part, Component::ParentDir | Component::CurDir))
+}
+
 /// Retire only files in this installation. Resolve ancestor aliases without
 /// following a leaf symlink. An unavailable old profile stays on the receipt.
-fn active_file(layout: &Layout<'_>, path: &Path) -> bool {
+fn active_file(layout: &Layout, path: &Path) -> bool {
+    if !is_absolute_clean(path) {
+        return false;
+    }
     let owned = layout.plugin_root.as_deref().unwrap_or(&layout.skill);
     let Ok(root) = scaffold::canonical(owned) else {
         return false;
@@ -79,32 +93,31 @@ fn active_file(layout: &Layout<'_>, path: &Path) -> bool {
 /// install. A plugin-managed provider is not refused. Internal payload errors are
 /// returned as the outer error, not as a refusal.
 pub(super) fn refusal(
-    roots: &InitRoots,
+    layout: &Layout,
     provider: HookProvider,
     payload: &Payload<'_>,
     receipt: &Receipt,
 ) -> Result<Option<Error>, Error> {
     let name = provider.as_str();
     let previous = receipt.providers.get(name).cloned();
-    match plugin_installed(roots, provider, previous.is_some()) {
+    match plugin_installed(layout, provider, previous.is_some()) {
         Ok(Some(_)) => return Ok(None),
         Ok(None) => {}
         Err(refusal) => return Ok(Some(refusal)),
     }
     let previous = previous.unwrap_or_default();
-    let layout = layout(roots, provider);
     embedded(provider, payload)?;
     let mut refusals: Vec<Error> = Vec::new();
     let mut seen: Vec<String> = Vec::new();
     for (relative, _) in payload.skill {
         let path = layout.skill.join(relative);
-        if let Some(refusal) = target_refusal(layout.root, &path) {
+        if let Some(refusal) = target_refusal(&layout.root, &path) {
             push_refusal(&mut refusals, &mut seen, refusal);
         }
     }
     let extra = layout.extra(payload);
     for (path, _) in &extra {
-        if let Some(refusal) = target_refusal(layout.root, path) {
+        if let Some(refusal) = target_refusal(&layout.root, path) {
             push_refusal(&mut refusals, &mut seen, refusal);
         }
     }
@@ -120,7 +133,7 @@ pub(super) fn refusal(
             .iter()
             .any(|target| target == path || same_path(path, target));
         if !shipped
-            && active_file(&layout, path)
+            && active_file(layout, path)
             && let Err(refusal) = scaffold::inspect(path)
         {
             push_refusal(&mut refusals, &mut seen, refusal);
@@ -204,14 +217,14 @@ fn refused_like(path: &Path, why: &str) -> Error {
 
 /// Reconcile one provider's skill and hooks, updating its receipt entry.
 pub(super) fn install(
-    roots: &InitRoots,
+    layout: &Layout,
     provider: HookProvider,
     payload: &Payload<'_>,
     receipt: &mut Receipt,
 ) -> Result<ProviderReport, Error> {
     let name = provider.as_str();
     let previous = receipt.providers.get(name).cloned();
-    if let Some(reason) = plugin_installed(roots, provider, previous.is_some())? {
+    if let Some(reason) = plugin_installed(layout, provider, previous.is_some())? {
         return Ok(ProviderReport {
             provider,
             status: ProviderStatus::Skipped,
@@ -221,11 +234,10 @@ pub(super) fn install(
         });
     }
     let previous = previous.unwrap_or_default();
-    let layout = layout(roots, provider);
     let mut after = Owned::default();
     let mut items = Vec::new();
     let result = reconcile(
-        &layout,
+        layout,
         embedded(provider, payload)?.as_ref(),
         payload,
         &previous,
@@ -253,7 +265,7 @@ pub(super) fn install(
 }
 
 fn reconcile(
-    layout: &Layout<'_>,
+    layout: &Layout,
     wanted: Option<&Groups>,
     payload: &Payload<'_>,
     previous: &Owned,
@@ -271,7 +283,7 @@ fn reconcile(
         let key = file::key(&path);
         let old_key = previous_key(&previous.files, &path, &key);
         items.push(file::place(
-            layout.root,
+            &layout.root,
             &path,
             bytes,
             mode,
@@ -287,7 +299,7 @@ fn reconcile(
         let key = file::key(path);
         let old_key = previous_key(&previous.files, path, &key);
         items.push(file::place(
-            layout.root,
+            &layout.root,
             path,
             bytes,
             FILE_MODE,
@@ -356,6 +368,9 @@ fn absorb<T>(entries: &mut BTreeMap<String, T>, fresh: BTreeMap<String, T>) {
 /// Resolve the directories above `path` and keep the final component as written, so alternate
 /// spellings of an ancestor (such as HOME) match while a leaf symlink stays a distinct path.
 fn resolved(path: &Path) -> Option<PathBuf> {
+    if !is_absolute_clean(path) {
+        return None;
+    }
     let name = path.file_name()?;
     let parent = path
         .parent()
@@ -373,7 +388,9 @@ pub(super) fn previous_key<'a, T>(
     path: &Path,
     key: &str,
 ) -> Option<&'a String> {
-    if let Some((old, _)) = entries.get_key_value(key) {
+    if is_absolute_clean(Path::new(key))
+        && let Some((old, _)) = entries.get_key_value(key)
+    {
         return Some(old);
     }
     let wanted = resolved(path)?;
@@ -382,25 +399,39 @@ pub(super) fn previous_key<'a, T>(
         .find(|old| resolved(Path::new(old)).is_some_and(|candidate| candidate == wanted))
 }
 
-pub(super) fn layout(roots: &InitRoots, provider: HookProvider) -> Layout<'_> {
+pub(super) fn layout(roots: ProviderRoots, provider: HookProvider) -> Layout {
     match provider {
-        HookProvider::Claude => Layout {
-            root: &roots.claude,
-            skill: roots.claude.join("skills").join("formation"),
-            plugin_root: None,
-            hooks: Some((&roots.claude, roots.claude.join("settings.json"))),
-        },
-        HookProvider::Codex => Layout {
-            root: &roots.agents_skills,
-            skill: roots.agents_skills.join("formation"),
-            plugin_root: None,
-            hooks: Some((&roots.codex, roots.codex.join("hooks.json"))),
-        },
-        HookProvider::Antigravity => {
-            let plugin = antigravity_plugin(roots);
+        HookProvider::Claude => {
+            let hooks_root = roots.hooks_root.unwrap_or_else(|| roots.root.clone());
+            let skill = roots.root.join("skills").join("formation");
+            let hooks_path = hooks_root.join("settings.json");
             Layout {
-                root: &roots.gemini,
-                skill: plugin.join("skills").join("formation"),
+                detect: roots.detect,
+                root: roots.root,
+                skill,
+                plugin_root: None,
+                hooks: Some((hooks_root, hooks_path)),
+            }
+        }
+        HookProvider::Codex => {
+            let hooks_root = roots.hooks_root.unwrap_or_else(|| roots.detect.clone());
+            let skill = roots.root.join("formation");
+            let hooks_path = hooks_root.join("hooks.json");
+            Layout {
+                detect: roots.detect,
+                root: roots.root,
+                skill,
+                plugin_root: None,
+                hooks: Some((hooks_root, hooks_path)),
+            }
+        }
+        HookProvider::Antigravity => {
+            let plugin = roots.root.join("config").join("plugins").join("formation");
+            let skill = plugin.join("skills").join("formation");
+            Layout {
+                detect: roots.detect,
+                root: roots.root,
+                skill,
                 plugin_root: Some(plugin),
                 hooks: None,
             }
@@ -485,13 +516,13 @@ pub(super) fn merge_hooks(
 /// The registries are read with [`scaffold::peek`]: `init` never writes them, and the provider
 /// creates them under its own umask, so a group-writable one is still read rather than refused.
 pub(super) fn plugin_installed(
-    roots: &InitRoots,
+    layout: &Layout,
     provider: HookProvider,
     owned: bool,
 ) -> Result<Option<String>, Error> {
     match provider {
         HookProvider::Claude => {
-            let path = roots.claude.join("plugins").join("installed_plugins.json");
+            let path = layout.detect.join("plugins").join("installed_plugins.json");
             let Entry::File { bytes, .. } = scaffold::peek(&path)? else {
                 return Ok(None);
             };
@@ -508,7 +539,7 @@ pub(super) fn plugin_installed(
             Ok(id.map(|id| plugin_reason(&id, "claude plugin uninstall", &path)))
         }
         HookProvider::Codex => {
-            let path = roots.codex.join("config.toml");
+            let path = layout.detect.join("config.toml");
             let Entry::File { bytes, .. } = scaffold::peek(&path)? else {
                 return Ok(None);
             };
@@ -521,7 +552,10 @@ pub(super) fn plugin_installed(
             Ok(id.map(|id| plugin_reason(&id, "codex plugin remove", &path)))
         }
         HookProvider::Antigravity => {
-            if owned || scaffold::peek(&antigravity_plugin(roots))? == Entry::Missing {
+            let Some(plugin) = &layout.plugin_root else {
+                return Ok(None);
+            };
+            if owned || scaffold::peek(plugin)? == Entry::Missing {
                 return Ok(None);
             }
             Ok(Some(String::from(
@@ -556,14 +590,6 @@ fn valid_plugin_id(id: &str) -> bool {
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
     })
-}
-
-fn antigravity_plugin(roots: &InitRoots) -> PathBuf {
-    roots
-        .gemini
-        .join("config")
-        .join("plugins")
-        .join("formation")
 }
 
 fn embedded(provider: HookProvider, payload: &Payload<'_>) -> Result<Option<Groups>, Error> {

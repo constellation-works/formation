@@ -38,7 +38,7 @@ use cw_base::Error;
 use std::ffi::OsString;
 use std::fs::{File, Metadata};
 use std::io::{self, Read};
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use crate::error::Failure;
@@ -517,8 +517,101 @@ fn same_file_version(_: &Metadata, _: &Metadata) -> bool {
 ///
 /// # Errors
 /// I/O when a component is missing or cannot be read.
-pub fn canonical(path: &Path) -> Result<std::path::PathBuf, Error> {
+pub fn canonical(path: &Path) -> Result<PathBuf, Error> {
     std::fs::canonicalize(path).map_err(|source| io_error("resolve", path, source))
+}
+
+/// Resolve an absolute provider configuration root to a stable physical path.
+///
+/// Every `..` (and `.` after a path component) requires an existing traversable directory before
+/// ascending, matching OS traversal instead of accepting regular files or missing directories.
+/// Existing ancestors above the final component are canonicalized and only missing directory names
+/// plus the final component are appended, preserving final-link refusal on the configured root
+/// itself.
+///
+/// # Errors
+/// Refused when traversal ascends through a missing path, non-directory, broken link or
+/// non-traversable directory, or when an existing ancestor is not a traversable directory; I/O
+/// when the filesystem cannot be inspected.
+pub fn resolve_root(path: &Path) -> Result<PathBuf, Error> {
+    let mut current = PathBuf::new();
+    let mut has_normal = false;
+    for component in path.components() {
+        match component {
+            Component::Prefix(prefix) => current.push(prefix.as_os_str()),
+            Component::RootDir => current.push(Component::RootDir.as_os_str()),
+            Component::CurDir => {
+                if has_normal {
+                    current = traversable_dir(&current)?;
+                }
+            }
+            Component::ParentDir => {
+                current = traversable_dir(&current)?;
+                current.pop();
+            }
+            Component::Normal(part) => {
+                current.push(part);
+                has_normal = true;
+            }
+        }
+    }
+    let Some(leaf) = current.file_name().map(OsString::from) else {
+        return Ok(current);
+    };
+    let Some(parent) = current
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    else {
+        return Ok(current);
+    };
+    Ok(resolve_existing_ancestors(parent)?.join(leaf))
+}
+
+fn resolve_existing_ancestors(dir: &Path) -> Result<PathBuf, Error> {
+    let mut missing = Vec::new();
+    let mut cursor = dir;
+    loop {
+        match std::fs::symlink_metadata(cursor) {
+            Ok(_) => {
+                let mut resolved = traversable_dir(cursor)?;
+                for part in missing.into_iter().rev() {
+                    resolved.push(part);
+                }
+                return Ok(resolved);
+            }
+            Err(source) if source.kind() == io::ErrorKind::NotFound => {
+                let Some(name) = cursor.file_name() else {
+                    return Err(io_error("resolve", cursor, source));
+                };
+                missing.push(name.to_os_string());
+                let Some(parent) = cursor.parent() else {
+                    return Err(io_error("resolve", cursor, source));
+                };
+                cursor = parent;
+            }
+            Err(source) if source.kind() == io::ErrorKind::NotADirectory => {
+                return Err(refused(cursor, "has a non-directory ancestor"));
+            }
+            Err(source) => return Err(io_error("inspect", cursor, source)),
+        }
+    }
+}
+
+fn traversable_dir(path: &Path) -> Result<PathBuf, Error> {
+    match std::fs::metadata(path.join(".")) {
+        Ok(meta) if meta.is_dir() => canonical(path),
+        Ok(_) => Err(refused(path, "is not a directory")),
+        Err(source) if source.kind() == io::ErrorKind::NotADirectory => {
+            Err(refused(path, "is not a directory"))
+        }
+        Err(source) if source.kind() == io::ErrorKind::NotFound => {
+            Err(refused(path, "does not exist"))
+        }
+        Err(source) if source.kind() == io::ErrorKind::PermissionDenied => {
+            Err(refused(path, "is not a traversable directory"))
+        }
+        Err(source) => Err(io_error("inspect", path, source)),
+    }
 }
 
 /// Byte size of an existing private regular file via `lstat` alone, returning `Ok(None)` when

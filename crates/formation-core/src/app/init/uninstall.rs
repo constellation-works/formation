@@ -2,14 +2,14 @@
 
 use cw_base::Error;
 use formation_store::scaffold::{self, Entry};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use super::hook::Groups;
 use super::provider::{self, Layout};
 use super::receipt::{Owned, Receipt};
 use super::{HookProvider, Item, Status, file};
 use crate::Env;
-use crate::composition::{self, InitRoots};
+use crate::composition::{self, InitEnv};
 use crate::runtime::{self, App, AuditAction, Ctx, RoomAccess};
 
 /// Whether to apply the cleanup.
@@ -60,11 +60,12 @@ pub fn exec<R>(env: &Env, command: Command, finish: impl FnOnce(Result<Report, E
     runtime::exec::<Uninstall, R>(env, command, finish)
 }
 
-fn uninstall(roots: &InitRoots, command: Command) -> Result<Report, Error> {
-    let home = if scaffold::inspect(&roots.formation)? == Entry::Link {
-        scaffold::canonical(&roots.formation)?
+fn uninstall(roots: &InitEnv, command: Command) -> Result<Report, Error> {
+    let formation = roots.formation();
+    let home = if scaffold::inspect(formation)? == Entry::Link {
+        scaffold::canonical(formation)?
     } else {
-        roots.formation.clone()
+        formation.to_path_buf()
     };
     let path = home.join("init.json");
     let preview = command == Command::Preview;
@@ -148,7 +149,7 @@ fn uninstall(roots: &InitRoots, command: Command) -> Result<Report, Error> {
 }
 
 fn retire(
-    roots: &InitRoots,
+    roots: &InitEnv,
     command: Command,
     receipt: &mut Receipt,
     items: &mut Vec<Item>,
@@ -162,11 +163,11 @@ fn retire(
         let Some(owned) = receipt.providers.get_mut(name) else {
             continue;
         };
-        let layout = provider::layout(roots, provider);
+        let layout = provider::layout(roots.resolve_provider(provider)?, provider);
         if provider == HookProvider::Codex
             && !owned.files.is_empty()
             && let Some(agents) = layout.root.parent()
-            && let Some(error) = provider::dir_refusal(agents, layout.root)
+            && let Some(error) = provider::dir_refusal(agents, &layout.root)
         {
             return Err(error);
         }
@@ -181,12 +182,12 @@ fn retire(
         {
             items.push(outside(key));
         }
-        if let (Some((root, path)), Some(key)) = (layout.hooks, active) {
+        if let (Some((root, path)), Some(key)) = (&layout.hooks, active) {
             if let Some(error) = provider::dir_refusal(root, root) {
                 return Err(error);
             }
             let (mut item, remaining) =
-                provider::merge_hooks(root, &path, &Groups::new(), &owned.hooks[&key], command)?;
+                provider::merge_hooks(root, path, &Groups::new(), &owned.hooks[&key], command)?;
             if remaining.is_empty() {
                 owned.hooks.remove(&key);
             }
@@ -204,7 +205,7 @@ fn retire(
 }
 
 fn retire_files(
-    layout: &Layout<'_>,
+    layout: &Layout,
     command: Command,
     owned: &mut Owned,
     items: &mut Vec<Item>,
@@ -217,7 +218,7 @@ fn retire_files(
             continue;
         };
         if let Some(parent) = path.parent()
-            && let Some(error) = provider::dir_refusal(layout.root, parent)
+            && let Some(error) = provider::dir_refusal(&layout.root, parent)
         {
             return Err(error);
         }
@@ -234,7 +235,7 @@ fn retire_files(
     // Keep the keys until cleanup succeeds so a retry can finish removing the
     // empty plugin directory even if all its files were removed on the first pass.
     if command == Command::Confirm && !processed.is_empty() {
-        if let Some(error) = provider::dir_refusal(layout.root, &layout.skill) {
+        if let Some(error) = provider::dir_refusal(&layout.root, &layout.skill) {
             return Err(error);
         }
         scaffold::remove_empty_dir(&layout.skill)?;
@@ -260,11 +261,7 @@ fn outside(key: &str) -> Item {
 /// Accept an alternate spelling of HOME, but operate through the current root.
 /// No component taken from the receipt can walk back out of the installation.
 fn local_file(base: &Path, recorded: &Path) -> Option<PathBuf> {
-    if !recorded.is_absolute()
-        || recorded
-            .components()
-            .any(|part| part == Component::ParentDir)
-    {
+    if !provider::is_absolute_clean(recorded) {
         return None;
     }
     let parent = recorded.parent()?;
