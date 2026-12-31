@@ -1,4 +1,4 @@
-//! Watch handover, probe failure and watch set table migrations.
+//! Watch table migrations.
 
 pub(super) const CREATE: cw_sqlite::Step = cw_sqlite::Step::sql(
     "CREATE TABLE IF NOT EXISTS watch_handover(
