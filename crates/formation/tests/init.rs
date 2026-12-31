@@ -2208,3 +2208,146 @@ fn init_named_providers_refuse_writable_directories_without_writes() {
         }
     }
 }
+
+/// Another profile's Codex receipt entries never inspect or refuse the current profile's `.agents`
+/// path when previewing or removing the current profile's integrations.
+#[test]
+fn uninstall_skips_codex_agents_refusal_when_no_codex_file_is_local() {
+    for shape in ["file", "symlink", "group-writable"] {
+        let root = TempRoot::new("FORMATION").unwrap();
+        let first = root.home();
+        let second = root.path().join("second");
+        make_dir(&first.join(".codex"), 0o755);
+        make_dir(&second.join(".gemini"), 0o755);
+
+        init(&root, &["--provider", "codex"]);
+        let receipt_path = first.join(".formation/init.json");
+        let codex_before = read_json(&receipt_path)["providers"]["codex"].clone();
+        let first_skill = first.join(".agents/skills/formation");
+        let first_snap: Vec<_> = files(&first_skill)
+            .into_iter()
+            .map(|rel| (rel.clone(), std::fs::read(first_skill.join(&rel)).unwrap()))
+            .collect();
+
+        init_at_home(&root, &second, &["--provider", "antigravity"]);
+        let second_plugin = second.join(".gemini/config/plugins/formation");
+        assert!(second_plugin.join("plugin.json").exists(), "{shape}");
+
+        let agents = second.join(".agents");
+        match shape {
+            "file" => {
+                std::fs::write(&agents, b"not a directory").unwrap();
+                set_mode(&agents, 0o644);
+            }
+            "symlink" => {
+                let target = root.path().join("unrelated-agents");
+                make_dir(&target, 0o755);
+                std::os::unix::fs::symlink(&target, &agents).unwrap();
+            }
+            "group-writable" => make_dir(&agents, 0o775),
+            _ => unreachable!(),
+        }
+
+        let codex_prefix = physical_path(&first_skill).to_string_lossy().into_owned();
+        let preview = uninstall(&root, &second, &[]);
+        assert_eq!(preview["preview"], true, "{shape}: {preview}");
+        assert_eq!(preview["changed"], false, "{shape}: {preview}");
+        let preview_items = preview["items"].as_array().unwrap();
+        let preview_codex: Vec<_> = preview_items
+            .iter()
+            .filter(|item| {
+                item["path"]
+                    .as_str()
+                    .is_some_and(|path| path.starts_with(&codex_prefix))
+            })
+            .collect();
+        assert!(!preview_codex.is_empty(), "{shape}: {preview}");
+        assert!(
+            preview_codex.iter().all(|item| {
+                item["status"] == "preserved"
+                    && item["detail"] == "outside the current installation"
+            }),
+            "{shape}: {preview_codex:?}"
+        );
+        assert!(
+            preview_items
+                .iter()
+                .any(|item| item["status"] == "would_remove"),
+            "{shape}: {preview}"
+        );
+        assert!(second_plugin.join("plugin.json").exists(), "{shape}");
+
+        let confirmed = uninstall(&root, &second, &["--confirm"]);
+        assert_eq!(confirmed["preview"], false, "{shape}: {confirmed}");
+        assert_eq!(confirmed["changed"], true, "{shape}: {confirmed}");
+        let confirmed_items = confirmed["items"].as_array().unwrap();
+        let confirmed_codex: Vec<_> = confirmed_items
+            .iter()
+            .filter(|item| {
+                item["path"]
+                    .as_str()
+                    .is_some_and(|path| path.starts_with(&codex_prefix))
+            })
+            .collect();
+        assert!(!confirmed_codex.is_empty(), "{shape}: {confirmed}");
+        assert!(
+            confirmed_codex.iter().all(|item| {
+                item["status"] == "preserved"
+                    && item["detail"] == "outside the current installation"
+            }),
+            "{shape}: {confirmed_codex:?}"
+        );
+        assert!(!second_plugin.exists(), "{shape}");
+
+        let receipt_after = read_json(&receipt_path);
+        assert_eq!(receipt_after["providers"]["codex"], codex_before, "{shape}");
+        assert!(
+            receipt_after["providers"].get("antigravity").is_none(),
+            "{shape}: {receipt_after}"
+        );
+        for (rel, bytes) in &first_snap {
+            assert_eq!(
+                &std::fs::read(first_skill.join(rel)).unwrap(),
+                bytes,
+                "{shape}: {rel:?}"
+            );
+        }
+    }
+}
+
+/// Current-profile Codex ownership still refuses a group-writable `.agents` directory on both
+/// uninstall preview and `--confirm`.
+#[test]
+fn uninstall_refuses_group_writable_codex_agents_when_codex_files_are_local() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home();
+    make_dir(&home.join(".codex"), 0o755);
+    init(&root, &["--provider", "codex"]);
+
+    let skill_dir = home.join(".agents/skills/formation");
+    let skill_snap: Vec<_> = files(&skill_dir)
+        .into_iter()
+        .map(|rel| (rel.clone(), std::fs::read(skill_dir.join(&rel)).unwrap()))
+        .collect();
+    let receipt_path = home.join(".formation/init.json");
+    let receipt_before = std::fs::read(&receipt_path).unwrap();
+
+    set_mode(&home.join(".agents"), 0o775);
+
+    for extra in [&[][..], &["--confirm"][..]] {
+        let output = run_uninstall(&root, &home, extra);
+        assert!(!output.status.success(), "{extra:?}: {output:?}");
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], "init_conflict", "{extra:?}: {error}");
+        let message = error["error"].as_str().unwrap();
+        assert!(
+            message.contains(".agents: it is writable by group or other users"),
+            "{extra:?}: {message}"
+        );
+    }
+
+    for (rel, bytes) in &skill_snap {
+        assert_eq!(&std::fs::read(skill_dir.join(rel)).unwrap(), bytes);
+    }
+    assert_eq!(std::fs::read(&receipt_path).unwrap(), receipt_before);
+}
