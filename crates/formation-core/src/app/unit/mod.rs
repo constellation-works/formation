@@ -36,7 +36,7 @@ use crate::app::platoon::plan::{self, ExpandedPlan, ExpandedPrivate, ExpandedUni
 use crate::app::roster::seat::guard_start_in_flight;
 use crate::app::roster::start::{Checked, DutyPin, start_action, start_view};
 use crate::app::roster::{
-    AssignableKind, Failure, authorize_structural, check_assignable, check_not_closed,
+    AssignableKind, Failure, authorize_structural, chain, check_assignable, check_not_closed,
     decode_stored_plan, expand_stored_plan, occupied_obligations, plan_error, retired_set_tx,
     validate_identifier, validate_optional_text, validate_seat_id, validate_unit_id,
 };
@@ -2463,15 +2463,49 @@ fn handoff_command(ctx: &Ctx<'_>, request: CommandHandoffRequest) -> Result<Comm
             target.unit_id.clone(),
             format!("{}:{old_commander}->{}", target.unit_id, request.to),
         ];
-        let mut requests_to_transfer = Vec::new();
-        for req in group.requests().list()? {
+        let reports_reparented =
+            group.transfer_platoon_command(&target.unit_id, &old_commander, &request.to)?;
+        group
+            .roster()
+            .set_unit(&request.to, Some(&target.unit_id))?;
+        if !old_retired && roster.iter().any(|seat| seat.name == old_commander) {
+            group.roster().set_unit(&old_commander, None)?;
+        }
+        for name in &watches_transferred {
+            group.watch().transfer(&old_commander, &request.to, name)?;
+        }
+        let updated_roster = group.roster().seats()?;
+        let old_active =
+            !old_retired && updated_roster.iter().any(|seat| seat.name == old_commander);
+        for mut req in group.requests().list()? {
             if let RequestState::Open {
                 holder: Some(holder),
             } = &req.state
                 && holder == &old_commander
             {
-                affected.push(format!("{}:{old_commander}->{}", req.id, request.to));
-                requests_to_transfer.push(req);
+                let asker = updated_roster.iter().find(|seat| seat.name == req.asker);
+                let next = if asker
+                    .is_some_and(|seat| chain(&updated_roster, seat).any(|name| name == request.to))
+                {
+                    &request.to
+                } else if old_active
+                    && asker.is_some_and(|seat| {
+                        chain(&updated_roster, seat).any(|name| name == old_commander)
+                    })
+                {
+                    continue;
+                } else if old_commander != actor {
+                    &actor
+                } else {
+                    continue;
+                };
+                affected.push(format!("{}:{old_commander}->{next}", req.id));
+                req.state = RequestState::Open {
+                    holder: Some(next.clone()),
+                };
+                req.updated_at = now;
+                group.requests().update(&req)?;
+                group.messages().ack_request(&old_commander, &req.id)?;
             }
         }
         let updated = tx.groups().update(
@@ -2488,25 +2522,6 @@ fn handoff_command(ctx: &Ctx<'_>, request: CommandHandoffRequest) -> Result<Comm
             },
         )?;
         let group = tx.group(&group_id)?;
-        let reports_reparented =
-            group.transfer_platoon_command(&target.unit_id, &old_commander, &request.to)?;
-        group
-            .roster()
-            .set_unit(&request.to, Some(&target.unit_id))?;
-        if !old_retired && roster.iter().any(|seat| seat.name == old_commander) {
-            group.roster().set_unit(&old_commander, None)?;
-        }
-        for name in &watches_transferred {
-            group.watch().transfer(&old_commander, &request.to, name)?;
-        }
-        for mut req in requests_to_transfer {
-            req.state = RequestState::Open {
-                holder: Some(request.to.clone()),
-            };
-            req.updated_at = now;
-            group.requests().update(&req)?;
-            group.messages().ack_request(&old_commander, &req.id)?;
-        }
         if let Some(mut plan) = decode_unit_plan_tx(&group)?
             && let Some(entry) = plan
                 .units
