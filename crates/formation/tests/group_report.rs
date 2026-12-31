@@ -2064,3 +2064,377 @@ fn unit_handoff_transfers_open_requests_from_offline_lieutenant() {
     assert_eq!(settled["settlement"]["seat"], "formation-lt-2", "{settled}");
     assert_eq!(settled["settlement"]["option"], "a", "{settled}");
 }
+
+#[test]
+fn unit_handoff_routes_requests_by_reporting_chain() {
+    let home = Home::new();
+    home.open("unit-handoff-chain-fixture", PLAN);
+    home.join("0-colonel", OPENING);
+    home.join("formation-lt", "formation-lt-1-session");
+    home.join("formation-sgt-1", "formation-sgt-session");
+
+    for (seat, session) in [
+        ("formation-lt-2", "formation-lt-2-session"),
+        ("formation-lt-3", "formation-lt-3-session"),
+    ] {
+        home.ok_as(
+            Some(OPENING),
+            &[
+                "roster",
+                "add",
+                seat,
+                "--rank",
+                "lieutenant",
+                "--workspace",
+                "formation",
+                "--reports-to",
+                "0-colonel",
+                "--group",
+                "g-23",
+                "--json",
+            ],
+            b"",
+        );
+        home.join(seat, session);
+    }
+
+    for (seat, session) in [
+        ("formation-sgt-direct", "formation-sgt-direct-session"),
+        ("formation-sgt-moved", "formation-sgt-moved-session"),
+    ] {
+        home.ok_as(
+            Some(OPENING),
+            &[
+                "roster",
+                "add",
+                seat,
+                "--rank",
+                "sergeant",
+                "--workspace",
+                "formation",
+                "--reports-to",
+                "formation-lt",
+                "--group",
+                "g-23",
+                "--json",
+            ],
+            b"",
+        );
+        home.join(seat, session);
+    }
+
+    let open_req = |session: &str, record: &str, ask: &str| -> Value {
+        home.ok_as(
+            Some(session),
+            &[
+                "request",
+                "open",
+                "--class",
+                "design",
+                "--record",
+                record,
+                "--ask",
+                ask,
+                "--option",
+                "a: Keep local",
+                "--option",
+                "b: Share service",
+                "--recommend",
+                "a",
+                "--blocking",
+                "--group",
+                "g-23",
+                "--json",
+            ],
+            b"",
+        )
+    };
+
+    let squad_req = open_req("formation-sgt-session", "task-squad", "Squad req?");
+    let squad_id = squad_req["id"].as_str().unwrap().to_owned();
+    assert_eq!(squad_req["holder"], "formation-lt", "{squad_req}");
+
+    let direct_req = open_req(
+        "formation-sgt-direct-session",
+        "task-direct",
+        "Direct non-squad req?",
+    );
+    let direct_id = direct_req["id"].as_str().unwrap().to_owned();
+    assert_eq!(direct_req["holder"], "formation-lt", "{direct_req}");
+
+    let moved_req = open_req(
+        "formation-sgt-moved-session",
+        "task-moved",
+        "Previously moved req?",
+    );
+    let moved_id = moved_req["id"].as_str().unwrap().to_owned();
+    assert_eq!(moved_req["holder"], "formation-lt", "{moved_req}");
+
+    // Move `formation-sgt-moved` to `formation-lt-3` before handoff; its open request remains
+    // held by `formation-lt` until handoff runs.
+    home.ok_as(
+        Some(OPENING),
+        &[
+            "roster",
+            "update",
+            "formation-sgt-moved",
+            "--reports-to",
+            "formation-lt-3",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+
+    let current = home.show("g-23")["revision"].as_u64().unwrap().to_string();
+    let handoff = home.ok_as(
+        Some(OPENING),
+        &[
+            "unit",
+            "handoff",
+            "formation",
+            "--to",
+            "formation-lt-2",
+            "--revision",
+            &current,
+            "--reason",
+            "handoff with mixed reporting chains",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    assert_eq!(handoff["reports_reparented"], json!(["formation-sgt-1"]));
+
+    let holder_of = |id: &str| -> String {
+        home.ok_as(
+            Some(OPENING),
+            &["request", "show", id, "--group", "g-23", "--json"],
+            b"",
+        )["holder"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(holder_of(&squad_id), "formation-lt-2");
+    assert_eq!(holder_of(&direct_id), "formation-lt");
+    assert_eq!(holder_of(&moved_id), "0-colonel");
+
+    let store = HomeStore::open(&home.path()).unwrap();
+    let gid = GroupId::try_new("g-23").unwrap();
+    let read_store = store.read().unwrap();
+    let group_read = read_store.group(&gid).unwrap();
+
+    let unread_after: Vec<String> = group_read
+        .messages()
+        .unread("formation-lt")
+        .unwrap()
+        .into_iter()
+        .filter_map(|msg| msg.request_id)
+        .collect();
+    assert!(!unread_after.contains(&squad_id), "{unread_after:?}");
+    assert!(unread_after.contains(&direct_id), "{unread_after:?}");
+    assert!(!unread_after.contains(&moved_id), "{unread_after:?}");
+
+    let handoff_rev = handoff["revision"].as_u64().unwrap();
+    let history = group_read.history().unwrap();
+    let entry = history
+        .iter()
+        .find(|change| change.revision == handoff_rev)
+        .unwrap_or_else(|| panic!("missing handoff history entry for rev {handoff_rev}"));
+    assert!(
+        entry
+            .affected_ids
+            .contains(&format!("{squad_id}:formation-lt->formation-lt-2")),
+        "{:?}",
+        entry.affected_ids
+    );
+    assert!(
+        entry
+            .affected_ids
+            .contains(&format!("{moved_id}:formation-lt->0-colonel")),
+        "{:?}",
+        entry.affected_ids
+    );
+    assert!(
+        !entry
+            .affected_ids
+            .iter()
+            .any(|id| id.starts_with(&format!("{direct_id}:"))),
+        "{:?}",
+        entry.affected_ids
+    );
+    drop(read_store);
+
+    // Every holder can act on its request without `FormerParent` or `NotHolder`.
+    let squad_passed = home.ok_as(
+        Some("formation-lt-2-session"),
+        &["request", "pass", &squad_id, "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(squad_passed["holder"], "0-colonel", "{squad_passed}");
+
+    let direct_passed = home.ok_as(
+        Some("formation-lt-1-session"),
+        &["request", "pass", &direct_id, "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(direct_passed["holder"], "0-colonel", "{direct_passed}");
+
+    let moved_passed = home.ok_as(
+        Some(OPENING),
+        &["request", "pass", &moved_id, "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(moved_passed["holder"], "general", "{moved_passed}");
+}
+
+#[test]
+fn unit_handoff_routes_retired_commander_requests_to_colonel() {
+    let home = Home::new();
+    home.open("unit-handoff-retired-fixture", PLAN);
+    home.join("0-colonel", OPENING);
+    home.join("formation-lt", "formation-lt-1-session");
+
+    home.ok_as(
+        Some(OPENING),
+        &[
+            "roster",
+            "add",
+            "formation-lt-2",
+            "--rank",
+            "lieutenant",
+            "--workspace",
+            "formation",
+            "--reports-to",
+            "0-colonel",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    home.join("formation-lt-2", "formation-lt-2-session");
+
+    home.ok_as(
+        Some(OPENING),
+        &[
+            "roster",
+            "add",
+            "formation-sgt-direct",
+            "--rank",
+            "sergeant",
+            "--workspace",
+            "formation",
+            "--reports-to",
+            "formation-lt",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    home.join("formation-sgt-direct", "formation-sgt-direct-session");
+
+    let direct_req = home.ok_as(
+        Some("formation-sgt-direct-session"),
+        &[
+            "request",
+            "open",
+            "--class",
+            "design",
+            "--record",
+            "task-retired-direct",
+            "--ask",
+            "Direct req under retired commander?",
+            "--option",
+            "a: Keep local",
+            "--option",
+            "b: Share service",
+            "--recommend",
+            "a",
+            "--blocking",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    let direct_id = direct_req["id"].as_str().unwrap().to_owned();
+    assert_eq!(direct_req["holder"], "formation-lt", "{direct_req}");
+
+    // Mark `formation-lt` retired at the seat level while keeping it in the roster so the test
+    // exercises `!old_retired` rather than only missing-roster fallback.
+    let store = HomeStore::open(&home.path()).unwrap();
+    let gid = GroupId::try_new("g-23").unwrap();
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    store
+        .write_group(&gid, |tx| {
+            let state = tx.seats().get("formation-lt")?.unwrap();
+            tx.seats().retire("formation-lt", state.generation, now)?;
+            Ok(())
+        })
+        .unwrap();
+
+    let current = home.show("g-23")["revision"].as_u64().unwrap().to_string();
+    let handoff = home.ok_as(
+        Some(OPENING),
+        &[
+            "unit",
+            "handoff",
+            "formation",
+            "--to",
+            "formation-lt-2",
+            "--revision",
+            &current,
+            "--reason",
+            "handoff from retired commander",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+
+    let after = home.ok_as(
+        Some(OPENING),
+        &["request", "show", &direct_id, "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(after["holder"], "0-colonel", "{after}");
+
+    let read_store = store.read().unwrap();
+    let group_read = read_store.group(&gid).unwrap();
+    let unread_after: Vec<String> = group_read
+        .messages()
+        .unread("formation-lt")
+        .unwrap()
+        .into_iter()
+        .filter_map(|msg| msg.request_id)
+        .collect();
+    assert!(!unread_after.contains(&direct_id), "{unread_after:?}");
+
+    let handoff_rev = handoff["revision"].as_u64().unwrap();
+    let history = group_read.history().unwrap();
+    let entry = history
+        .iter()
+        .find(|change| change.revision == handoff_rev)
+        .unwrap_or_else(|| panic!("missing handoff history entry for rev {handoff_rev}"));
+    assert!(
+        entry
+            .affected_ids
+            .contains(&format!("{direct_id}:formation-lt->0-colonel")),
+        "{:?}",
+        entry.affected_ids
+    );
+    drop(read_store);
+
+    let passed = home.ok_as(
+        Some(OPENING),
+        &["request", "pass", &direct_id, "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(passed["holder"], "general", "{passed}");
+}
