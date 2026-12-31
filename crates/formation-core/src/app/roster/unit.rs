@@ -7,7 +7,8 @@
 //! author and attribution.
 
 pub(super) mod company;
-pub(super) mod mode;
+pub(super) mod deployed;
+pub(in crate::app) mod mode;
 mod pickup;
 mod retire;
 mod sync;
@@ -41,7 +42,7 @@ use crate::composition;
 use crate::runtime::{self, Ctx};
 
 pub(super) use retire::retire;
-pub(super) use sync::{
+pub(in crate::app) use sync::{
     guard_retained_commanders, seed_units_from_expanded, sync_units_from_expanded, unit_diff_ids,
 };
 
@@ -55,7 +56,7 @@ const SEAT_ID_EXAMPLE: &str = "orbit-sgt-2";
 const UNIT_ID_RESERVED: &str = "and cannot be used for a deployed instance";
 
 /// Who may change units, as the refusal words it.
-pub(super) const STRUCTURAL_RULE: &str = "only the colonel or the general changes units";
+pub(in crate::app) const STRUCTURAL_RULE: &str = "only the colonel or the general changes units";
 
 /// Unit kinds managed directly by `unit add` and `unit retire`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

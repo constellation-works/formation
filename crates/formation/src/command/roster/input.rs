@@ -6,7 +6,7 @@ use crate::command::common::stdin;
 use crate::output;
 
 /// Read bounded standard input, refusing oversize or unreadable input as `roster_input`.
-pub(super) fn read_input(limit: u64, label: &str, mode: output::Mode) -> Result<Vec<u8>, ExitCode> {
+pub(crate) fn read_input(limit: u64, label: &str, mode: output::Mode) -> Result<Vec<u8>, ExitCode> {
     match stdin::read_bounded(limit) {
         Ok(bytes) => Ok(bytes),
         Err(error) => Err(output::input_failure(

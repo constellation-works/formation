@@ -40,6 +40,7 @@ Each subject under `app/` keeps its command and outcome types beside its workflo
 | `app/artifact.rs` | Internal publication of shift evidence for `duty report`, `duty handoff`, `group handoff` and `group close`: checks local source paths, derives operation ids, and saves or stages bytes at a group revision under the verified seat's attribution |
 | `app/duty/` | Offline reading and validation of the operator's duty file in the Formation home (`file.rs`: the global and rank tables, three phases, additive composition, reading `formation_store::contract::roster::Rank` directly) and the exact text and SHA-256 digest a group pins. `assigned.rs` checks occupant generations via `runtime::holds_session`, independent verification and stored evidence for phase events, without importing `app/roster/` |
 | `app/grant/` | Grants, withholds and reach over borrowed roster workspaces. House catalogs (`house.rs`) and rule evaluation (`rule.rs`) share this owner because both determine effective grant authority |
+| `app/group/` | Group lifecycle, staffing (`staffing.rs`), predecessor lookup, host pickup (`pickup.rs`), handoff (`handoff.rs`), verified and plain close (`close.rs`, `close/`), offline plan checks and read-only group views (`read.rs`) |
 | `app/hook.rs` | Mail delivery into client **hooks** (Claude Code, Codex and Antigravity callbacks), including generation-fenced Claude waiter leases across indexed `formation.sqlite3` session routes |
 | `app/init/` | Offline installation, removal and reconciliation of the embedded skill, provider hooks and the init receipt |
 | `app/mail/` | Group join (including optional linked Scribe membership after commit) and leave for each **seat** (participant), the `who` workflow and recipient reach lookup, send, inbox polling, sent history, log, threads and acknowledgements |
@@ -47,7 +48,7 @@ Each subject under `app/` keeps its command and outcome types beside its workflo
 | `app/rank/` | Offline rank list and show over the platoon catalog. Existing Rust roster commands use the same lookups within their own dispatch |
 | `app/redact.rs` | Applies the shared durability redactor (`formation_store::contract::redaction::RedactedText`) with the secret values captured in `Env` to descriptive fields before persistence |
 | `app/request/` | Opening, advising, passing, settling, reopening, carrying and listing delegated-authority requests. Known workspaces and settlement membership read the store's borrowed `RosterSeat` workspace view; routing policy stays here |
-| `app/roster/` | Unit commands, group lifecycle and staffing, seat operations, briefs and legacy reads. Grant and request use `keeper.rs` to check the general or opening colonel for house loads, grant revocation and carry-over |
+| `app/roster/` | Unit commands, seat operations, briefs, shared lifecycle/start/snapshot helpers and legacy reads. Grant and request use `keeper.rs` to check the general or opening colonel for house loads, grant revocation and carry-over |
 | `app/seat_view.rs` | Completes roster add, show and update from one snapshot. Combines roster data with effective grants and active rule counts for group and legacy briefs. Keeps one runtime dispatch and audit path. |
 | `app/status/` | Read-only single-snapshot overview combining roster, inbox, requests, watch state and recent mail |
 | `app/update/` | Release version selection, executable ownership checks, in-process SHA-256 verification and post-update `init` |
@@ -62,7 +63,7 @@ Each level may import earlier levels. Subjects on the same level stay independen
 2. `duty` and `rank`
 3. `roster`
 4. `grant` and `mail`
-5. `request`, `watch` and `seat_view`
+5. `group`, `request`, `watch` and `seat_view`
 6. `hook` and `status`
 7. `init`
 8. `update`
@@ -124,6 +125,7 @@ Public `exec` entry points per subject app:
 | --- | --- |
 | `duty` | `app::duty::exec` |
 | `grant` | `app::grant::exec` |
+| `group` | `app::group::exec` |
 | `hook` | `app::hook::exec` |
 | `init` | `app::init::exec`, `app::init::uninstall::exec` |
 | `mail` | `app::mail::exec` |

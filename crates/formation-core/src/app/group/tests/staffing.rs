@@ -16,8 +16,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::Env;
+use crate::app::group::staffing::{self, OpenRequest, UpdateChange, UpdateRequest};
 use crate::app::roster::lifecycle::GroupStatus;
-use crate::app::roster::staffing::{self, OpenRequest, UpdateChange, UpdateRequest};
 use crate::composition::test_env;
 use crate::runtime::Ctx;
 
@@ -336,7 +336,7 @@ fn suspend_releases_report_snapshots_and_verifies_closing_evidence_only() {
 // seat before the retained bytes are checked. Keep this separate from the WAL guard.
 #[test]
 fn suspension_evidence_stays_scoped_to_the_original_caller() {
-    use crate::app::roster::close::{select_closing_duties, verify_closing_duties};
+    use crate::app::group::close::{select_closing_duties, verify_closing_duties};
 
     let root = TempRoot::new("FORMATION").unwrap();
     let home = root.home().join(".formation");

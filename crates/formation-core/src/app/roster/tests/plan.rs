@@ -5,7 +5,8 @@ use formation_store::contract::roster::{
 use serde_json::json;
 
 use crate::Env;
-use crate::app::roster::{Command, Outcome, PlanError, exec, validate_plan};
+use crate::app::group::{Command, Outcome, exec};
+use crate::app::roster::{PlanError, validate_plan};
 
 fn battalion(id: &str) -> PlanUnit {
     PlanUnit {

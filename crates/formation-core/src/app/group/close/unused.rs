@@ -12,7 +12,7 @@ use serde::Serialize;
 use std::time::Duration;
 
 use super::{ClosedGroup, FencePort, refusal};
-use crate::app::roster::{Outcome, staffing};
+use crate::app::group::{Outcome, staffing};
 use crate::composition;
 use crate::runtime::Ctx;
 
@@ -47,7 +47,7 @@ pub struct UnusedGroup {
     pub closed: bool,
 }
 
-pub(in crate::app::roster) fn run(
+pub(in crate::app::group) fn run(
     ctx: &Ctx<'_>,
     request: &PlainCloseRequest,
 ) -> Result<Outcome, Error> {

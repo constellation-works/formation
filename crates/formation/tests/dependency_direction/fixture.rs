@@ -496,6 +496,42 @@ fn module_boundaries() {
             "contracts must not",
         ),
         (
+            CORE,
+            "app/roster/mod.rs",
+            "use crate::app::group::GroupListing;",
+            "roster must not import group",
+        ),
+        (
+            CORE,
+            "app/grant/guard.rs",
+            "use crate::app::group::GroupListing;",
+            "grant must not import group",
+        ),
+        (
+            CORE,
+            "app/request/carry.rs",
+            "use crate::app::group::GroupListing;",
+            "request must not import group",
+        ),
+        (
+            CORE,
+            "app/group/read.rs",
+            "use crate::app::roster::GroupStatus;",
+            "",
+        ),
+        (
+            CORE,
+            "app/group/read.rs",
+            "use crate::app::status::Overview;",
+            "group must not import status",
+        ),
+        (
+            CORE,
+            "app/status/group.rs",
+            "use crate::app::group::duty_gaps;",
+            "",
+        ),
+        (
             STORE,
             "contract/audit.rs",
             "use cw_fs::File;",

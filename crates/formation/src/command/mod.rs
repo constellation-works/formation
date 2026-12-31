@@ -4,6 +4,7 @@
 pub(crate) mod common;
 pub(crate) mod duty;
 pub(crate) mod grant;
+pub(crate) mod group;
 pub(crate) mod hook;
 pub(crate) mod house;
 pub(crate) mod init;
@@ -27,7 +28,7 @@ use common::contract::{self, GlobalOptions};
 #[derive(Subcommand)]
 pub(crate) enum Command {
     /// Open, inspect and staff groups and read historical shifts.
-    Group(roster::Group),
+    Group(group::Group),
     /// Show a read-only overview of the group.
     Status(status::Status),
     /// Manage individual seats and their live briefs within a group.
@@ -112,7 +113,7 @@ pub(crate) fn dispatch(
             }
             update::run(&env, args, current_exe, children.update)
         }
-        Command::Group(args) => roster::run_group(&env, &global, args, children.host),
+        Command::Group(args) => group::run(&env, &global, args, children.host),
         Command::Status(args) => status::run(env, &global, args, children.codex),
         Command::Roster(args) => roster::run(&env, &global, args),
         Command::Unit(args) => roster::run_unit(&env, &global, args),

@@ -47,7 +47,7 @@ pub enum GroupStatus {
 }
 
 impl GroupStatus {
-    pub(super) fn from_lifecycle(lifecycle: &GroupLifecycle) -> Self {
+    pub(in crate::app) fn from_lifecycle(lifecycle: &GroupLifecycle) -> Self {
         match lifecycle {
             GroupLifecycle::Active => Self::Active,
             GroupLifecycle::Suspended(_) => Self::Suspended,
@@ -109,7 +109,9 @@ pub struct Unreadable {
     pub error: Error,
 }
 
-pub(super) fn closure_fields(closure: Option<(i64, String)>) -> (Option<String>, Option<String>) {
+pub(in crate::app) fn closure_fields(
+    closure: Option<(i64, String)>,
+) -> (Option<String>, Option<String>) {
     match closure {
         Some((at, by)) => (rfc3339(at), Some(by)),
         None => (None, None),

@@ -34,7 +34,7 @@ fn level(subject: &str) -> Option<u8> {
         "duty" | "rank" => 2,
         "roster" => 3,
         "grant" | "mail" => 4,
-        "request" | "watch" | "seat_view" => 5,
+        "group" | "request" | "watch" | "seat_view" => 5,
         "status" | "hook" => 6,
         "init" => 7,
         "update" => 8,

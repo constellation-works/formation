@@ -1,24 +1,18 @@
-//! Roster command dispatch, group and seat operations and legacy room views.
+//! Roster command dispatch, seat and unit operations and legacy room views.
 
 mod brief;
 pub mod catalog;
-mod close;
-mod group;
-mod handoff;
 pub(crate) mod keeper;
 pub(super) mod legacy;
-mod lifecycle;
-mod pickup;
+pub(in crate::app) mod lifecycle;
 pub mod plan;
-mod predecessor;
 mod rule;
 pub(super) mod seat;
-mod snapshot;
-mod staffing;
-mod start;
+pub(in crate::app) mod snapshot;
+pub(in crate::app) mod start;
 #[cfg(test)]
 mod tests;
-mod unit;
+pub(in crate::app) mod unit;
 
 use cw_base::Kind;
 use formation_store::contract::roster::{GENERAL, PlatoonPlan, Rank};
@@ -39,37 +33,23 @@ use crate::runtime::presence::{SeatStatus, mailbox_statuses};
 
 pub use brief::MAX_INPUT_BYTES;
 pub use catalog::{RankDefinition, UnitDefinition};
-pub use close::{
-    CloseEvidenceInput, CloseEvidenceKind, CloseEvidenceReceipt, CloseEvidenceRequest,
-    CloseRequest, ClosedGroup, FencePort, PlainCloseRequest, UnusedGroup, host_close_fence,
-};
-pub(in crate::app) use close::{DutyParticipants, duty_gaps};
-pub use formation_store::contract::handoff::HandoffTarget;
 pub use formation_store::contract::roster::PlatoonMode;
-pub use group::{DeployedUnit, DeployedUnitListing, GroupListing, GroupSummary, UnitMember};
-pub use handoff::{HandoffRequest, HandoffSubmission, HandoffView};
 pub use lifecycle::{GroupSource, GroupStatus, SeatCounts, Status, Unreadable};
-pub use pickup::{
-    HOST_PROGRAM_PREFIX, HostOutput, HostPort, PickupOutcome, SeatPickup, StartReport, StartRequest,
-};
 pub use plan::{
     ExpandedPlan, ExpandedPrivate, ExpandedSeat, ExpandedUnit, PlanError, decode_plan,
     validate_plan,
 };
-pub(super) use rule::chain;
+pub(in crate::app) use rule::chain;
 pub use seat::{
     AddSeatRequest, BriefSource, FieldChange, RetireSeatRequest, SeatBrief, SeatBriefLine,
     SeatDetail, SeatDutyRef, SeatHistoryView, SeatListEntry, SeatListFilter, SeatListing,
     SeatMutation, SeatRetirement, UpdateSeatRequest,
 };
 pub use snapshot::{GroupUnlistedSeat, GroupView, GroupViewSeat};
-pub use staffing::{
-    ApplyRequest, GroupChangeReport, GroupOpening, OpenRequest, OpeningOutcome, PlanApplication,
-    StaffedSeat, Staffing, UpdateChange, UpdateRequest,
-};
 pub use start::DutyPin;
 pub(in crate::app) use start::start_holds_seat;
 pub use unit::company::{CompanyAction, CompanyChange, CompanyRequest};
+pub use unit::deployed::{DeployedUnit, DeployedUnitListing, UnitMember};
 pub(in crate::app) use unit::mode::requested_mode;
 pub use unit::mode::{ModeRequest, ModeState};
 pub use unit::{
@@ -81,8 +61,6 @@ pub use unit::{
 pub enum Command {
     /// Move platoons under a prepared commander.
     Company(CompanyRequest),
-    /// Validate and expand a platoon plan offline without granting routes.
-    CheckPlan(Vec<u8>),
     /// List platoon-command rank definitions from the shared catalog.
     ListRanks,
     /// Show one platoon-command rank definition by full rank name.
@@ -91,10 +69,6 @@ pub enum Command {
     ListUnits,
     /// Show one platoon-command unit definition by reserved unit kind name.
     ShowUnit(String),
-    /// List groups in the Formation home and legacy rooms, optionally filtered.
-    ListGroups(Option<GroupStatus>),
-    /// Show one group or historical room read-only without joining or writing events.
-    ShowGroup,
     /// List deployed unit instances derived from the selected group's roster workspaces.
     ListDeployedUnits,
     /// Show one deployed unit instance derived from the selected group's roster workspaces.
@@ -105,22 +79,6 @@ pub enum Command {
     UpdateUnit(ModeRequest),
     /// Permanently retire an active platoon or squad with confirmed pickup.
     RetireUnit(RetireUnitRequest),
-    /// Open a group from a platoon plan, or resume the group its opening attempt created.
-    OpenGroup(OpenRequest),
-    /// Preview a full platoon plan against a group, or apply it when confirmed.
-    ApplyGroupPlan(ApplyRequest),
-    /// Change a group's title, or suspend or resume it.
-    UpdateGroup(UpdateRequest),
-    /// Save scoped evidence for closing a suspended group.
-    SaveCloseEvidence(CloseEvidenceRequest),
-    /// Verify and archive a suspended group.
-    CloseGroup(CloseRequest),
-    /// Close an unused group, or say what closing this one needs.
-    CloseUnusedGroup(PlainCloseRequest),
-    /// Read or file a group handoff report.
-    GroupHandoff(HandoffRequest),
-    /// Start, reconcile or replace planned seats through the host adapter.
-    StartSeats(StartRequest),
     /// Add one individual seat with a stable seat ID to a versioned group.
     AddSeat(AddSeatRequest),
     /// List individual seats in one group or across all versioned groups.
@@ -137,8 +95,6 @@ pub enum Command {
 pub enum Outcome {
     /// Committed command tree revision.
     Company(CompanyChange),
-    /// Expanded, validated platoon plan.
-    Plan(ExpandedPlan),
     /// Every rank definition in hierarchy order.
     Ranks(&'static [RankDefinition]),
     /// One rank definition.
@@ -147,10 +103,6 @@ pub enum Outcome {
     Units(&'static [UnitDefinition]),
     /// One unit kind definition.
     Unit(&'static UnitDefinition),
-    /// Groups across the Formation home and legacy rooms.
-    Groups(GroupListing),
-    /// Read-only view of one group or historical room.
-    Group(Box<GroupView>),
     /// Deployed unit instances for one selected group.
     DeployedUnits(DeployedUnitListing),
     /// One deployed unit instance from a selected group.
@@ -161,22 +113,6 @@ pub enum Outcome {
     UnitUpdated(Box<ModeState>),
     /// A platoon or squad permanently retired with confirmed pickup.
     UnitRetired(Box<UnitRetirement>),
-    /// A group opened or resumed from its opening attempt.
-    Opened(Box<GroupOpening>),
-    /// A previewed or applied platoon plan.
-    PlanApplied(Box<PlanApplication>),
-    /// A committed title or lifecycle change.
-    GroupChanged(GroupChangeReport),
-    /// Evidence saved for the specified suspended revision.
-    CloseEvidenceSaved(CloseEvidenceReceipt),
-    /// The single final archive of a versioned group.
-    GroupClosed(ClosedGroup),
-    /// An unused group that a confirmation closes.
-    GroupUnused(UnusedGroup),
-    /// Scope-checked live or archived handoff document.
-    GroupHandoff(Box<HandoffView>),
-    /// Seats started, reconciled or replaced through the host adapter.
-    Started(Box<StartReport>),
     /// Individual seats matching a roster list query.
     SeatListed(SeatListing),
     /// One seat and its live brief.
@@ -235,7 +171,7 @@ pub struct View {
 
 /// The command surface refusing a new assignment; each keeps its own wording.
 #[derive(Clone, Copy)]
-enum AssignableKind {
+pub(in crate::app) enum AssignableKind {
     Seat,
     Unit,
     Staffing,
@@ -243,7 +179,7 @@ enum AssignableKind {
 
 /// Refusals shared by roster commands.
 #[derive(Debug, thiserror::Error)]
-enum Failure {
+pub(in crate::app) enum Failure {
     #[error("{1}")]
     Usage(&'static str, String),
     #[error("{1}")]
@@ -284,27 +220,16 @@ pub(super) struct Roster;
 impl Roster {
     pub(super) fn room_access(cmd: &Command) -> RoomAccess<'_> {
         match cmd {
-            Command::CheckPlan(_)
-            | Command::ListRanks
+            Command::ListRanks
             | Command::ShowRank(_)
             | Command::ListUnits
             | Command::ShowUnit(_)
-            | Command::ListGroups(_)
-            | Command::ShowGroup
             | Command::ListDeployedUnits
             | Command::ShowDeployedUnit(_)
             | Command::Company(_)
             | Command::AddUnit(_)
             | Command::UpdateUnit(_)
             | Command::RetireUnit(_)
-            | Command::OpenGroup(_)
-            | Command::ApplyGroupPlan(_)
-            | Command::SaveCloseEvidence(_)
-            | Command::CloseGroup(_)
-            | Command::CloseUnusedGroup(_)
-            | Command::GroupHandoff(_)
-            | Command::UpdateGroup(_)
-            | Command::StartSeats(_)
             | Command::AddSeat(_)
             | Command::ListSeats(_)
             | Command::ShowSeat(_)
@@ -315,27 +240,16 @@ impl Roster {
 
     pub(super) fn audit(cmd: &Command) -> Option<AuditAction> {
         match cmd {
-            Command::CheckPlan(_)
-            | Command::ListRanks
+            Command::ListRanks
             | Command::ShowRank(_)
             | Command::ListUnits
             | Command::ShowUnit(_)
-            | Command::ListGroups(_)
-            | Command::ShowGroup
             | Command::ListDeployedUnits
             | Command::ShowDeployedUnit(_)
             | Command::Company(_)
             | Command::AddUnit(_)
             | Command::UpdateUnit(_)
             | Command::RetireUnit(_)
-            | Command::OpenGroup(_)
-            | Command::ApplyGroupPlan(_)
-            | Command::SaveCloseEvidence(_)
-            | Command::CloseGroup(_)
-            | Command::CloseUnusedGroup(_)
-            | Command::GroupHandoff(_)
-            | Command::UpdateGroup(_)
-            | Command::StartSeats(_)
             | Command::AddSeat(_)
             | Command::ListSeats(_)
             | Command::ShowSeat(_)
@@ -346,25 +260,14 @@ impl Roster {
 
     pub(super) fn dispatch(ctx: &Ctx<'_>, cmd: Command) -> Result<Dispatch, cw_base::Error> {
         match cmd {
-            Command::CheckPlan(bytes) => check_plan(&bytes).map(Outcome::Plan),
             Command::ListRanks => Ok(Outcome::Ranks(rank::list())),
             Command::ShowRank(name) => rank::show(&name).map(Outcome::Rank),
             Command::ListUnits => Ok(Outcome::Units(catalog::units())),
             Command::ShowUnit(name) => show_unit(&name).map(Outcome::Unit),
-            Command::ListGroups(status) => group::list(ctx, status).map(Outcome::Groups),
-            Command::SaveCloseEvidence(request) => {
-                close::save_evidence(ctx, request).map(Outcome::CloseEvidenceSaved)
-            }
-            Command::CloseGroup(request) => close::run(ctx, request).map(Outcome::GroupClosed),
-            Command::CloseUnusedGroup(request) => close::unused::run(ctx, &request),
-            Command::GroupHandoff(request) => handoff::run(ctx, request)
-                .map(Box::new)
-                .map(Outcome::GroupHandoff),
-            Command::ShowGroup => group::show(ctx).map(|view| Outcome::Group(Box::new(view))),
             Command::ListDeployedUnits => {
-                group::list_deployed_units(ctx).map(Outcome::DeployedUnits)
+                unit::deployed::list_deployed_units(ctx).map(Outcome::DeployedUnits)
             }
-            Command::ShowDeployedUnit(name) => group::show_deployed_unit(ctx, &name)
+            Command::ShowDeployedUnit(name) => unit::deployed::show_deployed_unit(ctx, &name)
                 .map(|unit| Outcome::DeployedUnit(Box::new(unit))),
             Command::Company(request) => unit::company::change(ctx, request).map(Outcome::Company),
             Command::UpdateUnit(request) => {
@@ -375,17 +278,6 @@ impl Roster {
             }
             Command::RetireUnit(request) => {
                 unit::retire(ctx, request).map(|retired| Outcome::UnitRetired(Box::new(retired)))
-            }
-            Command::OpenGroup(request) => {
-                staffing::open(ctx, request).map(|opening| Outcome::Opened(Box::new(opening)))
-            }
-            Command::ApplyGroupPlan(request) => staffing::apply(ctx, request)
-                .map(|application| Outcome::PlanApplied(Box::new(application))),
-            Command::UpdateGroup(request) => {
-                staffing::update(ctx, request).map(Outcome::GroupChanged)
-            }
-            Command::StartSeats(request) => {
-                pickup::start(ctx, request).map(|report| Outcome::Started(Box::new(report)))
             }
             Command::AddSeat(request) => {
                 return seat::add(ctx, request).map(Box::new).map(Dispatch::Changed);
@@ -414,12 +306,9 @@ pub fn exec<R>(
     runtime::exec::<Roster, R>(env, cmd, finish)
 }
 
-fn check_plan(bytes: &[u8]) -> Result<ExpandedPlan, cw_base::Error> {
-    let plan = plan::decode_plan(bytes).map_err(plan_error)?;
-    plan::validate_plan(&plan).map_err(plan_error)
-}
-
-fn decode_stored_plan(stored: Option<GroupPlanRecord>) -> Result<Option<PlatoonPlan>, PlanError> {
+pub(in crate::app) fn decode_stored_plan(
+    stored: Option<GroupPlanRecord>,
+) -> Result<Option<PlatoonPlan>, PlanError> {
     stored
         .map(|record| plan::decode_plan(record.plan.as_bytes()))
         .transpose()
@@ -432,7 +321,7 @@ fn expand_stored_plan(stored: Option<GroupPlanRecord>) -> Result<Option<Expanded
         .transpose()
 }
 
-fn plan_error(error: PlanError) -> cw_base::Error {
+pub(in crate::app) fn plan_error(error: PlanError) -> cw_base::Error {
     cw_base::Error::new(Kind::Usage, error.code(), error)
 }
 
@@ -514,7 +403,10 @@ fn check_not_closed(record: &GroupRecord) -> Result<(), cw_base::Error> {
     Ok(())
 }
 
-fn check_assignable(record: &GroupRecord, kind: AssignableKind) -> Result<(), cw_base::Error> {
+pub(in crate::app) fn check_assignable(
+    record: &GroupRecord,
+    kind: AssignableKind,
+) -> Result<(), cw_base::Error> {
     let id = &record.id;
     let message = match (&record.lifecycle, kind) {
         (GroupLifecycle::Active, _) => return Ok(()),
@@ -542,7 +434,7 @@ fn check_assignable(record: &GroupRecord, kind: AssignableKind) -> Result<(), cw
 /// Only the general (no agent session) or a verified session holding a seat whose stored roster
 /// rank is `colonel` may make them; authority is never inferred from a seat's name. `rule` states
 /// that limit in the calling surface's words.
-fn authorize_structural(
+pub(in crate::app) fn authorize_structural(
     session: Option<&SessionId>,
     route: impl FnOnce(&SessionId) -> Result<Option<GroupSeatState>, cw_base::Error>,
     group_id: &GroupId,

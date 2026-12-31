@@ -135,20 +135,20 @@ impl From<Failure> for Error {
     }
 }
 
-pub(super) struct CompatEntry {
-    pub(super) name: String,
-    pub(super) snapshot: Snapshot,
-    pub(super) closed: Option<(i64, String)>,
+pub(in crate::app) struct CompatEntry {
+    pub(in crate::app) name: String,
+    pub(in crate::app) snapshot: Snapshot,
+    pub(in crate::app) closed: Option<(i64, String)>,
 }
 
-pub(super) struct LoadedGroup {
-    pub(super) view: GroupView,
-    pub(super) workspaces: BTreeMap<String, Workspace>,
-    pub(super) persisted_units: Vec<GroupUnitRecord>,
-    pub(super) persisted_privates: Vec<GroupUnitPrivateRecord>,
+pub(in crate::app) struct LoadedGroup {
+    pub(in crate::app) view: GroupView,
+    pub(in crate::app) workspaces: BTreeMap<String, Workspace>,
+    pub(in crate::app) persisted_units: Vec<GroupUnitRecord>,
+    pub(in crate::app) persisted_privates: Vec<GroupUnitPrivateRecord>,
 }
 
-pub(super) fn load_selected(ctx: &Ctx<'_>, now: i64) -> Result<LoadedGroup, Error> {
+pub(in crate::app) fn load_selected(ctx: &Ctx<'_>, now: i64) -> Result<LoadedGroup, Error> {
     match composition::resolve_read_target(ctx.env)? {
         ReadTarget::Path(path) => load_path_group(&path, now),
         ReadTarget::Named(name) => load_named_group(ctx.env, &name, now),
@@ -156,7 +156,7 @@ pub(super) fn load_selected(ctx: &Ctx<'_>, now: i64) -> Result<LoadedGroup, Erro
     }
 }
 
-pub(super) fn scan_compat_rooms(
+pub(in crate::app) fn scan_compat_rooms(
     env: &crate::Env,
 ) -> Result<(Vec<CompatEntry>, Vec<Unreadable>), Error> {
     let mut entries = Vec::new();
@@ -218,7 +218,7 @@ fn load_named_group(env: &crate::Env, target: &str, now: i64) -> Result<LoadedGr
     Err(RosterFailure::GroupNotFound(target.to_owned()).into())
 }
 
-pub(super) fn ambiguous(name: &str) -> Error {
+pub(in crate::app) fn ambiguous(name: &str) -> Error {
     Failure::AmbiguousGroupId(format!(
         "ambiguous group identity `{name}`: legacy room `rooms/{name}` conflicts with group in \
          formation.sqlite3"

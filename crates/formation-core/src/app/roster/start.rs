@@ -24,14 +24,14 @@ pub struct DutyPin {
 }
 
 /// A validated plan with its canonical text and digest.
-pub(super) struct Checked {
-    pub(super) expanded: ExpandedPlan,
+pub(in crate::app) struct Checked {
+    pub(in crate::app) expanded: ExpandedPlan,
     canonical: String,
     digest: String,
 }
 
 impl Checked {
-    pub(super) fn from_plan(plan: &PlatoonPlan) -> Result<Self, plan::PlanError> {
+    pub(in crate::app) fn from_plan(plan: &PlatoonPlan) -> Result<Self, plan::PlanError> {
         let expanded = plan::validate_plan(plan)?;
         // Serializing the decoded plan ignores layout, so a replay with other whitespace matches.
         let canonical = serde_json::to_string(plan).unwrap_or_default();
@@ -43,24 +43,28 @@ impl Checked {
         })
     }
 
-    pub(super) fn read(bytes: &[u8]) -> Result<Self, Error> {
+    pub(in crate::app) fn read(bytes: &[u8]) -> Result<Self, Error> {
         let plan = plan::decode_plan(bytes).map_err(super::plan_error)?;
         Self::from_plan(&plan).map_err(super::plan_error)
     }
 
-    pub(super) fn replace_plan(&self, group: &GroupTx<'_>, revision: u64) -> Result<(), Error> {
+    pub(in crate::app) fn replace_plan(
+        &self,
+        group: &GroupTx<'_>,
+        revision: u64,
+    ) -> Result<(), Error> {
         group.replace_plan(&self.digest, &self.canonical, revision)
     }
 
-    pub(super) fn canonical(&self) -> &str {
+    pub(in crate::app) fn canonical(&self) -> &str {
         &self.canonical
     }
 
-    pub(super) fn digest(&self) -> &str {
+    pub(in crate::app) fn digest(&self) -> &str {
         &self.digest
     }
 
-    pub(super) fn colonel(&self) -> &str {
+    pub(in crate::app) fn colonel(&self) -> &str {
         self.expanded
             .seats
             .iter()
@@ -68,7 +72,7 @@ impl Checked {
             .map_or("", |seat| seat.name.as_str())
     }
 
-    pub(super) fn battalion(&self) -> &str {
+    pub(in crate::app) fn battalion(&self) -> &str {
         self.expanded
             .units
             .iter()
@@ -90,7 +94,7 @@ pub(in crate::app) fn start_holds_seat(start: &SeatStart, state: Option<&GroupSe
 
 /// The start label a seat shows and the action it still owes, which is none once it has joined
 /// or retired.
-pub(super) fn start_view(
+pub(in crate::app) fn start_view(
     start: Option<&SeatStart>,
     state: Option<&GroupSeatState>,
     fresh_action: impl FnOnce() -> String,
@@ -114,7 +118,7 @@ pub(super) fn start_view(
 }
 
 /// How a seat that has no session yet is told to join.
-pub(super) fn start_action(
+pub(in crate::app) fn start_action(
     group: &GroupId,
     seat: &str,
     rank: Rank,

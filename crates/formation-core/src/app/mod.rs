@@ -5,6 +5,7 @@
 pub(crate) mod artifact;
 pub mod duty;
 pub mod grant;
+pub mod group;
 pub mod hook;
 pub mod init;
 pub mod mail;
