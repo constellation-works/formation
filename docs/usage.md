@@ -139,8 +139,10 @@ not already command another active unit. The old lieutenant does not
 need to be online or active.
 
 Command moves atomically with the group plan. Watches targeting the
-former lieutenant transfer unless the replacement already has a watch of
-the same name, active child squad commanders are reparented, and group
+former lieutenant transfer to the replacement. If the replacement already
+has a watch of the same name, the handoff refuses with `watch_conflict`
+and commits nothing: remove or rename one of the two same-named watches,
+then retry. Active child squad commanders are reparented, and group
 history records the colonel, timestamp, reason and `unit:old->new`
 transition. Afterwards only the new lieutenant can file and update the
 platoon handover report.
