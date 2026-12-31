@@ -443,14 +443,8 @@ pub(crate) fn init_roots(env: &Env) -> Result<InitRoots, Error> {
     let home = user_home(env)?;
     Ok(InitRoots {
         formation: formation_home(env)?,
-        claude: env
-            .claude_config_dir
-            .clone()
-            .unwrap_or_else(|| home.join(".claude")),
-        codex: env
-            .codex_home
-            .clone()
-            .unwrap_or_else(|| home.join(".codex")),
+        claude: resolve_init_root(env, env.claude_config_dir.as_deref(), home.join(".claude"))?,
+        codex: resolve_init_root(env, env.codex_home.as_deref(), home.join(".codex"))?,
         agents_skills: home.join(".agents").join("skills"),
         gemini: home.join(".gemini"),
     })
@@ -999,6 +993,39 @@ fn expand_path(env: &Env, raw: &str) -> Result<PathBuf, Error> {
         return Err(ComposeError::UnsupportedTilde.into());
     }
     Ok(PathBuf::from(raw))
+}
+
+fn resolve_init_root(
+    env: &Env,
+    configured: Option<&Path>,
+    default: PathBuf,
+) -> Result<PathBuf, Error> {
+    let Some(raw) = configured else {
+        return Ok(default);
+    };
+    if raw.is_absolute() {
+        return Ok(raw.to_path_buf());
+    }
+    let mut resolved = match env.cwd.as_deref() {
+        Some(cwd) => cwd.to_path_buf(),
+        None => std::env::current_dir().map_err(ComposeError::CurrentDir)?,
+    };
+    for component in raw.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                // Canonicalize before popping so a symlink component resolves the way the OS does
+                // and no `..` survives into receipt keys (which `uninstall::local_file` rejects).
+                resolved = formation_store::scaffold::canonical(&resolved)?;
+                resolved.pop();
+            }
+            std::path::Component::Normal(part) => resolved.push(part),
+            std::path::Component::RootDir | std::path::Component::Prefix(_) => {
+                resolved.push(component.as_os_str());
+            }
+        }
+    }
+    Ok(resolved)
 }
 
 fn absolute_record(path: &Path) -> Result<String, Error> {

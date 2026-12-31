@@ -331,6 +331,169 @@ fn init_keeps_files_when_home_is_aliased() {
     assert_eq!(init(&root, &[])["providers"][2]["status"], "installed");
 }
 
+/// Relative `CLAUDE_CONFIG_DIR` and `CODEX_HOME` resolve against the invocation directory so
+/// `init.json` holds clean absolute keys and `uninstall` matches both skills and hooks from
+/// the original relative path or the equivalent absolute path in another directory.
+#[test]
+fn init_and_uninstall_resolve_relative_provider_dirs() {
+    for (provider_name, env_var, rel, confirm_via_absolute, use_link) in [
+        ("claude", "CLAUDE_CONFIG_DIR", ".claude-alt", false, false),
+        ("claude", "CLAUDE_CONFIG_DIR", "./.claude-alt", true, false),
+        (
+            "claude",
+            "CLAUDE_CONFIG_DIR",
+            "../.claude-alt",
+            false,
+            false,
+        ),
+        ("claude", "CLAUDE_CONFIG_DIR", "../.claude-alt", true, false),
+        (
+            "claude",
+            "CLAUDE_CONFIG_DIR",
+            "link/../.claude-alt",
+            true,
+            true,
+        ),
+        ("codex", "CODEX_HOME", ".codex-alt", false, false),
+        ("codex", "CODEX_HOME", "../.codex-alt", true, false),
+    ] {
+        let label = format!("{provider_name} {env_var}={rel} abs={confirm_via_absolute}");
+        let root = TempRoot::new("FORMATION").unwrap();
+        let home = root.home();
+        let work = root.path().join("work");
+        let init_cwd = work.join("sub");
+        let other_cwd = root.path().join("other");
+        for dir in [&init_cwd, &other_cwd] {
+            make_dir(dir, 0o755);
+        }
+        let expected_root = if use_link {
+            let target = root.path().join("real");
+            let nested = target.join("nested");
+            make_dir(&nested, 0o755);
+            std::os::unix::fs::symlink(&nested, init_cwd.join("link")).unwrap();
+            target.join(".claude-alt")
+        } else if rel.starts_with("../") {
+            work.join(rel.trim_start_matches("../"))
+        } else {
+            init_cwd.join(rel.trim_start_matches("./"))
+        };
+        let expected_root = expected_root.canonicalize().ok().unwrap_or(expected_root);
+        let formation = home.join(".formation");
+        let receipt_path = formation.join("init.json");
+
+        let init_output = SpawnedChild::spawn(
+            root.command(env!("CARGO_BIN_EXE_formation"))
+                .current_dir(&init_cwd)
+                .env("HOME", &home)
+                .env("FORMATION_HOME", &formation)
+                .env(env_var, rel)
+                .args(["init", "--provider", provider_name, "--json"]),
+        )
+        .wait_within(Duration::from_secs(10));
+        assert!(init_output.status.success(), "{label}: {init_output:?}");
+
+        let receipt = read_json(&receipt_path);
+        let owned = &receipt["providers"][provider_name];
+        let skill_dir = if provider_name == "claude" {
+            expected_root.join("skills/formation")
+        } else {
+            home.join(".agents/skills/formation")
+        };
+        let hook_path = expected_root.join(if provider_name == "claude" {
+            "settings.json"
+        } else {
+            "hooks.json"
+        });
+        let files_map = owned["files"].as_object().unwrap();
+        assert!(!files_map.is_empty(), "{label}: {receipt}");
+        for key in files_map.keys() {
+            let path = Path::new(key);
+            assert!(path.is_absolute(), "{label}: non-absolute file key {key}");
+            assert!(
+                !path.components().any(|part| matches!(
+                    part,
+                    std::path::Component::ParentDir | std::path::Component::CurDir
+                )),
+                "{label}: unnormalized file key {key}"
+            );
+            assert!(
+                path.starts_with(&skill_dir),
+                "{label}: {key} not under {}",
+                skill_dir.display()
+            );
+        }
+        let hooks_map = owned["hooks"].as_object().unwrap();
+        assert_eq!(hooks_map.len(), 1, "{label}: {receipt}");
+        assert!(
+            hooks_map.contains_key(hook_path.to_str().unwrap()),
+            "{label}: expected hook key {} in {hooks_map:?}",
+            hook_path.display()
+        );
+        let receipt_before = std::fs::read(&receipt_path).unwrap();
+
+        let run_at = |cwd: &Path, value: &Path, extra: &[&str]| -> Value {
+            let output = SpawnedChild::spawn(
+                root.command(env!("CARGO_BIN_EXE_formation"))
+                    .current_dir(cwd)
+                    .env("HOME", &home)
+                    .env("FORMATION_HOME", &formation)
+                    .env(env_var, value)
+                    .args(["uninstall", "--json"])
+                    .args(extra),
+            )
+            .wait_within(Duration::from_secs(10));
+            assert!(output.status.success(), "{label}: {output:?}");
+            serde_json::from_slice(&output.stdout).unwrap()
+        };
+
+        for (cwd, value) in [
+            (init_cwd.as_path(), Path::new(rel)),
+            (other_cwd.as_path(), expected_root.as_path()),
+        ] {
+            let preview = run_at(cwd, value, &[]);
+            assert_eq!(preview["preview"], true, "{label}: {preview}");
+            assert_eq!(preview["changed"], false, "{label}: {preview}");
+            let items = preview["items"].as_array().unwrap();
+            assert!(
+                items.iter().any(|item| item["status"] == "would_remove"),
+                "{label}: {preview}"
+            );
+            assert!(
+                items
+                    .iter()
+                    .any(|item| item["path"] == hook_path.to_str().unwrap()
+                        && item["status"] == "would_update"),
+                "{label}: {preview}"
+            );
+            assert!(
+                items.iter().all(|item| item["status"] != "preserved"),
+                "{label}: {preview}"
+            );
+            assert_eq!(std::fs::read(&receipt_path).unwrap(), receipt_before);
+        }
+
+        let (confirm_cwd, confirm_value) = if confirm_via_absolute {
+            (other_cwd.as_path(), expected_root.as_path())
+        } else {
+            (init_cwd.as_path(), Path::new(rel))
+        };
+        let applied = run_at(confirm_cwd, confirm_value, &["--confirm"]);
+        assert_eq!(applied["preview"], false, "{label}: {applied}");
+        assert_eq!(applied["changed"], true, "{label}: {applied}");
+        assert!(
+            applied["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|item| item["status"] != "preserved"),
+            "{label}: {applied}"
+        );
+        assert!(!skill_dir.exists(), "{label}: {skill_dir:?} still exists");
+        assert_eq!(read_json(&hook_path), json!({"hooks": {}}), "{label}");
+        assert_eq!(read_json(&receipt_path)["providers"], json!({}), "{label}");
+    }
+}
+
 /// A second provider profile shares the receipt but owns its own files.
 #[test]
 fn init_keeps_other_profiles_and_retires_only_active_files() {
