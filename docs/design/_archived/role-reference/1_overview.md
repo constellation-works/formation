@@ -2,7 +2,7 @@
 title: Formation — Role references
 owner: claude
 created_date: 2026-11-27
-updated_date: 2026-12-30
+updated_date: 2026-12-31
 status: Deprecated
 feature: role-reference
 doc_role: overview
@@ -13,7 +13,7 @@ next: Write the operator's house file, retire the second skill copy and verify r
 
 # Formation — Role references
 
-Replaced by `duty.toml`, `rank show` and one short skill file for each rank. See [platoon-command](../../0-formation/2_design.md#duties-from-a-file).
+Replaced by `duty.toml`, `rank show` and one short skill file for each rank. See [platoon-command](../../0-formation/references/released-cli.md#duties-from-a-file).
 
 The operator approved this design on 2026-11-27 ([Decided](2_design.md#decided)). Phase 1 (role files, seat card, record fields and skill check), this repository's part of phase 2 (the house-file step and not-yet-verified list) and phase 3 (record check) are built; the house file and retiring the second copy belong to the operator's repository.
 

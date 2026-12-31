@@ -2,7 +2,7 @@
 title: Formation — Seat folder
 owner: claude
 created_date: 2026-11-27
-updated_date: 2026-12-30
+updated_date: 2026-12-31
 status: Deprecated
 feature: seat-folder
 doc_role: overview
@@ -13,7 +13,7 @@ next: Verify the briefs and run reference use the seat folder for every scratch 
 
 # Formation — Seat folder
 
-Version 2 seats have no folder. See [platoon-command](../../0-formation/2_design.md#one-store-per-formation-home).
+Version 2 seats have no folder. See [platoon-command](../../0-formation/references/released-cli.md#one-store-per-formation-home).
 
 The operator chose the room directory on 2026-11-27 ([Decided](2_design.md#decided)). The draft proposed creating and reporting the folder from `mail join`. The implementation and its corrections are recorded in the design.
 

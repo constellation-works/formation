@@ -2,7 +2,7 @@
 title: Formation — Admiral seat
 owner: claude
 created_date: 2026-11-27
-updated_date: 2026-12-30
+updated_date: 2026-12-31
 status: Deprecated
 feature: admiral-seat
 doc_role: overview
@@ -13,7 +13,7 @@ next: Maintain the terminal caller, admiral seat, mailbox and skill guidance tog
 
 # Formation — Admiral seat
 
-Replaced by the general in [platoon-command](../../0-formation/2_design.md#7-how-a-shift-works).
+Replaced by the general in [platoon-command](../../0-formation/references/released-cli.md#7-how-a-shift-works).
 
 The operator approved this design on 2026-11-27 ([Decided](2_design.md#decided)). The approved [build](2_design.md#build) is complete: the terminal caller, admiral seat, default room, request and grant commands, and skill guidance are shipped.
 
