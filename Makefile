@@ -1,4 +1,4 @@
-.PHONY: help build test goldens fmt fmt-check clippy deny structure standards-check docs-check docs-index feature-board ci-fast ci-lint ci install update-plugins clean cleanup-branches
+.PHONY: help build test goldens fmt fmt-check clippy deny structure standards-check docs-check docs-index feature-board plugin-check ci-fast ci-lint ci install update-plugins clean cleanup-branches
 
 CARGO ?= cargo
 # Every build uses the committed Cargo.lock as is; a stale lock fails instead
@@ -50,6 +50,7 @@ help:
 	@echo "  make standards-check  Vendored standards and shared Rust layout checks (sh docs/standards/check.sh)"
 	@echo "  make feature-board    Regenerate the design feature board"
 	@echo "  make docs-index       Regenerate docs/INDEX.md from document summaries"
+	@echo "  make plugin-check     Validate the Claude plugin (claude plugin validate plugin); needs the claude program, run locally before a release"
 	@echo "  make ci               Everything above; what CI runs"
 	@echo "  make update-plugins   Install Formation and refresh its Claude, Codex, and Antigravity plugins; reports Codex hook trust"
 	@echo "  make cleanup-branches  List every worktree and local branch except the primary and invoking checkouts, main, agent-main and their checked-out branches; CONFIRM=1 saves uncommitted and ignored files, build output excepted, and force-removes them; do not run on a host where an Orbit drain is in progress (DESTRUCTIVE)"
@@ -217,6 +218,16 @@ docs-index:
 
 feature-board:
 	python3 -B scripts/generate-feature-board.py
+
+# The Claude plugin check needs the Claude Code program, so it runs locally
+# before a release and is no CI requirement; without the program it fails.
+plugin-check:
+	@if ! command -v claude >/dev/null 2>&1; then \
+		echo "error: 'claude plugin validate plugin' needs the Claude Code program (claude), which is not on PATH." >&2; \
+		echo "       install Claude Code, then rerun: make plugin-check" >&2; \
+		exit 1; \
+	fi; \
+	claude plugin validate plugin
 
 ci-fast: fmt-check structure standards-check docs-check
 	sh scripts/test-standards-recovery.sh

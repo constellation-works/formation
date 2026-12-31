@@ -4,7 +4,7 @@ summary: Operator procedure for validating, publishing and promoting a Formation
 reader: The Formation release operator
 question: How do I sign, publish and promote a reviewed release?
 created_date: 2026-11-29
-updated_date: 2026-12-30
+updated_date: 2026-12-31
 last_validated: 2026-12-17
 ---
 
@@ -128,7 +128,7 @@ The release workflow signs `formation-checksums.txt` with RSA PKCS#1 v1.5 and SH
    cargo build --locked --release --bin formation
    ```
 
-6. Verify the plugin manifests and terminal output contracts in [terminal output](docs/design/terminal-output/4_decisions.md) (80-column table, stderr behavior, approved fixed-column exceptions, omission notices and complete JSON values). Record any live host check not run.
+6. Verify the plugin manifests and terminal output contracts in [terminal output](docs/design/terminal-output/4_decisions.md) (80-column table, stderr behavior, approved fixed-column exceptions, omission notices and complete JSON values). Run `make plugin-check` on this clean checkout: it runs `claude plugin validate plugin` locally and fails plainly when the `claude` program is missing, so it is a release-preparation step, not a CI requirement. Record any live host check not run.
 7. Complete the [security coverage check](#security-coverage-check) on the exact merged candidate commit `$release` and record the verdict in the private release owner task. Do not hand the commit to the operator for tagging until coverage is complete and no release-blocking finding remains.
 8. Review [CHANGELOG.md](CHANGELOG.md) and compatibility notes with the operator before tagging.
 
