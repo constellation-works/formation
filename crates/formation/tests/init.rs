@@ -214,6 +214,7 @@ fn uninstall_reports_both_a_provider_refusal_and_an_unsaved_receipt() {
     // Claude can be removed, but the next provider's directory has been replaced.
     std::fs::rename(home.join(".agents"), home.join("original")).unwrap();
     std::fs::write(home.join(".agents"), b"keep").unwrap();
+    set_mode(&home.join(".agents"), 0o644);
     let Some(error) = confirm_with_read_only_dir(&root, &formation) else {
         return;
     };
