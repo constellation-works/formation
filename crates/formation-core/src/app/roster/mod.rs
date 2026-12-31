@@ -1,4 +1,4 @@
-//! Roster command dispatch, seat and unit operations and legacy room views.
+//! Roster command dispatch, seat operations and legacy room views.
 
 mod brief;
 pub mod catalog;

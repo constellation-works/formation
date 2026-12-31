@@ -1,4 +1,5 @@
-//! Version 2 repository platoon creation, squad reinforcement and confirmed unit retirement.
+//! Unit definitions and deployed-unit reads, repository platoon creation, squad
+//! reinforcement, confirmed unit retirement, company moves and platoon mode handoffs.
 //!
 //! Structural writes (`unit add platoon|squad` and `unit retire platoon|squad`) require the
 //! colonel's verified session or the general (no agent session), update `formation.sqlite3`
