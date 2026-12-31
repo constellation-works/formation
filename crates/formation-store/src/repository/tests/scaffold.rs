@@ -7,7 +7,7 @@ use crate::repository::scaffold::{
     read_for_replace, read_owned, write,
 };
 #[cfg(unix)]
-use crate::repository::scaffold::{canonical, load_close_fence_config};
+use crate::repository::scaffold::{canonical, load_close_fence_config, resolve_dir, resolve_root};
 
 #[test]
 fn staged_flush_failure_preserves_the_original_and_reports_the_error()
@@ -319,5 +319,68 @@ fn a_close_fence_checker_counts_as_absent_only_under_protected_parents()
     assert_eq!(load()?, None);
     set_mode(&parent, 0o775)?;
     assert!(load().is_err());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "unit test creates fixture directories, symlinks and modes"
+)]
+#[test]
+fn resolve_root_and_dir_refuse_dot_after_missing_file_or_link()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = cw_testkit::TempRoot::new("FORMATION")?;
+    let base = root.path();
+    let phys = canonical(base)?;
+    let existing = base.join("existing");
+    std::fs::create_dir(&existing)?;
+    std::fs::write(base.join("ordinary-file"), b"keep")?;
+    let target = base.join("claude-target");
+    std::fs::create_dir(&target)?;
+    let link = base.join("claude-link");
+    std::os::unix::fs::symlink(&target, &link)?;
+
+    let refused_cases = [
+        (
+            base.join("missing").join(".").join("claude"),
+            "does not exist",
+        ),
+        (base.join("missing").join("."), "does not exist"),
+        (base.join("ordinary-file").join("."), "is not a directory"),
+        (base.join("claude-link").join("."), "is a symbolic link"),
+    ];
+    for (path, fragment) in &refused_cases {
+        for (name, result) in [
+            ("resolve_root", resolve_root(path)),
+            ("resolve_dir", resolve_dir(path)),
+        ] {
+            assert!(
+                result.as_ref().is_err_and(|err| {
+                    err.kind() == Kind::Refused && err.to_string().contains(fragment)
+                }),
+                "{name} {path:?}: {result:?} (want {fragment})"
+            );
+        }
+    }
+
+    // A `.` after an existing directory and a missing suffix still resolve.
+    assert_eq!(
+        resolve_root(&existing.join(".").join("claude"))?,
+        phys.join("existing").join("claude")
+    );
+    assert_eq!(resolve_root(&existing.join("."))?, phys.join("existing"));
+    assert_eq!(
+        resolve_dir(&existing.join(".").join("home"))?,
+        phys.join("existing").join("home")
+    );
+    assert_eq!(resolve_dir(&existing.join("."))?, phys.join("existing"));
+    // Without `.`, a missing suffix and a final link keep their previous meaning.
+    assert_eq!(
+        resolve_root(&base.join("missing").join("claude"))?,
+        phys.join("missing").join("claude")
+    );
+    assert_eq!(resolve_root(&link)?, phys.join("claude-link"));
+    assert_eq!(resolve_dir(&link)?, phys.join("claude-target"));
     Ok(())
 }

@@ -17,6 +17,8 @@
 //!   [`canonical`] and checks protected ancestors and both files for owner and no `0o022` write
 //!   bits before calling [`is_executable`] and [`read`] (refused on non-Unix).
 //!   [`peek`], [`read`] and [`read_for_replace`] make no `0o022` write-bit check.
+//!   [`resolve_root`] and [`resolve_dir`] also make no `0o022` write-bit check; they only resolve
+//!   paths, leaving mode checks to callers such as `init`.
 //! - Symbolic links: [`canonical`], [`is_executable`], [`chmod`], and [`write()`]'s mode-setting
 //!   step (`set_mode`, via `std::fs::set_permissions`) follow links; [`remove_empty_dir`] lists
 //!   through `std::fs::read_dir`. [`inspect`], [`peek`] and [`read`] check `symlink_metadata`
@@ -24,7 +26,11 @@
 //!   that window is followed (requiring write access to the parent directory). [`read_for_replace`]
 //!   (Unix only) and [`read_owned`] on the shared-mode path recheck file identity across open and
 //!   read. [`create_new`], [`create_file`], [`durable_replace`] and [`remove`] do not follow a
-//!   link at the destination.
+//!   link at the destination. [`resolve_root`] follows links for ancestors and `..` traversals via
+//!   `metadata` and [`canonical`] but appends the final component unresolved, preserving
+//!   final-link refusal; [`resolve_dir`] follows a link at the directory itself the same way. Both
+//!   refuse a non-leading `.` after anything but a real directory (`lstat`, never following the
+//!   link), so `.` never dereferences a final symlink root.
 //!
 //! Durable replacement still goes through `cw_fs::write_atomic`; new directories through
 //! `cw_fs::create_private_dir`.
@@ -523,16 +529,20 @@ pub fn canonical(path: &Path) -> Result<PathBuf, Error> {
 
 /// Resolve an absolute provider configuration root to a stable physical path.
 ///
-/// Every `..` (and `.` after a path component) requires an existing traversable directory before
-/// ascending, matching OS traversal instead of accepting regular files or missing directories.
-/// Existing ancestors above the final component are canonicalized and only missing directory names
-/// plus the final component are appended, preserving final-link refusal on the configured root
-/// itself.
+/// Every `..` requires an existing traversable directory before ascending, matching OS traversal
+/// instead of accepting regular files or missing directories. A non-leading `.` segment likewise
+/// requires the preceding component to be an existing real directory: `Path::components()` strips
+/// such segments, so they are read from the raw path and checked with `lstat`
+/// (`symlink_metadata`) without following links, refusing a missing component, a regular file or
+/// a symlink there (so a trailing `.` never dereferences the final component). Existing ancestors
+/// above the final component are canonicalized and only missing directory names plus the final
+/// component are appended, preserving final-link refusal on the configured root itself.
 ///
 /// # Errors
 /// Refused when traversal ascends through a missing path, non-directory, broken link or
-/// non-traversable directory, or when an existing ancestor is not a traversable directory; I/O
-/// when the filesystem cannot be inspected.
+/// non-traversable directory, when a `.` segment follows anything but an existing directory, or
+/// when an existing ancestor is not a traversable directory; I/O when the filesystem cannot be
+/// inspected.
 pub fn resolve_root(path: &Path) -> Result<PathBuf, Error> {
     let current = normalize_traversals(path)?;
     let Some(leaf) = current.file_name().map(OsString::from) else {
@@ -549,39 +559,95 @@ pub fn resolve_root(path: &Path) -> Result<PathBuf, Error> {
 
 /// Resolve an absolute base directory (such as `HOME`) to a stable physical path, resolving a
 /// symlink at the directory itself while validating traversals and appending any missing suffix.
+/// A non-leading `.` segment requires the preceding component to be an existing real directory
+/// (checked by `lstat` on the raw segment; see [`resolve_root`]), refusing a missing component, a
+/// regular file or a symlink there even though a symlink at the directory itself resolves.
 ///
 /// # Errors
 /// Refused when traversal ascends through a missing path, non-directory, broken link or
-/// non-traversable directory, or when an existing ancestor is not a traversable directory; I/O
-/// when the filesystem cannot be inspected.
+/// non-traversable directory, when a `.` segment follows anything but an existing directory, or
+/// when an existing ancestor is not a traversable directory; I/O when the filesystem cannot be
+/// inspected.
 pub fn resolve_dir(path: &Path) -> Result<PathBuf, Error> {
     let current = normalize_traversals(path)?;
     resolve_existing_ancestors(&current)
 }
 
 fn normalize_traversals(path: &Path) -> Result<PathBuf, Error> {
+    // `components()` yields `CurDir` only as a leading relative component and strips every
+    // non-leading `.`, so align the raw segments after any prefix/root with the remaining
+    // components and check each raw `.` against the path built so far.
+    let bytes = path.as_os_str().as_encoded_bytes();
+    let mut leading = 0;
+    for component in path.components() {
+        match component {
+            Component::Prefix(_) | Component::RootDir | Component::CurDir => {
+                leading += component.as_os_str().as_encoded_bytes().len();
+            }
+            Component::ParentDir | Component::Normal(_) => break,
+        }
+    }
+    let mut raw = bytes[leading..]
+        .split(|byte| is_separator(*byte))
+        .filter(|segment| !segment.is_empty())
+        .peekable();
     let mut current = PathBuf::new();
-    let mut has_normal = false;
     for component in path.components() {
         match component {
             Component::Prefix(prefix) => current.push(prefix.as_os_str()),
             Component::RootDir => current.push(Component::RootDir.as_os_str()),
-            Component::CurDir => {
-                if has_normal {
-                    current = traversable_dir(&current)?;
-                }
-            }
+            Component::CurDir => {}
             Component::ParentDir => {
+                check_cur_dirs(&mut raw, &current)?;
+                raw.next();
                 current = traversable_dir(&current)?;
                 current.pop();
             }
             Component::Normal(part) => {
+                check_cur_dirs(&mut raw, &current)?;
+                raw.next();
                 current.push(part);
-                has_normal = true;
             }
         }
     }
+    check_cur_dirs(&mut raw, &current)?;
     Ok(current)
+}
+
+fn check_cur_dirs<'a>(
+    raw: &mut std::iter::Peekable<impl Iterator<Item = &'a [u8]>>,
+    current: &Path,
+) -> Result<(), Error> {
+    while matches!(raw.peek(), Some(segment) if *segment == b".") {
+        raw.next();
+        require_real_dir(current)?;
+    }
+    Ok(())
+}
+
+fn require_real_dir(current: &Path) -> Result<(), Error> {
+    if current.as_os_str().is_empty() {
+        return Ok(());
+    }
+    match std::fs::symlink_metadata(current) {
+        Ok(meta) if meta.is_dir() => Ok(()),
+        Ok(meta) if meta.file_type().is_symlink() => Err(refused(current, "is a symbolic link")),
+        Ok(_) => Err(refused(current, "is not a directory")),
+        Err(source) if source.kind() == io::ErrorKind::NotFound => {
+            Err(refused(current, "does not exist"))
+        }
+        Err(source) if source.kind() == io::ErrorKind::NotADirectory => {
+            Err(refused(current, "is not a directory"))
+        }
+        Err(source) if source.kind() == io::ErrorKind::PermissionDenied => {
+            Err(refused(current, "is not a traversable directory"))
+        }
+        Err(source) => Err(io_error("inspect", current, source)),
+    }
+}
+
+fn is_separator(byte: u8) -> bool {
+    byte == b'/' || (cfg!(windows) && byte == b'\\')
 }
 
 fn resolve_existing_ancestors(dir: &Path) -> Result<PathBuf, Error> {
