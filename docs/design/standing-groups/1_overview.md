@@ -2,7 +2,7 @@
 title: Formation — Standing groups
 owner: codex
 created_date: 2026-12-30
-updated_date: 2026-12-30
+updated_date: 2026-12-31
 status: Draft
 feature: standing-groups
 doc_role: overview
@@ -23,6 +23,19 @@ related_artifacts: []
 [Project](../0-formation/1_overview.md) · [Design](2_design.md) · [Decisions](4_decisions.md)
 
 ## 1. Motivation
+
+Across three shifts, five recurring problems traced back to how Formation
+defined a group. These observations describe the earlier shifts.
+
+| Observation | Cause |
+| --- | --- |
+| At least 31 of 163 grants in the longest shift repeated a standing instruction | A grant ended with its group and the house file could only restrict authority |
+| 18 of 52 seats had no unit, including advisers and reviewers | The fixed unit catalog lacked positions for their work |
+| Two workers were entered as lieutenants and gained default shipping and landing rights their briefs withheld | The rank supplied rights even when chosen only to fit a worker onto the roster |
+| Seats could not read the preceding handoff after a team opened with four of its previous five repositories | Matching required exactly the same repository set |
+| Two projects received the same duties | One machine file supplied duties by rank |
+
+### Illustration
 
 A documentation team wants the same review instructions every morning.
 Its editor may prepare changes every day, but publication might be allowed

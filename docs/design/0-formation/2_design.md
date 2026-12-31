@@ -2,7 +2,7 @@
 title: Formation — Project design
 owner: codex
 created_date: 2026-12-19
-updated_date: 2026-12-30
+updated_date: 2026-12-31
 status: Draft
 feature: 0-formation
 doc_role: design
@@ -21,6 +21,12 @@ related_artifacts: []
 [Overview](1_overview.md) · [Decisions](4_decisions.md) · [Standing groups](../standing-groups/2_design.md)
 
 ## Today
+
+The [released CLI design](references/released-cli.md) covers the current
+commands, host limits, operator identity, [seat rules](references/released-cli.md#rules-every-seat-follows),
+[handoff](references/released-cli.md#seats-and-handoff), close and
+[failure modes](references/released-cli.md#failure-modes).
+The [released overview](references/released-overview.md) includes the original staffing example.
 
 In the released CLI a group is a working session. A colonel runs it,
 a platoon covers one repository and ranks carry default rights. Deployed

@@ -2,7 +2,7 @@
 title: Formation — Project decisions
 owner: codex
 created_date: 2026-12-19
-updated_date: 2026-12-30
+updated_date: 2026-12-31
 status: Draft
 feature: 0-formation
 doc_role: decisions
@@ -158,7 +158,7 @@ at every scope. Freeze the text a group used for historical verification.
 Keep durable files under `groups/<id>/artifacts/`. Store seat identity and
 occupant generation with each artifact. A roster entry needs no filesystem
 location. Workspace scratch remains disposable.
-See [storage and duty contracts](2_design.md#one-store-per-formation-home).
+See [storage and duty contracts](references/released-cli.md#one-store-per-formation-home).
 
 ### Consequences
 
@@ -219,7 +219,7 @@ is an authenticated handoff by the seat's
 own session, the colonel or the general at the observed generation; a joined
 or stale session cannot take an online seat back. Rename online chats to the
 live brief title with one group prefix and record an unavailable rename once
-per occupant. See [records and readers](2_design.md#records-and-readers).
+per occupant. See [records and readers](references/released-cli.md#records-and-readers).
 
 ### Consequences
 

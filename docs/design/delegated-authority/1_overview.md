@@ -2,7 +2,7 @@
 title: Formation — Delegated authority
 owner: claude
 created_date: 2026-11-27
-updated_date: 2026-12-30
+updated_date: 2026-12-31
 status: Accepted
 feature: delegated-authority
 doc_role: overview
@@ -15,7 +15,9 @@ next: Review which standing directions need a confirmed grant and which are rule
 
 Today some ranks carry decision rights by default. Under the unbuilt [standing-groups design](../standing-groups/2_design.md), units would carry no rights of their own. Standing grants would require operator confirmation.
 
-The [original design](2_design.md#decided) introduced authority and request commands, a notice rule and a grants file. Today the house catalog can restrict authority. It cannot confer a positive grant. The [current grant rules](../../usage.md#standing-restrictions-and-house-rules) explain what a catalog can load.
+The operator [approved the original design](2_design.md#decided) on 2026-11-27. Phases 0, 1, 2 and 4 delivered the authority and request commands, the public skill's request rule and the notice rule in the colonel and provider references. Phase 3 delivered the grants file, `formation house load` and the start and close-out steps. The rollout plan called for moving thirteen directions into the grants file, linking it from the house file and verifying it the following shift.
+
+Today the house catalog can restrict authority. It cannot confer a positive grant. The [current grant rules](../../usage.md#standing-restrictions-and-house-rules) explain what a catalog can load.
 
 The notice rule is written as not available on both Claude and Codex: no run has exercised a host notification from a colonel's session, so each provider reference sends the colonel to its next turn's list.
 

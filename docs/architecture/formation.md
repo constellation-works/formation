@@ -4,7 +4,7 @@ summary: CLI argument parsing, command dispatch, host process ports and output r
 reader: a contributor adding or changing a CLI command, subprocess adapter or output renderer
 question: what does the formation binary crate own, how are its modules arranged, and where does execution enter?
 created_date: 2026-12-08
-updated_date: 2026-12-30
+updated_date: 2026-12-31
 ---
 
 # formation
