@@ -123,6 +123,28 @@ join, run `formation unit move --retry --revision 2 --group g-23`
 with the committed revision. The retry queues missing notices once. Check
 mail delivery and acknowledgement separately.
 
+To replace a platoon's lieutenant (for example after retiring the first
+seat or when its program is offline), add and join the replacement
+lieutenant in the same workspace, then hand command over from the bound
+colonel session:
+
+```sh
+formation unit handoff orbit --to orbit-lt-2 --revision 4 --reason "Replace retired lieutenant" --group g-23
+```
+
+Pass `--generation <n>` to fence against a stale occupant. Only the
+bound colonel session may run it; the target must be an active platoon
+and `--to` must be a joined lieutenant of the same workspace who does
+not already command another active unit. The old lieutenant does not
+need to be online or active.
+
+Command moves atomically with the group plan. Watches targeting the
+former lieutenant transfer unless the replacement already has a watch of
+the same name, active child squad commanders are reparented, and group
+history records the colonel, timestamp, reason and `unit:old->new`
+transition. Afterwards only the new lieutenant can file and update the
+platoon handover report.
+
 Open a group from a platoon plan with `formation group add --attempt <key> [--scribe-id <id>] [--title <text>] < plan.json`; [examples/plan.json](../examples/plan.json) is the opening order with four platoons and an architecture major. Pass the group ID Scribe returned with `--scribe-id`; without it Formation allocates a unique local ID. Before anything is written, the plan must validate (one battalion, so one opening colonel) and `duty.toml` must pass one complete read; a missing or invalid file creates no group. One transaction then records the group, its opening attempt, the exact `duty.toml` text and digest, the planned seats and a pending host start for each, which names the `mail join` that completes it. Formation starts no host and creates no `groups/<id>/` directory; the artifact tree appears with the first saved artifact. Repeating the same `--attempt` returns the same group from the pinned snapshot, even after `duty.toml` changes or disappears, while a different plan, title or ID under that attempt (`group_plan_conflict`, `group_identity_conflict`) commits nothing. `formation group check < plan.json` validates the same plan offline and grants no routes.
 
 `formation group apply <group> --revision <n> < plan.json` previews the seats a full plan adds, changes and removes; add `--confirm` to commit them as one revision. New seats inherit the duty snapshot pinned at opening. Both preview and confirmation reject changes to an existing platoon’s mode or parent with `handoff_required`. Use `unit update --mode` or `unit move` to complete the handoff. A plan must keep the battalion and opening colonel and cannot remove or reassign a seat a session has held (`membership_lifecycle`); those changes belong to the roster lifecycle. Both preview and confirmation also refuse with `membership_lifecycle`, naming the seats involved, when removing a seat would strand an active direct report — including an offline seat or a seat managed outside the plan, and an in-plan seat whose reporting line was changed with `roster update` — or when the plan newly assigns an active seat to report to a retired seat. To retry, first reassign each active report to an active parent (a valid reporting change in the plan or `roster update <seat> --reports-to <parent>`) or retire it through the roster lifecycle (`roster retire <seat> --confirm`), choosing an active parent wherever the plan pointed at a retired seat; retired reports do not block removal. `formation group update <group> --revision <n>` takes exactly one of `--title <text>`, `--clear-title`, `--suspend` or `--resume` (`--reason <text>` records why). Suspension keeps every seat binding, claim and history entry and refuses `group apply` with `group_state`, with or without `--confirm`, until the group resumes; a closed group likewise refuses `group apply` with `group_state`. Both refuse a stale `--revision` with `stale_group_revision`, and a legacy group refuses both with `legacy_read_only`. Only the colonel's session, or a caller with no agent session (the general), changes a group (`colonel_required`). A session that holds no active seat (unbound, retired or superseded by a newer join) is not the general and refuses with `unauthorized_session`, checked again inside the write so a session retired or rebound mid-command commits nothing.

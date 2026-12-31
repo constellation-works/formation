@@ -1162,3 +1162,585 @@ fn suspend_checks_retained_closing_duty_bytes() {
     let tampered: Value = serde_json::from_str(&suspend(None, "7", true)).unwrap();
     assert_eq!(tampered["closing_duty_gaps"], json!([gap]));
 }
+
+#[test]
+fn unit_handoff_transfers_command_from_retired_and_offline_lieutenants() {
+    let home = Home::new();
+    home.open("unit-handoff-fixture", PLAN);
+    home.join("0-colonel", OPENING);
+    home.join("orbit-lt", LIEUTENANT);
+    home.join("orbit-sgt-1", "orbit-sgt-session");
+    home.join("formation-lt", "formation-lt-1-session");
+    home.join("formation-sgt-1", "formation-sgt-session");
+    home.join("canon-lt", "canon-lt-session");
+
+    let rev = || home.show("g-23")["revision"].as_u64().unwrap().to_string();
+
+    // --- Case 1: Retired first lieutenant (`orbit-lt`) ---
+    home.ok_as(
+        Some(OPENING),
+        &[
+            "roster",
+            "retire",
+            "orbit-sgt-1",
+            "--confirm",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    home.ok_as(
+        Some(OPENING),
+        &[
+            "roster",
+            "retire",
+            "orbit-lt",
+            "--confirm",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    home.ok_as(
+        Some(OPENING),
+        &[
+            "roster",
+            "add",
+            "orbit-lt-2",
+            "--rank",
+            "lieutenant",
+            "--workspace",
+            "orbit",
+            "--reports-to",
+            "0-colonel",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    home.join("orbit-lt-2", "orbit-lt-2-session");
+
+    // Before command transfer, the replacement lieutenant cannot file the handover.
+    let before = home.run_as(
+        Some("orbit-lt-2-session"),
+        &[
+            "group",
+            "handoff",
+            "g-23",
+            "--unit",
+            "orbit",
+            "--write",
+            "--revision",
+            "0",
+            "--json",
+        ],
+        b"Early attempt",
+    );
+    assert!(!before.status.success(), "{before:?}");
+    let before_err: Value = serde_json::from_slice(&before.stderr).unwrap();
+    assert_eq!(before_err["code"], "group_handoff_refused", "{before_err}");
+    assert!(
+        before_err["error"]
+            .as_str()
+            .unwrap()
+            .contains("this seat does not hold the report's command assignment"),
+        "{before_err}"
+    );
+
+    // Only the bound colonel session may transfer unit command.
+    let current = rev();
+    home.refused_as(
+        None,
+        &[
+            "unit",
+            "handoff",
+            "orbit",
+            "--to",
+            "orbit-lt-2",
+            "--revision",
+            &current,
+            "--reason",
+            "terminal attempt",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+        "colonel_required",
+    );
+    home.refused_as(
+        Some("orbit-lt-2-session"),
+        &[
+            "unit",
+            "handoff",
+            "orbit",
+            "--to",
+            "orbit-lt-2",
+            "--revision",
+            &current,
+            "--reason",
+            "lieutenant attempt",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+        "colonel_required",
+    );
+    home.refused_as(
+        Some(OPENING),
+        &[
+            "unit",
+            "handoff",
+            "orbit",
+            "--to",
+            "orbit-lt-2",
+            "--revision",
+            "999",
+            "--reason",
+            "stale rev",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+        "stale_revision",
+    );
+
+    let orbit_moved = home.ok_as(
+        Some(OPENING),
+        &[
+            "unit",
+            "handoff",
+            "orbit",
+            "--to",
+            "orbit-lt-2",
+            "--revision",
+            &current,
+            "--generation",
+            "1",
+            "--reason",
+            "replace retired lieutenant",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    assert_eq!(orbit_moved["unit"], "orbit", "{orbit_moved}");
+    assert_eq!(orbit_moved["from"], "orbit-lt", "{orbit_moved}");
+    assert_eq!(orbit_moved["to"], "orbit-lt-2", "{orbit_moved}");
+    assert_eq!(orbit_moved["actor"], "0-colonel", "{orbit_moved}");
+    assert_eq!(orbit_moved["generation"], 1, "{orbit_moved}");
+    assert!(orbit_moved["at"].is_string(), "{orbit_moved}");
+    assert_eq!(orbit_moved["watches_transferred"], json!([]));
+    assert_eq!(orbit_moved["reports_reparented"], json!([]));
+
+    let orbit_unit = home.ok_as(
+        Some(OPENING),
+        &["unit", "show", "orbit", "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(orbit_unit["commander"], "orbit-lt-2", "{orbit_unit}");
+
+    // New lieutenant files revision 1 and updates to revision 2; old session cannot.
+    let filed = write_report(&home, "orbit", "orbit-lt-2-session", "0", None);
+    assert_eq!(filed["drafts"][0]["revision"], 1, "{filed}");
+    assert_eq!(
+        filed["drafts"][0]["author"]["seat"], "orbit-lt-2",
+        "{filed}"
+    );
+    let updated = write_report(&home, "orbit", "orbit-lt-2-session", "1", None);
+    assert_eq!(updated["drafts"][0]["revision"], 2, "{updated}");
+    home.refused_as(
+        Some(LIEUTENANT),
+        &[
+            "group",
+            "handoff",
+            "g-23",
+            "--unit",
+            "orbit",
+            "--write",
+            "--revision",
+            "2",
+            "--json",
+        ],
+        b"Retired lieutenant attempt",
+        "group_handoff_refused",
+    );
+
+    // --- Case 2: Active-but-offline first lieutenant (`formation-lt`) with watch and squad ---
+    let add_watch = home.run_as(
+        Some("formation-lt-1-session"),
+        &[
+            "watch", "add", "ci", "--every", "60", "--group", "g-23", "--", "true",
+        ],
+        b"",
+    );
+    assert!(add_watch.status.success(), "{add_watch:?}");
+    // Age `formation-lt`'s presence timestamp so status reports it active but offline.
+    let store = HomeStore::open(&home.path()).unwrap();
+    let gid = GroupId::try_new("g-23").unwrap();
+    store
+        .write_group(&gid, |tx| {
+            assert!(tx.seats().touch("formation-lt", 1)?);
+            Ok(())
+        })
+        .unwrap();
+    let status_before = home.ok_as(Some(OPENING), &["status", "--group", "g-23", "--json"], b"");
+    let formation_status = status_before["platoons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|platoon| platoon["id"] == "formation")
+        .unwrap();
+    let old_lt_status = formation_status["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|seat| seat["seat"] == "formation-lt")
+        .unwrap();
+    assert_eq!(old_lt_status["pickup"], "offline", "{old_lt_status}");
+
+    home.ok_as(
+        Some(OPENING),
+        &[
+            "roster",
+            "add",
+            "formation-lt-2",
+            "--rank",
+            "lieutenant",
+            "--workspace",
+            "formation",
+            "--reports-to",
+            "0-colonel",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    home.ok_as(
+        Some(OPENING),
+        &[
+            "roster",
+            "add",
+            "formation-lt-3",
+            "--rank",
+            "lieutenant",
+            "--workspace",
+            "formation",
+            "--reports-to",
+            "0-colonel",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    home.join("formation-lt-2", "formation-lt-2-session");
+
+    // Validation refusals before transferring `formation`.
+    let current = rev();
+    for (args, code) in [
+        (
+            vec!["unit", "handoff", "formation", "--to", "formation-lt"],
+            "same_commander",
+        ),
+        (
+            vec!["unit", "handoff", "formation", "--to", "formation-sgt-1"],
+            "invalid_receiver",
+        ),
+        (
+            vec!["unit", "handoff", "formation", "--to", "canon-lt"],
+            "workspace_mismatch",
+        ),
+        (
+            vec!["unit", "handoff", "formation", "--to", "formation-lt-3"],
+            "receiver_required",
+        ),
+        (
+            vec!["unit", "handoff", "formation", "--to", "orbit-lt"],
+            "workspace_mismatch",
+        ),
+        (
+            vec![
+                "unit",
+                "handoff",
+                "formation-squad-1",
+                "--to",
+                "formation-lt-2",
+            ],
+            "unit_kind_mismatch",
+        ),
+        (
+            vec!["unit", "handoff", "orbit", "--to", "orbit-lt"],
+            "seat_retired",
+        ),
+    ] {
+        let mut full = args;
+        full.extend([
+            "--revision",
+            &current,
+            "--reason",
+            "negative check",
+            "--group",
+            "g-23",
+            "--json",
+        ]);
+        home.refused_as(Some(OPENING), &full, b"", code);
+    }
+    home.refused_as(
+        Some(OPENING),
+        &[
+            "unit",
+            "handoff",
+            "formation",
+            "--to",
+            "formation-lt-2",
+            "--revision",
+            &current,
+            "--generation",
+            "99",
+            "--reason",
+            "stale generation",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+        "stale_seat_generation",
+    );
+
+    // Busy commander refusal: give `formation-lt-2` the `canon` workspace too, then try moving
+    // `canon` onto `orbit-lt-2` after giving `orbit-lt-2` `canon` workspace.
+    home.ok_as(
+        Some(OPENING),
+        &[
+            "roster",
+            "update",
+            "orbit-lt-2",
+            "--workspace",
+            "orbit",
+            "--workspace",
+            "canon",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    let current = rev();
+    home.refused_as(
+        Some(OPENING),
+        &[
+            "unit",
+            "handoff",
+            "canon",
+            "--to",
+            "orbit-lt-2",
+            "--revision",
+            &current,
+            "--reason",
+            "already commands orbit",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+        "commander_busy",
+    );
+
+    // Watch collision refusal leaves command on `formation-lt`.
+    let colliding_watch = home.run_as(
+        Some("formation-lt-2-session"),
+        &[
+            "watch", "add", "ci", "--every", "60", "--group", "g-23", "--", "true",
+        ],
+        b"",
+    );
+    assert!(colliding_watch.status.success(), "{colliding_watch:?}");
+    let current = rev();
+    home.refused_as(
+        Some(OPENING),
+        &[
+            "unit",
+            "handoff",
+            "formation",
+            "--to",
+            "formation-lt-2",
+            "--revision",
+            &current,
+            "--reason",
+            "collision check",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+        "watch_conflict",
+    );
+    let remove_watch = home.run_as(
+        Some("formation-lt-2-session"),
+        &["watch", "remove", "ci", "--group", "g-23"],
+        b"",
+    );
+    assert!(remove_watch.status.success(), "{remove_watch:?}");
+
+    // Transfer `formation` in human output mode and verify watch + squad reparenting.
+    let current = rev();
+    let human = home.run_as(
+        Some(OPENING),
+        &[
+            "unit",
+            "handoff",
+            "formation",
+            "--to",
+            "formation-lt-2",
+            "--revision",
+            &current,
+            "--reason",
+            "replace offline lieutenant",
+            "--group",
+            "g-23",
+        ],
+        b"",
+    );
+    assert!(human.status.success(), "{human:?}");
+    let human_stdout = String::from_utf8(human.stdout).unwrap();
+    assert!(
+        human_stdout.contains("command       formation-lt -> formation-lt-2"),
+        "{human_stdout}"
+    );
+    assert!(human_stdout.contains("watches       ci"), "{human_stdout}");
+    assert!(
+        human_stdout.contains("reparented    formation-sgt-1"),
+        "{human_stdout}"
+    );
+
+    let watches = home.ok_as(
+        Some(OPENING),
+        &["watch", "list", "--group", "g-23", "--json"],
+        b"",
+    );
+    let ci_watch = watches["watches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|watch| watch["name"] == "ci")
+        .unwrap();
+    assert_eq!(ci_watch["to"], "formation-lt-2", "{ci_watch}");
+
+    let sgt = home.ok_as(
+        Some(OPENING),
+        &[
+            "roster",
+            "show",
+            "formation-sgt-1",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    assert_eq!(sgt["reports_to"], "formation-lt-2", "{sgt}");
+
+    // New lieutenant files and updates handover; active-but-offline first lieutenant cannot.
+    let filed = write_report(&home, "formation", "formation-lt-2-session", "0", None);
+    assert_eq!(filed["drafts"][0]["revision"], 1, "{filed}");
+    let updated = write_report(&home, "formation", "formation-lt-2-session", "1", None);
+    assert_eq!(updated["drafts"][0]["revision"], 2, "{updated}");
+    let old_refused = home.run_as(
+        Some("formation-lt-1-session"),
+        &[
+            "group",
+            "handoff",
+            "g-23",
+            "--unit",
+            "formation",
+            "--write",
+            "--revision",
+            "2",
+            "--json",
+        ],
+        b"Old active lieutenant attempt",
+    );
+    assert!(!old_refused.status.success(), "{old_refused:?}");
+    let old_err: Value = serde_json::from_slice(&old_refused.stderr).unwrap();
+    assert_eq!(old_err["code"], "group_handoff_refused", "{old_err}");
+    assert!(
+        old_err["error"]
+            .as_str()
+            .unwrap()
+            .contains("this seat does not hold the report's command assignment"),
+        "{old_err}"
+    );
+
+    // Former offline lieutenant can now retire cleanly because its watch and report moved.
+    home.ok_as(
+        Some(OPENING),
+        &[
+            "roster",
+            "retire",
+            "formation-lt",
+            "--confirm",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+
+    // History records who held each unit and when (both store history and `status --json`).
+    let history = store
+        .read()
+        .unwrap()
+        .group(&gid)
+        .unwrap()
+        .history()
+        .unwrap();
+    for (unit, transition, reason) in [
+        (
+            "orbit",
+            "orbit:orbit-lt->orbit-lt-2",
+            "replace retired lieutenant",
+        ),
+        (
+            "formation",
+            "formation:formation-lt->formation-lt-2",
+            "replace offline lieutenant",
+        ),
+    ] {
+        let entry = history
+            .iter()
+            .find(|change| change.affected_ids.iter().any(|id| id == transition))
+            .unwrap_or_else(|| panic!("missing history entry for {transition}: {history:?}"));
+        assert_eq!(entry.actor.as_deref(), Some("0-colonel"));
+        assert!(entry.at > 0);
+        assert_eq!(entry.reason, reason);
+        assert!(entry.affected_ids.contains(&unit.to_owned()));
+    }
+
+    let status_after = home.ok_as(Some(OPENING), &["status", "--group", "g-23", "--json"], b"");
+    let changes = status_after["changes"].as_array().unwrap();
+    for transition in [
+        "orbit:orbit-lt->orbit-lt-2",
+        "formation:formation-lt->formation-lt-2",
+    ] {
+        let change = changes
+            .iter()
+            .find(|entry| {
+                entry["affected"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|id| id == transition)
+            })
+            .unwrap_or_else(|| panic!("missing status change for {transition}: {changes:?}"));
+        assert_eq!(change["actor"], "0-colonel", "{change}");
+        assert!(change["at"].as_i64().unwrap() > 0, "{change}");
+    }
+}

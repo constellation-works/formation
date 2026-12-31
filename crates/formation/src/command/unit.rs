@@ -4,8 +4,8 @@ use clap::{Args, Subcommand, ValueEnum};
 use formation_core::Env;
 use formation_core::app::roster::catalog;
 use formation_core::app::unit::{
-    self, AddUnitRequest, Command, CompanyAction, CompanyRequest, ModeRequest, PlatoonMode,
-    PrivateHelperSpec, RetireUnitRequest, UnitManageKind,
+    self, AddUnitRequest, Command, CommandHandoffRequest, CompanyAction, CompanyRequest,
+    ModeRequest, PlatoonMode, PrivateHelperSpec, RetireUnitRequest, UnitManageKind,
 };
 use std::process::ExitCode;
 
@@ -24,6 +24,8 @@ enum Action {
     Add(Box<Add>),
     /// Move a platoon or retry notices for a committed revision as colonel.
     Move(Move),
+    /// Hand command of a deployed platoon to another joined lieutenant as colonel.
+    Handoff(Handoff),
     /// Request, inspect or accept a platoon mode handoff.
     Update(Update),
     /// List unit kind definitions offline.
@@ -41,6 +43,27 @@ enum UnitKindArg {
     Company,
     Platoon,
     Squad,
+}
+
+#[derive(Args)]
+struct Handoff {
+    /// Deployed platoon whose command is moving.
+    unit: String,
+    /// Joined replacement lieutenant in the same workspace.
+    #[arg(long)]
+    to: String,
+    /// Expected current group revision.
+    #[arg(long)]
+    revision: u64,
+    /// Expected occupant generation of the replacement seat.
+    #[arg(long)]
+    generation: Option<u64>,
+    /// Explanation recorded in group history.
+    #[arg(long)]
+    reason: String,
+    /// Print a JSON document.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Args)]
@@ -285,6 +308,7 @@ pub(crate) fn run(env: &Env, global: &GlobalOptions, args: Unit) -> ExitCode {
     match args.action {
         Action::Update(args) => run_update(env, global, args),
         Action::Move(args) => run_move(env, global, args),
+        Action::Handoff(args) => run_handoff(env, global, args),
         Action::Add(args) => run_add(env, global, *args),
         Action::Kinds(args) => {
             let mode = output::resolve_mode(args.json);
@@ -530,6 +554,24 @@ fn parse_privates(raw: &[String]) -> Result<Vec<PrivateHelperSpec>, String> {
         });
     }
     Ok(specs)
+}
+
+fn run_handoff(env: &Env, global: &GlobalOptions, args: Handoff) -> ExitCode {
+    let mode = output::resolve_mode(args.json);
+    let env = match contract::scope_env(env.clone(), global, None, mode) {
+        Ok(env) => env,
+        Err(code) => return code,
+    };
+    let request = CommandHandoffRequest {
+        unit: args.unit,
+        to: args.to,
+        revision: args.revision,
+        generation: args.generation,
+        reason: Some(args.reason),
+    };
+    unit::exec(&env, Command::HandoffUnit(request), |result| {
+        output::unit_result(result, mode)
+    })
 }
 
 fn run_move(env: &Env, global: &GlobalOptions, args: Move) -> ExitCode {

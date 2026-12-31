@@ -44,7 +44,7 @@ pub(crate) const NOUNS: &[(&str, &[&str])] = &[
     (
         "unit",
         &[
-            "list", "show", "kinds", "add", "update", "move", "retire", "help",
+            "list", "show", "kinds", "add", "update", "move", "handoff", "retire", "help",
         ],
     ),
     (
@@ -122,6 +122,7 @@ const GROUP_HELP: &[(&[&str], Option<&str>)] = &[
     ),
     (&["unit", "kinds"], Some(REFUSED)),
     (&["unit", "move"], Some(SEATED)),
+    (&["unit", "handoff"], Some(SEATED)),
     (&["duty", "report"], Some(SEATED)),
     (&["duty", "verify"], Some(SEATED)),
     (&["duty", "block"], Some(SEATED)),

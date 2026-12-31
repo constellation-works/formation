@@ -1,0 +1,15 @@
+Hand command of a deployed platoon to another joined lieutenant as colonel
+
+Usage: formation unit handoff [OPTIONS] --to <TO> --revision <REVISION> --reason <REASON> <UNIT>
+
+Arguments:
+  <UNIT>  Deployed platoon whose command is moving
+
+Options:
+      --to <TO>                  Joined replacement lieutenant in the same workspace
+      --revision <REVISION>      Expected current group revision
+      --generation <GENERATION>  Expected occupant generation of the replacement seat
+      --reason <REASON>          Explanation recorded in group history
+      --json                     Print a JSON document
+      --group <NAME|PATH>        Group [default: $FORMATION_GROUP or session's]
+  -h, --help                     Print help

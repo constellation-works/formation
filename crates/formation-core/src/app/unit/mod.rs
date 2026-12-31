@@ -70,6 +70,8 @@ pub(in crate::app) const STRUCTURAL_RULE: &str = "only the colonel or the genera
 pub enum Command {
     /// Move platoons under a prepared commander.
     Company(CompanyRequest),
+    /// Hand command of an active platoon to another joined lieutenant.
+    HandoffUnit(CommandHandoffRequest),
     /// List platoon-command unit definitions from the shared catalog.
     ListUnits,
     /// Show one platoon-command unit definition by reserved unit kind name.
@@ -90,6 +92,8 @@ pub enum Command {
 pub enum Outcome {
     /// Committed command tree revision.
     Company(CompanyChange),
+    /// Committed platoon command handoff.
+    UnitHandedOff(Box<CommandHandoff>),
     /// Every unit kind definition from echelon 5 to echelon 1.
     Units(&'static [UnitDefinition]),
     /// One unit kind definition.
@@ -131,6 +135,8 @@ impl App for Unit {
             Command::ShowDeployedUnit(name) => deployed::show_deployed_unit(ctx, &name)
                 .map(|unit| Outcome::DeployedUnit(Box::new(unit))),
             Command::Company(request) => company::change(ctx, request).map(Outcome::Company),
+            Command::HandoffUnit(request) => handoff_command(ctx, request)
+                .map(|handoff| Outcome::UnitHandedOff(Box::new(handoff))),
             Command::UpdateUnit(request) => {
                 mode::update(ctx, request).map(|state| Outcome::UnitUpdated(Box::new(state)))
             }
@@ -426,6 +432,47 @@ pub struct UnitRetirement {
     pub grants_authority: bool,
     /// Retiring a unit grants no routes (always `false`).
     pub grants_routes: bool,
+}
+
+/// Request to transfer command of an active deployed platoon to another joined lieutenant.
+pub struct CommandHandoffRequest {
+    /// Deployed platoon unit identifier.
+    pub unit: String,
+    /// Joined replacement lieutenant seat identifier in the same workspace.
+    pub to: String,
+    /// Expected current group revision.
+    pub revision: u64,
+    /// Optional expected occupant generation of the replacement seat.
+    pub generation: Option<u64>,
+    /// Explanation recorded in group history.
+    pub reason: Option<String>,
+}
+
+/// Receipt of a committed platoon command handoff.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CommandHandoff {
+    /// Owning group identifier.
+    pub group: String,
+    /// Committed group revision.
+    pub revision: u64,
+    /// Deployed platoon identifier.
+    pub unit: String,
+    /// Former commander seat identifier.
+    pub from: String,
+    /// New commander seat identifier.
+    pub to: String,
+    /// New commander occupant generation.
+    pub generation: u64,
+    /// Colonel seat credited with the transfer.
+    pub actor: String,
+    /// Transfer timestamp (RFC 3339).
+    pub at: String,
+    /// Redacted explanation recorded in group history.
+    pub reason: String,
+    /// Watches moved from the former commander to the replacement.
+    pub watches_transferred: Vec<String>,
+    /// Active child squad commander seats reparented to the replacement.
+    pub reports_reparented: Vec<String>,
 }
 
 /// The validated flags of `unit add platoon`.
@@ -2221,6 +2268,262 @@ fn validate_required_text(
         .into());
     }
     Ok(trimmed.to_owned())
+}
+
+fn handoff_command(ctx: &Ctx<'_>, request: CommandHandoffRequest) -> Result<CommandHandoff, Error> {
+    validate_unit_id(&request.unit, UNIT_ID_RESERVED)?;
+    validate_seat_id(&request.to, SEAT_ID_EXAMPLE)?;
+    let reason = validate_required_text(request.reason.as_deref(), "reason", "missing_reason")?;
+    let reason = crate::app::redact::persisted(ctx.env, &reason);
+
+    let (store, group_id) = composition::resolve_home_group(ctx.env, HOME_GROUP)?;
+    let session = composition::known_session(ctx.env)?.ok_or_else(|| {
+        Failure::Refused(
+            "colonel_required",
+            "use the bound colonel session".to_owned(),
+        )
+    })?;
+    let now = (ctx.clock)();
+    let at = now.unix_timestamp();
+    let start = Instant::now();
+
+    store.write(|tx| {
+        let record = tx
+            .groups()
+            .get(&group_id)?
+            .ok_or_else(|| Failure::GroupNotFound(group_id.to_string()))?;
+        check_assignable(&record, AssignableKind::Unit)?;
+        let group = tx.group(&group_id)?;
+        let roster = group.roster().seats()?;
+        let actor = authorize_structural(
+            Some(&session),
+            |sess| tx.session_route(sess),
+            &group_id,
+            &roster,
+            "only the colonel transfers unit command",
+        )?;
+        if record.revision != request.revision {
+            return Err(Failure::Refused(
+                "stale_revision",
+                format!(
+                    "stale group revision: expected {}, found {}; read the group again and retry",
+                    request.revision, record.revision
+                ),
+            )
+            .into());
+        }
+        seed_units_from_plan_tx(&group, at)?;
+        let units = group.units()?;
+        let target = find_unit(&units, &request.unit, group_id.as_str())?.clone();
+        check_unit_kind(&target, UnitManageKind::Platoon)?;
+        if target.retired_at.is_some() {
+            return Err(Failure::Refused(
+                "unit_retired",
+                format!(
+                    "unit `{}` is already retired in group `{group_id}`",
+                    target.unit_id
+                ),
+            )
+            .into());
+        }
+        mode::guard_pending(&group, &target.unit_id)?;
+        let old_commander = target.commander_seat.clone().ok_or_else(|| {
+            Failure::Refused(
+                "missing_commander",
+                format!("platoon `{}` has no commander seat", target.unit_id),
+            )
+        })?;
+        if request.to == old_commander {
+            return Err(Failure::Refused(
+                "same_commander",
+                format!(
+                    "seat `{}` already commands platoon `{}`",
+                    request.to, target.unit_id
+                ),
+            )
+            .into());
+        }
+        let to_seat = roster
+            .iter()
+            .find(|seat| seat.name == request.to)
+            .ok_or_else(|| {
+                Failure::Refused(
+                    "seat_not_found",
+                    format!("seat `{}` does not exist in group `{group_id}`", request.to),
+                )
+            })?;
+        if to_seat.role != Rank::Lieutenant.as_str() {
+            return Err(Failure::Refused(
+                "invalid_receiver",
+                format!(
+                    "seat `{}` has rank `{}`, expected `lieutenant`",
+                    request.to, to_seat.role
+                ),
+            )
+            .into());
+        }
+        let unit_workspace = target.repo.as_deref().unwrap_or(target.unit_id.as_str());
+        if !to_seat
+            .assigned_workspaces()
+            .iter()
+            .any(|ws| ws == unit_workspace)
+        {
+            return Err(Failure::Refused(
+                "workspace_mismatch",
+                format!(
+                    "seat `{}` is not assigned to workspace `{unit_workspace}`",
+                    request.to
+                ),
+            )
+            .into());
+        }
+        let to_state = group.seats().get(&request.to)?.ok_or_else(|| {
+            Failure::Refused(
+                "receiver_required",
+                format!("seat `{}` has not joined group `{group_id}`", request.to),
+            )
+        })?;
+        if to_state.retired_at.is_some() {
+            return Err(Failure::Refused(
+                "seat_retired",
+                format!("seat `{}` is retired in group `{group_id}`", request.to),
+            )
+            .into());
+        }
+        if let Some(expected) = request.generation
+            && to_state.generation != expected
+        {
+            return Err(Failure::Refused(
+                "stale_seat_generation",
+                format!(
+                    "seat `{}` is at generation {}, not {expected}",
+                    request.to, to_state.generation
+                ),
+            )
+            .into());
+        }
+        let Some(to_session) = to_state.session_id.as_ref() else {
+            return Err(Failure::Refused(
+                "receiver_required",
+                format!("seat `{}` is not bound to an active session", request.to),
+            )
+            .into());
+        };
+        if !group
+            .seats()
+            .verify_session_route(&request.to, to_state.generation, to_session)?
+        {
+            return Err(Failure::Refused(
+                "receiver_required",
+                format!("seat `{}` has no active session route", request.to),
+            )
+            .into());
+        }
+        if let Some(other) = units.iter().find(|unit| {
+            unit.retired_at.is_none()
+                && unit.unit_id != target.unit_id
+                && unit.commander_seat.as_deref() == Some(request.to.as_str())
+        }) {
+            return Err(Failure::Refused(
+                "commander_busy",
+                format!(
+                    "seat `{}` already commands active unit `{}`",
+                    request.to, other.unit_id
+                ),
+            )
+            .into());
+        }
+        let watches = group.watch().list()?;
+        let watches_transferred: Vec<String> = watches
+            .iter()
+            .filter(|watch| watch.recipient == old_commander)
+            .map(|watch| watch.name.clone())
+            .collect();
+        for name in &watches_transferred {
+            if watches
+                .iter()
+                .any(|watch| watch.recipient == request.to && watch.name == *name)
+            {
+                return Err(Failure::Refused(
+                    "watch_conflict",
+                    format!(
+                        "seat `{}` already has a watch named `{name}`; remove or rename one \
+                         before transferring command",
+                        request.to
+                    ),
+                )
+                .into());
+            }
+        }
+        let old_retired = group
+            .seats()
+            .get(&old_commander)?
+            .is_some_and(|state| state.retired_at.is_some());
+        let affected = [
+            target.unit_id.clone(),
+            format!("{}:{old_commander}->{}", target.unit_id, request.to),
+        ];
+        let updated = tx.groups().update(
+            &group_id,
+            &GroupUpdate {
+                expected_revision: request.revision,
+                kind: GroupChangeKind::Update,
+                title: None,
+                actor: Some(&actor),
+                reason: &reason,
+                at,
+                affected_ids: &affected,
+                evidence_refs: &[],
+            },
+        )?;
+        let group = tx.group(&group_id)?;
+        let reports_reparented =
+            group.transfer_platoon_command(&target.unit_id, &old_commander, &request.to)?;
+        group
+            .roster()
+            .set_unit(&request.to, Some(&target.unit_id))?;
+        if !old_retired && roster.iter().any(|seat| seat.name == old_commander) {
+            group.roster().set_unit(&old_commander, None)?;
+        }
+        for name in &watches_transferred {
+            group.watch().transfer(&old_commander, &request.to, name)?;
+        }
+        if let Some(mut plan) = decode_unit_plan_tx(&group)?
+            && let Some(entry) = plan
+                .units
+                .iter_mut()
+                .find(|unit| unit.id == target.unit_id && unit.kind == UnitKind::Platoon)
+        {
+            entry.seat = Some(request.to.clone());
+            commit_plan_tx(&group, &plan, updated.revision)?;
+        }
+        group.roster().stamp(at, Some(&actor))?;
+        runtime::record_group_transaction(
+            ctx,
+            &group,
+            runtime::AuditAction::new("unit handoff", [("reason", AuditInput::Redacted)]),
+            runtime::AuditCaller {
+                seat: &actor,
+                terminal: false,
+            },
+            &target.unit_id,
+            now,
+            start,
+        )?;
+        Ok(CommandHandoff {
+            group: group_id.to_string(),
+            revision: updated.revision,
+            unit: target.unit_id,
+            from: old_commander,
+            to: request.to,
+            generation: to_state.generation,
+            actor,
+            at: rfc3339(at).unwrap_or_default(),
+            reason,
+            watches_transferred,
+            reports_reparented,
+        })
+    })
 }
 
 fn normalize_scopes(raw_scopes: &[String]) -> Result<Vec<String>, Error> {
