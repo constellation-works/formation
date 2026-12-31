@@ -7,7 +7,7 @@ status: Draft
 feature: standing-groups
 doc_role: overview
 stage: designing
-next: Review the confirmation trial plan before authorizing any implementation.
+next: Complete the remaining confirmation trial cases (app terminal panel, SSH, long lists, Linux, screen-control session) before authorizing implementation.
 type: design
 summary: What a team keeps across shifts, what ends at close and why a unit needs explicit grants.
 tags: [standing-groups]
@@ -18,7 +18,7 @@ related_artifacts: []
 
 # Formation — Standing groups
 
-> This design is unbuilt. The confirmation window and operating system check remain untried. [Current behavior](../0-formation/2_design.md#today)
+> This design is unbuilt. An [initial macOS trial](2_design.md#macos-trial-december-2026) passed for the window and password check; app terminal panel, SSH, long lists, Linux and a session with screen control remain untried. [Current behavior](../0-formation/2_design.md#today)
 
 [Project](../0-formation/1_overview.md) · [Design](2_design.md) · [Decisions](4_decisions.md)
 
@@ -66,7 +66,9 @@ another repository has left the group.
 
 1. [Confirm the complete list](4_decisions.md#a-standing-grant-needs-the-operators-presence)
    once in a Formation window with an operating system password or fingerprint
-   check. Implementation depends on a successful trial.
+   check. An [initial macOS trial](2_design.md#macos-trial-december-2026) passed
+   for the window and password check; remaining cases and Linux stay open before
+   implementation.
 2. [Require explicit grants](4_decisions.md#no-unit-carries-a-right)
    for shipped and custom units alike.
 3. [Keep deployment facts on the commander's seat](4_decisions.md#a-seat-carries-its-unit).

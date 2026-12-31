@@ -2,7 +2,7 @@
 title: Formation — Standing groups design
 owner: codex
 created_date: 2026-12-30
-updated_date: 2026-12-30
+updated_date: 2026-12-31
 status: Draft
 feature: standing-groups
 doc_role: design
@@ -16,7 +16,7 @@ related_artifacts: []
 
 # Formation — Standing groups design
 
-> This design is unbuilt. The confirmation window and operating system check remain untried. [Current behavior](../0-formation/2_design.md#today)
+> This design is unbuilt. An [initial macOS trial](#macos-trial-december-2026) passed for the window and password check; app terminal panel, SSH, long lists, Linux and a session with screen control remain untried. [Current behavior](../0-formation/2_design.md#today)
 
 [Overview](1_overview.md) · [Decisions](4_decisions.md) · [Project design](../0-formation/2_design.md)
 
@@ -228,8 +228,28 @@ no approvals.
 
 Cancellation, timeout, failed verification or a missing window or system
 check leaves nothing confirmed by the attempt. Use day grants when a host
-cannot support the mechanism. The proposed Linux check uses polkit.
-Neither platform has passed a trial.
+cannot support the mechanism. The proposed Linux check uses polkit and
+remains untried.
+
+#### macOS trial, December 2026
+
+On 2026-12-31 the operator ran a disposable standalone macOS trial outside
+Formation. No shipped code was added and no grants were written.
+
+- **Launch checks:** 8 simulated launch cases passed, and a chat probe
+  invocation was refused without opening a window.
+- **Operator runs on macOS:** pressing Return cancelled before
+  authentication; cancelling the system prompt returned `NO`; entering the
+  operator's password returned `YES`; an unrecognized terminal was refused
+  without opening a window.
+- **Result:** passed for the confirmation window and system password check
+  on macOS.
+- **Not tested:** an app terminal panel by hand, SSH, long grant lists,
+  Linux (polkit) and a session with screen control.
+- **Follow-ups for a real build:** render a scrollable full list, support
+  additional terminal apps, report timeouts distinctly, note that click
+  origin is not authenticated by a session marker or button, and do not
+  treat Apple Watch-only authentication as password or Touch ID verification.
 
 For operator-only actions, treat an app terminal marked as session-owned
 as that session. This helps prevent accidental use. A missing marker cannot
@@ -416,8 +436,10 @@ behavior through step 14 and review each step separately.
 6. Validate both files and resolve texts with provenance.
 7. Open from a stored group definition and show changes.
 8. Connect the prior handoff, roster and unanswered questions. Review access.
-9. Trial the full window and system check on macOS and Linux from a chat,
-   an app terminal, SSH and a plain terminal. Record the results. If the trial
+9. Complete the remaining trial cases for the full window and system check
+   on macOS and Linux (app terminal panel by hand, SSH, long lists, Linux
+   and a session with screen control; the initial macOS window and password
+   check passed on 2026-12-31). Record the results. If any required case
    falls short, return the decision to the operator before proceeding.
 10. Implement statements, digests and confirmation with security review.
 11. Review the grant comparison and protection against self-grants.
@@ -463,8 +485,13 @@ instructions reach future shifts even when no grant changes. A replacement
 can also hide improvements to an earlier shipped text.
 
 A team without confirmed grants must send more decisions to the operator.
-The trial must establish where confirmation is viable. Preservation of unusual
-TOML formatting and compatibility with existing scripts still need testing.
+While the initial macOS window and password check passed, the remaining
+trial cases (app terminal panel, SSH, long lists, Linux and a session with
+screen control) must still establish where confirmation is viable. Click
+origin is not authenticated by a session marker or button, and Apple
+Watch-only authentication cannot establish password or Touch ID
+verification. Preservation of unusual TOML formatting and compatibility
+with existing scripts still need testing.
 
 ## Task References
 
