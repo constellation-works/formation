@@ -44,6 +44,8 @@ Without `--provider`, `init` installs for each provider whose directory exists (
 | Codex | `~/.agents/skills/formation/` | groups merged into `$CODEX_HOME/hooks.json` |
 | Antigravity | `~/.gemini/config/plugins/formation/skills/formation/` | `hooks.json` and `plugin.json` written whole, the layout `agy plugin install` leaves |
 
+For Codex, `~/.agents` itself must be a real directory, not a symbolic link. If `~/.agents` is a symbolic link, `init` and `uninstall` refuse Codex with `init_conflict`: without `--provider`, `init` reports Codex as `skipped` and installs other clients; with `--provider codex`, `init` fails. Replace `~/.agents` with a real directory and rerun `formation init`.
+
 Scripts under `scripts/` are written `0755`, other skill files and Antigravity's `hooks.json` and `plugin.json` `0644`, a new merged hook configuration `0600`. A rewritten merged hook configuration (Claude's `settings.json`, Codex's `hooks.json`) keeps its existing mode; an unedited receipt-owned whole file — a skill file or Antigravity's `hooks.json`/`plugin.json` — is rewritten at the mode above when its bytes change; and an unchanged receipt-owned script is rewritten to `0755` and reported `updated` whenever its existing mode differs from `0755`, including when all execute bits are already present. New directories are `0700`.
 
 ## 3. Ownership
@@ -96,7 +98,7 @@ The Antigravity plugin directory is read only as an existence marker: any entry 
 
 - **Key order.** Merging rewrites `settings.json` or `hooks.json` through `serde_json`, which sorts object keys. Values are preserved; the key order of a file `init` changes is not. An unchanged file is not rewritten.
 - **Plugin installed after `init`.** Installing the plugin after `init` leaves both copies of the hooks; `init` skips the provider from then on but does not remove its earlier groups.
-- **Codex skill path.** `~/.agents/skills` is where Orbit links skills for Codex discovery; Codex reads it on this host. Other Codex builds were not checked.
+- **Codex skill path.** `~/.agents/skills` is where Orbit links skills for Codex discovery; Codex reads it on this host. Other Codex builds were not checked. `~/.agents` must be a real directory (not a symbolic link): `0.7.0` accepted a linked `~/.agents` on `init`, so setups that link `~/.agents` from a dotfiles repository must make `~/.agents` a real directory before rerunning `formation init`.
 - **Antigravity loading.** That Antigravity loads a plugin directory written without `agy plugin install` is unverified; live hook firing there is unverified in any case ([Antigravity guide](../../../plugin/skills/formation/references/provider-antigravity.md)).
 - **Checkout builds.** A binary from `make install` does not match any published digest, so `formation update` reports it and leaves it in place; `make install` or the reported verified install command changes it.
 - **Other writers.** The advisory lock coordinates release updates. An installer or manual write that ignores the lock can still race the final comparison and rename.
