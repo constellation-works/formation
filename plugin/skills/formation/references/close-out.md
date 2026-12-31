@@ -30,7 +30,7 @@ The lieutenant works from the bottom up:
    ```
 
    Say what was delivered and verified, what is unfinished and where, every blocker and hold, and the next action with its owner. Say what you could not check. To edit it, use the revision it now shows.
-   If a replacement lieutenant took over after the first lieutenant retired or went offline, the colonel must hand the platoon's command over first so the new seat holds the report assignment and receives the old seat's watches:
+   If a replacement lieutenant took over after the first lieutenant retired or went offline, the colonel must hand the platoon's command over first so the new seat holds the report assignment and receives the old seat's watches and open requests:
 
    ```sh
    formation unit handoff <repo> --to <new-lieutenant> --revision <group-revision> --reason "<why>" --group <group>
