@@ -14,6 +14,7 @@ pub(crate) mod request;
 pub(crate) mod roster;
 pub(crate) mod rule;
 pub(crate) mod status;
+pub(crate) mod unit;
 pub(crate) mod update;
 pub(crate) mod watch;
 
@@ -34,7 +35,7 @@ pub(crate) enum Command {
     /// Manage individual seats and their live briefs within a group.
     Roster(roster::Roster),
     /// Add, move, change and retire companies, platoons and squads.
-    Unit(roster::Unit),
+    Unit(unit::Unit),
     /// Show each rank's duties, limits and commands.
     Rank(rank::Rank),
     /// Read duties, and report or verify them by phase.
@@ -116,7 +117,7 @@ pub(crate) fn dispatch(
         Command::Group(args) => group::run(&env, &global, args, children.host),
         Command::Status(args) => status::run(env, &global, args, children.codex),
         Command::Roster(args) => roster::run(&env, &global, args),
-        Command::Unit(args) => roster::run_unit(&env, &global, args),
+        Command::Unit(args) => unit::run(&env, &global, args),
         Command::Rank(args) => rank::run(&env, &global, args),
         Command::Duty(args) => duty::run(&env, &global, args),
         Command::Mail(args) => mail::run(env, &global, args, queue, children),

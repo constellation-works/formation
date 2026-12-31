@@ -1858,7 +1858,7 @@ fn resolve_live_title(
 /// transaction is therefore enough: no reservation can appear before the retirement commits, and a
 /// later run finds the seat retired. The probe never waits, so it cannot deadlock with a run that
 /// holds the lock and waits to write. A request left by a run that died holds no lock.
-pub(super) fn guard_start_in_flight(
+pub(in crate::app) fn guard_start_in_flight(
     store: &HomeStore,
     group: &GroupTx<'_>,
     seat: &str,

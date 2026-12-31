@@ -48,9 +48,10 @@ Each subject under `app/` keeps its command and outcome types beside its workflo
 | `app/rank/` | Offline rank list and show over the platoon catalog. Existing Rust roster commands use the same lookups within their own dispatch |
 | `app/redact.rs` | Applies the shared durability redactor (`formation_store::contract::redaction::RedactedText`) with the secret values captured in `Env` to descriptive fields before persistence |
 | `app/request/` | Opening, advising, passing, settling, reopening, carrying and listing delegated-authority requests. Known workspaces and settlement membership read the store's borrowed `RosterSeat` workspace view; routing policy stays here |
-| `app/roster/` | Unit commands, seat operations, briefs, shared lifecycle/start/snapshot helpers and legacy reads. Grant and request use `keeper.rs` to check the general or opening colonel for house loads, grant revocation and carry-over |
+| `app/roster/` | Seat operations, briefs, shared lifecycle/start/snapshot helpers and legacy reads. Grant and request use `keeper.rs` to check the general or opening colonel for house loads, grant revocation and carry-over |
 | `app/seat_view.rs` | Completes roster add, show and update from one snapshot. Combines roster data with effective grants and active rule counts for group and legacy briefs. Keeps one runtime dispatch and audit path. |
 | `app/status/` | Read-only single-snapshot overview combining roster, inbox, requests, watch state and recent mail |
+| `app/unit/` | Unit definitions (`ListUnits`, `ShowUnit`), deployed-unit reads and legacy derivation (`deployed.rs`), platoon/squad creation and retirement (`retire.rs`, `pickup.rs`), company moves (`company.rs`), mode handoffs (`mode.rs`) and plan-to-unit sync (`sync.rs`) |
 | `app/update/` | Release version selection, executable ownership checks, in-process SHA-256 verification and post-update `init` |
 | `app/watch/` | **Watch** (timed probe) set management (`set`), one-shot checks (`check`), leased reader (`reader`) and blocking wait |
 | `app/wake.rs` | Shared best-effort Codex wake claim called after committing new mail |
@@ -62,7 +63,7 @@ Each level may import earlier levels. Subjects on the same level stay independen
 1. `artifact`, `platoon`, `redact` and `wake`
 2. `duty` and `rank`
 3. `roster`
-4. `grant` and `mail`
+4. `grant`, `mail` and `unit`
 5. `group`, `request`, `watch` and `seat_view`
 6. `hook` and `status`
 7. `init`
@@ -133,5 +134,6 @@ Public `exec` entry points per subject app:
 | `rank` | `app::rank::exec` |
 | `roster` | `app::roster::exec` |
 | `status` | `app::status::exec` |
+| `unit` | `app::unit::exec` |
 | `update` | `app::update::exec` |
 | `watch` | `app::watch::exec`, `app::watch::check::exec`, `app::watch::reader::exec`, `app::watch::set::exec` |

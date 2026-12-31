@@ -21,7 +21,8 @@ use crate::app::duty;
 use crate::app::platoon::plan::{ExpandedPlan, ExpandedSeat};
 use crate::app::roster::lifecycle::GroupStatus;
 use crate::app::roster::start::{Checked, DutyPin, start_action, start_view};
-use crate::app::roster::{AssignableKind, Failure, check_assignable, decode_stored_plan, unit};
+use crate::app::roster::{AssignableKind, Failure, check_assignable, decode_stored_plan};
+use crate::app::unit;
 use crate::composition;
 use crate::runtime::{Ctx, holds_session};
 

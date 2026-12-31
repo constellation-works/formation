@@ -33,7 +33,7 @@ fn level(subject: &str) -> Option<u8> {
         "artifact" | "platoon" | "redact" | "wake" => 1,
         "duty" | "rank" => 2,
         "roster" => 3,
-        "grant" | "mail" => 4,
+        "grant" | "mail" | "unit" => 4,
         "group" | "request" | "watch" | "seat_view" => 5,
         "status" | "hook" => 6,
         "init" => 7,

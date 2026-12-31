@@ -257,10 +257,7 @@ pub(super) fn guard_pending(group: &GroupTx<'_>, unit: &str) -> Result<(), Error
     Ok(())
 }
 
-pub(in crate::app::roster) fn update(
-    ctx: &Ctx<'_>,
-    request: ModeRequest,
-) -> Result<ModeState, Error> {
+pub(super) fn update(ctx: &Ctx<'_>, request: ModeRequest) -> Result<ModeState, Error> {
     let (store, id) = composition::resolve_home_group(ctx.env, HOME_GROUP)?;
     let session = composition::known_session(ctx.env)?;
     let now = (ctx.clock)();

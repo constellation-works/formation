@@ -498,6 +498,42 @@ fn module_boundaries() {
         (
             CORE,
             "app/roster/mod.rs",
+            "use crate::app::unit::UnitAddition;",
+            "roster must not import unit",
+        ),
+        (
+            CORE,
+            "app/grant/guard.rs",
+            "use crate::app::unit::UnitAddition;",
+            "grant must not import unit",
+        ),
+        (
+            CORE,
+            "app/mail/join.rs",
+            "use crate::app::unit::UnitAddition;",
+            "mail must not import unit",
+        ),
+        (
+            CORE,
+            "app/unit/mod.rs",
+            "use crate::app::roster::GroupStatus;",
+            "",
+        ),
+        (
+            CORE,
+            "app/unit/mod.rs",
+            "use crate::app::group::GroupListing;",
+            "unit must not import group",
+        ),
+        (
+            CORE,
+            "app/group/staffing.rs",
+            "use crate::app::unit::UnitAddition;",
+            "",
+        ),
+        (
+            CORE,
+            "app/roster/mod.rs",
             "use crate::app::group::GroupListing;",
             "roster must not import group",
         ),

@@ -183,10 +183,7 @@ fn commander<'a>(tree: &'a ExpandedPlan, id: &str) -> Result<&'a str, Error> {
         .ok_or_else(|| refused("invalid_parent", "expected a commanded unit"))
 }
 
-pub(in crate::app::roster) fn change(
-    ctx: &Ctx<'_>,
-    request: CompanyRequest,
-) -> Result<CompanyChange, Error> {
+pub(super) fn change(ctx: &Ctx<'_>, request: CompanyRequest) -> Result<CompanyChange, Error> {
     let (store, id) = composition::resolve_home_group(ctx.env, HOME_GROUP)?;
     let session = composition::known_session(ctx.env)?
         .ok_or_else(|| refused("colonel_required", "use the bound colonel session"))?;

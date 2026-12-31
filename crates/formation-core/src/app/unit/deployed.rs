@@ -110,9 +110,7 @@ pub struct DeployedUnitListing {
 }
 
 /// List deployed unit instances derived from persisted unit records or roster workspaces.
-pub(in crate::app::roster) fn list_deployed_units(
-    ctx: &Ctx<'_>,
-) -> Result<DeployedUnitListing, Error> {
+pub(super) fn list_deployed_units(ctx: &Ctx<'_>) -> Result<DeployedUnitListing, Error> {
     let now = (ctx.clock)().unix_timestamp();
     let loaded = load_selected(ctx, now)?;
     let units = build_deployed_units(&loaded);
@@ -127,10 +125,7 @@ pub(in crate::app::roster) fn list_deployed_units(
 }
 
 /// Show one deployed unit instance by ID from the selected group.
-pub(in crate::app::roster) fn show_deployed_unit(
-    ctx: &Ctx<'_>,
-    name: &str,
-) -> Result<DeployedUnit, Error> {
+pub(super) fn show_deployed_unit(ctx: &Ctx<'_>, name: &str) -> Result<DeployedUnit, Error> {
     let now = (ctx.clock)().unix_timestamp();
     let loaded = load_selected(ctx, now)?;
     let units = build_deployed_units(&loaded);

@@ -2,9 +2,10 @@
 
 use clap::{Args, Subcommand, ValueEnum};
 use formation_core::Env;
-use formation_core::app::roster::{
-    self, AddUnitRequest, Command, CompanyAction, CompanyRequest, PlatoonMode, PrivateHelperSpec,
-    RetireUnitRequest, UnitManageKind, catalog,
+use formation_core::app::roster::catalog;
+use formation_core::app::unit::{
+    self, AddUnitRequest, Command, CompanyAction, CompanyRequest, ModeRequest, PlatoonMode,
+    PrivateHelperSpec, RetireUnitRequest, UnitManageKind,
 };
 use std::process::ExitCode;
 
@@ -290,8 +291,8 @@ pub(crate) fn run(env: &Env, global: &GlobalOptions, args: Unit) -> ExitCode {
             if global.group.is_some() {
                 return contract::reject_group_for_command("unit kinds", mode);
             }
-            roster::exec(env, Command::ListUnits, |result| {
-                output::roster_result(result, mode)
+            unit::exec(env, Command::ListUnits, |result| {
+                output::unit_result(result, mode)
             })
         }
         Action::List(args) => run_list(env, global, args),
@@ -357,8 +358,8 @@ fn run_add(env: &Env, global: &GlobalOptions, args: Add) -> ExitCode {
                     captain,
                 },
             };
-            return roster::exec(&env, Command::Company(request), |result| {
-                output::roster_result(result, mode)
+            return unit::exec(&env, Command::Company(request), |result| {
+                output::unit_result(result, mode)
             });
         }
     };
@@ -391,8 +392,8 @@ fn run_add(env: &Env, global: &GlobalOptions, args: Add) -> ExitCode {
         request_id: args.request_id,
         privates,
     };
-    roster::exec(&env, Command::AddUnit(request), |result| {
-        output::roster_result(result, mode)
+    unit::exec(&env, Command::AddUnit(request), |result| {
+        output::unit_result(result, mode)
     })
 }
 
@@ -439,8 +440,8 @@ fn run_retire(env: &Env, global: &GlobalOptions, args: Retire) -> ExitCode {
                 authorize_expansion: false,
                 action: CompanyAction::Dissolve(args.id),
             };
-            return roster::exec(&env, Command::Company(request), |result| {
-                output::roster_result(result, mode)
+            return unit::exec(&env, Command::Company(request), |result| {
+                output::unit_result(result, mode)
             });
         }
     };
@@ -462,8 +463,8 @@ fn run_retire(env: &Env, global: &GlobalOptions, args: Retire) -> ExitCode {
         pickup_by: args.pickup_by,
         reason: args.reason,
     };
-    roster::exec(&env, Command::RetireUnit(request), |result| {
-        output::roster_result(result, mode)
+    unit::exec(&env, Command::RetireUnit(request), |result| {
+        output::unit_result(result, mode)
     })
 }
 
@@ -473,7 +474,7 @@ fn run_list(env: &Env, global: &GlobalOptions, args: List) -> ExitCode {
         if global.group.is_some() {
             return contract::reject_group_for_command("unit list", mode);
         }
-        return roster::exec(env, Command::ListUnits, |result| {
+        return unit::exec(env, Command::ListUnits, |result| {
             output::legacy_unit_list(result, mode)
         });
     }
@@ -481,8 +482,8 @@ fn run_list(env: &Env, global: &GlobalOptions, args: List) -> ExitCode {
         Ok(env) => env,
         Err(code) => return code,
     };
-    roster::exec(&env, Command::ListDeployedUnits, |result| {
-        output::roster_result(result, mode)
+    unit::exec(&env, Command::ListDeployedUnits, |result| {
+        output::unit_result(result, mode)
     })
 }
 
@@ -492,16 +493,16 @@ fn run_show(env: &Env, global: &GlobalOptions, args: Show) -> ExitCode {
         if global.group.is_some() {
             return contract::reject_group_for_command("unit show", mode);
         }
-        return roster::exec(env, Command::ShowUnit(args.unit), |result| {
-            output::roster_result(result, mode)
+        return unit::exec(env, Command::ShowUnit(args.unit), |result| {
+            output::unit_result(result, mode)
         });
     }
     let env = match contract::scope_env(env.clone(), global, None, mode) {
         Ok(env) => env,
         Err(code) => return code,
     };
-    roster::exec(&env, Command::ShowDeployedUnit(args.unit), |result| {
-        output::roster_result(result, mode)
+    unit::exec(&env, Command::ShowDeployedUnit(args.unit), |result| {
+        output::unit_result(result, mode)
     })
 }
 
@@ -549,8 +550,8 @@ fn run_move(env: &Env, global: &GlobalOptions, args: Move) -> ExitCode {
         generation: args.generation,
         authorize_expansion: args.authorize_expansion,
     };
-    roster::exec(&env, Command::Company(request), |result| {
-        output::roster_result(result, mode)
+    unit::exec(&env, Command::Company(request), |result| {
+        output::unit_result(result, mode)
     })
 }
 
@@ -562,19 +563,19 @@ fn run_update(env: &Env, global: &GlobalOptions, args: Update) -> ExitCode {
     };
 
     let receipt = if args.receipt.is_some() {
-        match super::input::read_input(256 * 1024, "roster", mode) {
+        match crate::command::roster::input::read_input(256 * 1024, "roster", mode) {
             Ok(bytes) => bytes,
             Err(code) => return code,
         }
     } else {
         Vec::new()
     };
-    let command = Command::UpdateUnit(roster::ModeRequest {
+    let command = Command::UpdateUnit(ModeRequest {
         id: args.id,
         mode: args.mode.into(),
         receipt_revision: args.receipt,
         receipt,
         accept: args.accept,
     });
-    roster::exec(&env, command, |result| output::roster_result(result, mode))
+    unit::exec(&env, command, |result| output::unit_result(result, mode))
 }

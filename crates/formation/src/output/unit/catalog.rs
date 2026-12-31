@@ -1,7 +1,7 @@
 //! Output rendering for unit definitions.
 
 use cw_cli::{Cell, Column, Sink, Table};
-use formation_core::app::roster::UnitDefinition;
+use formation_core::app::unit::UnitDefinition;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
