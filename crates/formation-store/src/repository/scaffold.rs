@@ -82,6 +82,42 @@ pub(super) enum OwnedFile {
     Readable,
 }
 
+/// Leading prefix/root metadata extracted from `Path::components()`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct RawRoot {
+    /// Byte length of the leading `Component::Prefix`, or `0` when absent.
+    pub(super) prefix_len: usize,
+    /// Whether `Component::RootDir` followed the prefix (or started the path).
+    pub(super) has_root: bool,
+    /// Whether the prefix is verbatim (`\\?\...`), where only `\` is a separator.
+    pub(super) verbatim: bool,
+}
+
+/// Platform-neutral view of a leading `Path::components()` item for raw-segment alignment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LeadingComponent {
+    Prefix { len: usize, verbatim: bool },
+    RootDir,
+    CurDir,
+    ParentDir,
+    Normal,
+}
+
+impl LeadingComponent {
+    fn from_component(component: Component<'_>) -> Self {
+        match component {
+            Component::Prefix(prefix) => Self::Prefix {
+                len: prefix.as_os_str().as_encoded_bytes().len(),
+                verbatim: prefix.kind().is_verbatim(),
+            },
+            Component::RootDir => Self::RootDir,
+            Component::CurDir => Self::CurDir,
+            Component::ParentDir => Self::ParentDir,
+            Component::Normal(_) => Self::Normal,
+        }
+    }
+}
+
 /// An exclusive hold on `formation init` for one Formation home.
 pub struct ScaffoldLock {
     _lock: cw_fs::Lock,
@@ -574,29 +610,18 @@ pub fn resolve_dir(path: &Path) -> Result<PathBuf, Error> {
 }
 
 fn normalize_traversals(path: &Path) -> Result<PathBuf, Error> {
-    // `components()` yields `CurDir` only as a leading relative component and strips every
-    // non-leading `.`, so align the raw segments after any prefix/root with the remaining
-    // components and check each raw `.` against the path built so far.
+    // `components()` strips every non-leading `.` on non-verbatim paths and yields `CurDir` for
+    // every `.` on verbatim paths, so align the raw segments after any prefix/root with the
+    // remaining components and check each raw `.` against the path built so far.
+    let root = leading_raw_root(path.components().map(LeadingComponent::from_component));
     let bytes = path.as_os_str().as_encoded_bytes();
-    let mut leading = 0;
-    for component in path.components() {
-        match component {
-            Component::Prefix(_) | Component::RootDir | Component::CurDir => {
-                leading += component.as_os_str().as_encoded_bytes().len();
-            }
-            Component::ParentDir | Component::Normal(_) => break,
-        }
-    }
-    let mut raw = bytes[leading..]
-        .split(|byte| is_separator(*byte))
-        .filter(|segment| !segment.is_empty())
-        .peekable();
+    let mut raw = raw_segments(bytes, root, cfg!(windows)).peekable();
     let mut current = PathBuf::new();
     for component in path.components() {
         match component {
             Component::Prefix(prefix) => current.push(prefix.as_os_str()),
             Component::RootDir => current.push(Component::RootDir.as_os_str()),
-            Component::CurDir => {}
+            Component::CurDir => check_cur_dirs(&mut raw, &current)?,
             Component::ParentDir => {
                 check_cur_dirs(&mut raw, &current)?;
                 raw.next();
@@ -612,6 +637,52 @@ fn normalize_traversals(path: &Path) -> Result<PathBuf, Error> {
     }
     check_cur_dirs(&mut raw, &current)?;
     Ok(current)
+}
+
+/// Extract the leading prefix/root metadata without consuming any `CurDir` segment.
+///
+/// Windows verbatim paths yield `Component::CurDir` for every `.` segment (including directly
+/// after the root), so stopping before `CurDir` keeps those segments in `raw_segments`.
+pub(super) fn leading_raw_root(components: impl IntoIterator<Item = LeadingComponent>) -> RawRoot {
+    let mut root = RawRoot {
+        prefix_len: 0,
+        has_root: false,
+        verbatim: false,
+    };
+    for component in components {
+        match component {
+            LeadingComponent::Prefix { len, verbatim } => {
+                root.prefix_len = len;
+                root.verbatim = verbatim;
+            }
+            LeadingComponent::RootDir => {
+                root.has_root = true;
+                break;
+            }
+            LeadingComponent::CurDir | LeadingComponent::ParentDir | LeadingComponent::Normal => {
+                break;
+            }
+        }
+    }
+    root
+}
+
+/// Raw path segments following `root`, split only on the active separators without advancing past
+/// the end of `bytes` when `Component::RootDir` is synthesized for an implicit-root prefix.
+pub(super) fn raw_segments(
+    bytes: &[u8],
+    root: RawRoot,
+    windows: bool,
+) -> impl Iterator<Item = &[u8]> {
+    let mut tail = bytes.get(root.prefix_len..).unwrap_or(b"");
+    if root.has_root
+        && let Some(&first) = tail.first()
+        && is_separator(first, root.verbatim, windows)
+    {
+        tail = &tail[1..];
+    }
+    tail.split(move |byte| is_separator(*byte, root.verbatim, windows))
+        .filter(|segment| !segment.is_empty())
 }
 
 fn check_cur_dirs<'a>(
@@ -646,8 +717,12 @@ fn require_real_dir(current: &Path) -> Result<(), Error> {
     }
 }
 
-fn is_separator(byte: u8) -> bool {
-    byte == b'/' || (cfg!(windows) && byte == b'\\')
+fn is_separator(byte: u8, verbatim: bool, windows: bool) -> bool {
+    if verbatim {
+        windows && byte == b'\\'
+    } else {
+        byte == b'/' || (windows && byte == b'\\')
+    }
 }
 
 fn resolve_existing_ancestors(dir: &Path) -> Result<PathBuf, Error> {

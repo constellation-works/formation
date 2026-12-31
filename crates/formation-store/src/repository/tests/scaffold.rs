@@ -3,8 +3,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::repository::scaffold::{
-    OwnedFile, classify_owned_dir, classify_owned_file, durable_replace_with, read,
-    read_for_replace, read_owned, write,
+    LeadingComponent, OwnedFile, RawRoot, classify_owned_dir, classify_owned_file,
+    durable_replace_with, leading_raw_root, raw_segments, read, read_for_replace, read_owned,
+    write,
 };
 #[cfg(unix)]
 use crate::repository::scaffold::{canonical, load_close_fence_config, resolve_dir, resolve_root};
@@ -369,12 +370,21 @@ fn resolve_root_and_dir_refuse_dot_after_missing_file_or_link()
         resolve_root(&existing.join(".").join("claude"))?,
         phys.join("existing").join("claude")
     );
+    assert_eq!(
+        resolve_root(&existing.join(".").join(".").join("claude"))?,
+        phys.join("existing").join("claude")
+    );
     assert_eq!(resolve_root(&existing.join("."))?, phys.join("existing"));
     assert_eq!(
         resolve_dir(&existing.join(".").join("home"))?,
         phys.join("existing").join("home")
     );
     assert_eq!(resolve_dir(&existing.join("."))?, phys.join("existing"));
+    // Leading relative `.` and root `.` resolve without treating empty prefix as invalid.
+    assert_eq!(resolve_root(Path::new("./claude"))?, Path::new("claude"));
+    assert_eq!(resolve_root(Path::new("././claude"))?, Path::new("claude"));
+    assert_eq!(resolve_root(Path::new("/."))?, Path::new("/"));
+    assert_eq!(resolve_dir(Path::new("/."))?, Path::new("/"));
     // Without `.`, a missing suffix and a final link keep their previous meaning.
     assert_eq!(
         resolve_root(&base.join("missing").join("claude"))?,
@@ -383,4 +393,449 @@ fn resolve_root_and_dir_refuse_dot_after_missing_file_or_link()
     assert_eq!(resolve_root(&link)?, phys.join("claude-link"));
     assert_eq!(resolve_dir(&link)?, phys.join("claude-target"));
     Ok(())
+}
+
+#[test]
+fn raw_segment_alignment_handles_windows_prefixes_verbatim_and_unix_paths() {
+    use LeadingComponent::{CurDir, Normal, ParentDir, Prefix, RootDir};
+
+    struct AlignmentCase<'a> {
+        name: &'a str,
+        bytes: &'a [u8],
+        components: &'a [LeadingComponent],
+        windows: bool,
+        expected_root: RawRoot,
+        expected_segments: &'a [&'a [u8]],
+    }
+
+    let cases = [
+        // Implicit-root Windows prefixes without a trailing separator must not over-slice.
+        AlignmentCase {
+            name: "UNC without trailing separator",
+            bytes: br"\\server\share",
+            components: &[
+                Prefix {
+                    len: 14,
+                    verbatim: false,
+                },
+                RootDir,
+            ],
+            windows: true,
+            expected_root: RawRoot {
+                prefix_len: 14,
+                has_root: true,
+                verbatim: false,
+            },
+            expected_segments: &[],
+        },
+        AlignmentCase {
+            name: "DeviceNS without trailing separator",
+            bytes: br"\\.\device",
+            components: &[
+                Prefix {
+                    len: 10,
+                    verbatim: false,
+                },
+                RootDir,
+            ],
+            windows: true,
+            expected_root: RawRoot {
+                prefix_len: 10,
+                has_root: true,
+                verbatim: false,
+            },
+            expected_segments: &[],
+        },
+        AlignmentCase {
+            name: "VerbatimDisk without trailing separator",
+            bytes: br"\\?\C:",
+            components: &[
+                Prefix {
+                    len: 6,
+                    verbatim: true,
+                },
+                RootDir,
+            ],
+            windows: true,
+            expected_root: RawRoot {
+                prefix_len: 6,
+                has_root: true,
+                verbatim: true,
+            },
+            expected_segments: &[],
+        },
+        AlignmentCase {
+            name: "VerbatimUNC without trailing separator",
+            bytes: br"\\?\UNC\server\share",
+            components: &[
+                Prefix {
+                    len: 20,
+                    verbatim: true,
+                },
+                RootDir,
+            ],
+            windows: true,
+            expected_root: RawRoot {
+                prefix_len: 20,
+                has_root: true,
+                verbatim: true,
+            },
+            expected_segments: &[],
+        },
+        AlignmentCase {
+            name: "Verbatim volume without trailing separator",
+            bytes: br"\\?\volume",
+            components: &[
+                Prefix {
+                    len: 10,
+                    verbatim: true,
+                },
+                RootDir,
+            ],
+            windows: true,
+            expected_root: RawRoot {
+                prefix_len: 10,
+                has_root: true,
+                verbatim: true,
+            },
+            expected_segments: &[],
+        },
+        // Non-verbatim Windows prefixes with trailing/mixed separators.
+        AlignmentCase {
+            name: "UNC with trailing separator",
+            bytes: br"\\server\share\",
+            components: &[
+                Prefix {
+                    len: 14,
+                    verbatim: false,
+                },
+                RootDir,
+            ],
+            windows: true,
+            expected_root: RawRoot {
+                prefix_len: 14,
+                has_root: true,
+                verbatim: false,
+            },
+            expected_segments: &[],
+        },
+        AlignmentCase {
+            name: "UNC with mixed separator and trailing dot",
+            bytes: br"\\server\share/.",
+            components: &[
+                Prefix {
+                    len: 14,
+                    verbatim: false,
+                },
+                RootDir,
+            ],
+            windows: true,
+            expected_root: RawRoot {
+                prefix_len: 14,
+                has_root: true,
+                verbatim: false,
+            },
+            expected_segments: &[b"."],
+        },
+        AlignmentCase {
+            name: "Disk path with forward slash and dot",
+            bytes: b"C:/./foo",
+            components: &[
+                Prefix {
+                    len: 2,
+                    verbatim: false,
+                },
+                RootDir,
+                Normal,
+            ],
+            windows: true,
+            expected_root: RawRoot {
+                prefix_len: 2,
+                has_root: true,
+                verbatim: false,
+            },
+            expected_segments: &[b".", b"foo"],
+        },
+        AlignmentCase {
+            name: "Drive-relative path with leading dot",
+            bytes: br"C:.\foo",
+            components: &[
+                Prefix {
+                    len: 2,
+                    verbatim: false,
+                },
+                CurDir,
+                Normal,
+            ],
+            windows: true,
+            expected_root: RawRoot {
+                prefix_len: 2,
+                has_root: false,
+                verbatim: false,
+            },
+            expected_segments: &[b".", b"foo"],
+        },
+        // Verbatim paths: CurDir after root is never consumed as leading, and `/` is literal.
+        AlignmentCase {
+            name: "Verbatim dot then normal",
+            bytes: br"\\?\C:\.\foo",
+            components: &[
+                Prefix {
+                    len: 6,
+                    verbatim: true,
+                },
+                RootDir,
+                CurDir,
+                Normal,
+            ],
+            windows: true,
+            expected_root: RawRoot {
+                prefix_len: 6,
+                has_root: true,
+                verbatim: true,
+            },
+            expected_segments: &[b".", b"foo"],
+        },
+        AlignmentCase {
+            name: "Verbatim trailing dot after root",
+            bytes: br"\\?\C:\.",
+            components: &[
+                Prefix {
+                    len: 6,
+                    verbatim: true,
+                },
+                RootDir,
+                CurDir,
+            ],
+            windows: true,
+            expected_root: RawRoot {
+                prefix_len: 6,
+                has_root: true,
+                verbatim: true,
+            },
+            expected_segments: &[b"."],
+        },
+        AlignmentCase {
+            name: "Verbatim consecutive dots after root",
+            bytes: br"\\?\C:\.\.\foo",
+            components: &[
+                Prefix {
+                    len: 6,
+                    verbatim: true,
+                },
+                RootDir,
+                CurDir,
+                CurDir,
+                Normal,
+            ],
+            windows: true,
+            expected_root: RawRoot {
+                prefix_len: 6,
+                has_root: true,
+                verbatim: true,
+            },
+            expected_segments: &[b".", b".", b"foo"],
+        },
+        AlignmentCase {
+            name: "Verbatim forward slash right after prefix stays literal",
+            bytes: br"\\?\C:/foo",
+            components: &[
+                Prefix {
+                    len: 6,
+                    verbatim: true,
+                },
+                RootDir,
+                Normal,
+            ],
+            windows: true,
+            expected_root: RawRoot {
+                prefix_len: 6,
+                has_root: true,
+                verbatim: true,
+            },
+            expected_segments: &[b"/foo"],
+        },
+        AlignmentCase {
+            name: "Verbatim segment containing forward slashes and dot",
+            bytes: br"\\?\C:\a/./b\.\c",
+            components: &[
+                Prefix {
+                    len: 6,
+                    verbatim: true,
+                },
+                RootDir,
+                Normal,
+                CurDir,
+                Normal,
+            ],
+            windows: true,
+            expected_root: RawRoot {
+                prefix_len: 6,
+                has_root: true,
+                verbatim: true,
+            },
+            expected_segments: &[b"a/./b", b".", b"c"],
+        },
+        AlignmentCase {
+            name: "Verbatim repeated backslash separators collapse",
+            bytes: br"\\?\C:\\.\foo",
+            components: &[
+                Prefix {
+                    len: 6,
+                    verbatim: true,
+                },
+                RootDir,
+                CurDir,
+                Normal,
+            ],
+            windows: true,
+            expected_root: RawRoot {
+                prefix_len: 6,
+                has_root: true,
+                verbatim: true,
+            },
+            expected_segments: &[b".", b"foo"],
+        },
+        AlignmentCase {
+            name: "VerbatimUNC with dot segment",
+            bytes: br"\\?\UNC\server\share\.\foo",
+            components: &[
+                Prefix {
+                    len: 20,
+                    verbatim: true,
+                },
+                RootDir,
+                CurDir,
+                Normal,
+            ],
+            windows: true,
+            expected_root: RawRoot {
+                prefix_len: 20,
+                has_root: true,
+                verbatim: true,
+            },
+            expected_segments: &[b".", b"foo"],
+        },
+        // Unix paths with leading and non-leading `.` segments.
+        AlignmentCase {
+            name: "Unix bare dot",
+            bytes: b".",
+            components: &[CurDir],
+            windows: false,
+            expected_root: RawRoot {
+                prefix_len: 0,
+                has_root: false,
+                verbatim: false,
+            },
+            expected_segments: &[b"."],
+        },
+        AlignmentCase {
+            name: "Unix leading dot",
+            bytes: b"./foo",
+            components: &[CurDir, Normal],
+            windows: false,
+            expected_root: RawRoot {
+                prefix_len: 0,
+                has_root: false,
+                verbatim: false,
+            },
+            expected_segments: &[b".", b"foo"],
+        },
+        AlignmentCase {
+            name: "Unix consecutive leading dots",
+            bytes: b"././foo",
+            components: &[CurDir, Normal],
+            windows: false,
+            expected_root: RawRoot {
+                prefix_len: 0,
+                has_root: false,
+                verbatim: false,
+            },
+            expected_segments: &[b".", b".", b"foo"],
+        },
+        AlignmentCase {
+            name: "Unix leading and non-leading dot",
+            bytes: b"./foo/./bar",
+            components: &[CurDir, Normal, Normal],
+            windows: false,
+            expected_root: RawRoot {
+                prefix_len: 0,
+                has_root: false,
+                verbatim: false,
+            },
+            expected_segments: &[b".", b"foo", b".", b"bar"],
+        },
+        AlignmentCase {
+            name: "Unix root dot",
+            bytes: b"/.",
+            components: &[RootDir],
+            windows: false,
+            expected_root: RawRoot {
+                prefix_len: 0,
+                has_root: true,
+                verbatim: false,
+            },
+            expected_segments: &[b"."],
+        },
+        AlignmentCase {
+            name: "Unix dot after root",
+            bytes: b"/./foo",
+            components: &[RootDir, Normal],
+            windows: false,
+            expected_root: RawRoot {
+                prefix_len: 0,
+                has_root: true,
+                verbatim: false,
+            },
+            expected_segments: &[b".", b"foo"],
+        },
+        AlignmentCase {
+            name: "Unix non-leading dot after normal segment",
+            bytes: b"/foo/./bar",
+            components: &[RootDir, Normal, Normal],
+            windows: false,
+            expected_root: RawRoot {
+                prefix_len: 0,
+                has_root: true,
+                verbatim: false,
+            },
+            expected_segments: &[b"foo", b".", b"bar"],
+        },
+        AlignmentCase {
+            name: "Unix backslash stays literal",
+            bytes: br"/a\b/./c",
+            components: &[RootDir, Normal, Normal],
+            windows: false,
+            expected_root: RawRoot {
+                prefix_len: 0,
+                has_root: true,
+                verbatim: false,
+            },
+            expected_segments: &[br"a\b", b".", b"c"],
+        },
+        AlignmentCase {
+            name: "Unix parent traversal after dot",
+            bytes: b"foo/./../bar",
+            components: &[Normal, ParentDir, Normal],
+            windows: false,
+            expected_root: RawRoot {
+                prefix_len: 0,
+                has_root: false,
+                verbatim: false,
+            },
+            expected_segments: &[b"foo", b".", b"..", b"bar"],
+        },
+    ];
+
+    for case in cases {
+        let root = leading_raw_root(case.components.iter().copied());
+        assert_eq!(root, case.expected_root, "{}: root", case.name);
+        let segments: Vec<&[u8]> = raw_segments(case.bytes, root, case.windows).collect();
+        assert_eq!(
+            segments.as_slice(),
+            case.expected_segments,
+            "{}: segments",
+            case.name
+        );
+    }
 }
