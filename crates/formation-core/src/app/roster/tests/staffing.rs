@@ -16,7 +16,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::Env;
-use crate::app::roster::group::GroupStatus;
+use crate::app::roster::lifecycle::GroupStatus;
 use crate::app::roster::staffing::{self, OpenRequest, UpdateChange, UpdateRequest};
 use crate::composition::test_env;
 use crate::runtime::Ctx;

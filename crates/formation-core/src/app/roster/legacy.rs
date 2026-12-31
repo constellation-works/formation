@@ -8,7 +8,7 @@ use formation_store::{RosterSeat, Snapshot};
 use std::collections::BTreeMap;
 
 use super::brief::{self, Source};
-use super::group::GroupStatus;
+use super::lifecycle::GroupStatus;
 use super::seat::{
     BriefSource, SeatBrief, SeatBriefLine, SeatDetail, SeatListEntry, SeatListFilter, SeatListing,
     render_brief_text,

@@ -31,7 +31,7 @@ use self::pickup::validate_pickup_text;
 use super::catalog;
 use super::plan::{self, ExpandedPlan, ExpandedPrivate, ExpandedUnit};
 use super::seat::guard_start_in_flight;
-use super::staffing::{Checked, DutyPin, start_action, start_view};
+use super::start::{Checked, DutyPin, start_action, start_view};
 use super::{
     AssignableKind, Failure, authorize_structural, check_assignable, check_not_closed,
     decode_stored_plan, expand_stored_plan, occupied_obligations, retired_set_tx,

@@ -1,7 +1,70 @@
-//! Lifecycle values read from a legacy room.
+//! Lifecycle values shared across versioned groups and legacy rooms.
 
 use cw_base::Error;
-use formation_store::contract::rfc3339;
+use formation_store::contract::{GroupLifecycle, rfc3339};
+use serde::Serialize;
+
+/// Storage origin of a group read without conversion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GroupSource {
+    /// Versioned group stored in the shared per-home `formation.sqlite3` database.
+    HomeGroup,
+    /// Pre-group legacy room stored in `rooms/<name>/inbox.sqlite3` (implicit format 1).
+    LegacyRoom,
+}
+
+impl GroupSource {
+    /// Stable wire token for this group origin.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::HomeGroup => "home_group",
+            Self::LegacyRoom => "legacy_room",
+        }
+    }
+
+    /// Short human label for table display.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::HomeGroup => "home",
+            Self::LegacyRoom => "legacy",
+        }
+    }
+}
+
+/// Lifecycle state visible across both versioned groups and legacy rooms.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GroupStatus {
+    /// Open and active.
+    Active,
+    /// Suspended: new assignments blocked while existing claims remain preserved.
+    Suspended,
+    /// Closed and archived.
+    Closed,
+}
+
+impl GroupStatus {
+    pub(super) fn from_lifecycle(lifecycle: &GroupLifecycle) -> Self {
+        match lifecycle {
+            GroupLifecycle::Active => Self::Active,
+            GroupLifecycle::Suspended(_) => Self::Suspended,
+            GroupLifecycle::Closed(_) => Self::Closed,
+        }
+    }
+
+    /// Stable wire token for this lifecycle state.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Suspended => "suspended",
+            Self::Closed => "closed",
+        }
+    }
+}
 
 /// The two room lifecycle states.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]

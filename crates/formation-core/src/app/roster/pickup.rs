@@ -27,7 +27,8 @@ use std::time::Duration;
 
 use super::plan::ExpandedSeat;
 use super::seat;
-use super::staffing::{self, Checked};
+use super::staffing;
+use super::start::{Checked, start_action, start_holds_seat};
 use super::{AssignableKind, Failure, check_assignable};
 use crate::composition;
 use crate::runtime::{Ctx, holds_session};
@@ -467,14 +468,7 @@ impl Run<'_> {
                 None
             } else {
                 Some(start.map_or_else(
-                    || {
-                        staffing::start_action(
-                            self.id,
-                            &seat.name,
-                            seat.rank,
-                            seat.provider.as_deref(),
-                        )
-                    },
+                    || start_action(self.id, &seat.name, seat.rank, seat.provider.as_deref()),
                     |start| start.action.clone(),
                 ))
             },
@@ -856,12 +850,7 @@ impl Run<'_> {
                 self.fail(seat, &token, &rejection, Authority::Start)
             }
             Reply::Refused(..) | Reply::Unsupported | Reply::Renamed | Reply::Unknown(_) => {
-                let action = staffing::start_action(
-                    self.id,
-                    &seat.name,
-                    seat.rank,
-                    seat.provider.as_deref(),
-                );
+                let action = start_action(self.id, &seat.name, seat.rank, seat.provider.as_deref());
                 self.write_admitted(Authority::Start, |tx| {
                     tx.release_start(&seat.name, &token, &action, self.now())
                 })?;
@@ -943,12 +932,7 @@ impl Run<'_> {
                 self.fail(seat, &token, &rejection, authority)
             }
             Reply::Unsupported => {
-                let action = staffing::start_action(
-                    self.id,
-                    &seat.name,
-                    seat.rank,
-                    seat.provider.as_deref(),
-                );
+                let action = start_action(self.id, &seat.name, seat.rank, seat.provider.as_deref());
                 self.write_admitted(authority, |tx| {
                     tx.release_start(&seat.name, &token, &action, self.now())
                 })?;
@@ -1806,7 +1790,7 @@ fn reason_code(raw: &str) -> String {
 
 /// Whether the start is online and its verified session still holds the seat.
 fn verified(start: &SeatStart, state: Option<&GroupSeatState>) -> bool {
-    start.state == SeatStartState::Online && staffing::start_holds_seat(start, state)
+    start.state == SeatStartState::Online && start_holds_seat(start, state)
 }
 
 fn provider_name(seat: &ExpandedSeat) -> &str {
