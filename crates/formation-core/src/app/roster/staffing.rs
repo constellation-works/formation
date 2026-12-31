@@ -6,21 +6,20 @@
 //! directory: pending starts stay recorded until a seat joins.
 
 use cw_base::Error;
-use formation_store::contract::roster::{PlatoonPlan, Rank, UnitKind};
+use formation_store::contract::roster::{Rank, UnitKind};
 use formation_store::contract::{
     GENERAL, GROUP_FORMAT_VERSION, GroupChangeKind, GroupId, GroupIdOrigin, GroupIdentityRequest,
     GroupLifecycle, GroupPlanRecord, GroupSeatState, GroupTransition, GroupUpdate, NewSeatStart,
     OpenGroup, OpeningAttempt, PinnedDuty, SeatStart, SeatStartState, StageOpening, rfc3339,
 };
-use formation_store::{
-    GroupRosterSeats, GroupSnapshot, GroupTx, HomeStore, HomeTx, RosterSeat, SessionId,
-};
+use formation_store::{GroupRosterSeats, GroupSnapshot, HomeStore, HomeTx, RosterSeat, SessionId};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::group::GroupStatus;
-use super::plan::{self, ExpandedPlan, ExpandedSeat};
+use super::lifecycle::GroupStatus;
+use super::plan::{ExpandedPlan, ExpandedSeat};
 use super::predecessor::{self, PredecessorBrief};
+use super::start::{Checked, DutyPin, start_action, start_view};
 use super::{AssignableKind, Failure, check_assignable, decode_stored_plan};
 use crate::app::duty;
 use crate::composition;
@@ -94,17 +93,6 @@ impl OpeningOutcome {
             Self::Resumed => "resumed",
         }
     }
-}
-
-/// The `duty.toml` snapshot a group pinned when it opened.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct DutyPin {
-    /// `sha256:` digest of the pinned text.
-    pub digest: String,
-    /// Path the text was read from.
-    pub source: String,
-    /// When the text was pinned.
-    pub pinned_at: Option<String>,
 }
 
 /// One planned seat with its pending host work.
@@ -233,56 +221,6 @@ pub struct GroupChangeReport {
     pub grants_authority: bool,
     /// Always `false`: an update grants no routes.
     pub grants_routes: bool,
-}
-
-/// A validated plan with its canonical text and digest.
-pub(super) struct Checked {
-    pub(super) expanded: ExpandedPlan,
-    canonical: String,
-    digest: String,
-}
-
-impl Checked {
-    pub(super) fn from_plan(plan: &PlatoonPlan) -> Result<Self, plan::PlanError> {
-        let expanded = plan::validate_plan(plan)?;
-        // Serializing the decoded plan ignores layout, so a replay with other whitespace matches.
-        let canonical = serde_json::to_string(plan).unwrap_or_default();
-        let digest = duty::digest(canonical.as_bytes());
-        Ok(Self {
-            expanded,
-            canonical,
-            digest,
-        })
-    }
-
-    fn read(bytes: &[u8]) -> Result<Self, Error> {
-        let plan = plan::decode_plan(bytes).map_err(super::plan_error)?;
-        Self::from_plan(&plan).map_err(super::plan_error)
-    }
-
-    pub(super) fn replace_plan(&self, group: &GroupTx<'_>, revision: u64) -> Result<(), Error> {
-        group.replace_plan(&self.digest, &self.canonical, revision)
-    }
-
-    pub(super) fn colonel(&self) -> &str {
-        self.expanded
-            .seats
-            .iter()
-            .find(|seat| seat.rank == Rank::Colonel)
-            .map_or("", |seat| seat.name.as_str())
-    }
-
-    fn battalion(&self) -> &str {
-        self.expanded
-            .units
-            .iter()
-            .find(|unit| unit.kind == UnitKind::Battalion)
-            .map_or("", |unit| unit.id.as_str())
-    }
-
-    fn roster(&self) -> Vec<RosterSeat> {
-        self.expanded.seats.iter().map(roster_seat).collect()
-    }
 }
 
 /// Seat changes between the applied plan and a proposed plan.
@@ -477,7 +415,7 @@ pub(super) fn open(ctx: &Ctx<'_>, request: OpenRequest) -> Result<GroupOpening, 
         .iter()
         .map(|seat| seat.name.clone())
         .collect();
-    let evidence = vec![checked.digest.clone(), duty_file.digest.clone()];
+    let evidence = vec![checked.digest().to_owned(), duty_file.digest.clone()];
     let duty_source = duty_file.path.display().to_string();
     let (outcome, id) = store.write(|tx| {
         if tx.groups().opening_attempt(&attempt)?.is_some() {
@@ -522,14 +460,14 @@ pub(super) fn open(ctx: &Ctx<'_>, request: OpenRequest) -> Result<GroupOpening, 
             duty_source: &duty_source,
             duty_digest: &duty_file.digest,
             duty_text: &duty_file.text,
-            plan_digest: &checked.digest,
-            plan: &checked.canonical,
+            plan_digest: checked.digest(),
+            plan: checked.canonical(),
             starts: &starts,
             at: now,
         })?;
         group
             .roster()
-            .apply_seats(&checked.roster(), now, Some(&colonel), None)?;
+            .apply_seats(&roster_seats(&checked), now, Some(&colonel), None)?;
         for seat in &checked.expanded.seats {
             if let Some(unit) = seat.unit.as_deref() {
                 group.roster().set_unit(&seat.name, Some(unit))?;
@@ -573,7 +511,7 @@ pub(super) fn apply(ctx: &Ctx<'_>, request: ApplyRequest) -> Result<PlanApplicat
     drop(snapshot);
 
     let now = (ctx.clock)().unix_timestamp();
-    let evidence = [checked.digest.clone()];
+    let evidence = [checked.digest().to_owned()];
     let applied = store.write(|tx| {
         let actor = authorize(
             session.as_ref(),
@@ -907,9 +845,9 @@ fn resume(
         .transpose()?
         .flatten();
     let same_plan = match staged {
-        Some(staged) => staged.opening_digest == checked.digest,
+        Some(staged) => staged.opening_digest == checked.digest(),
         // A closed group cannot be scoped for writing; compare the recorded evidence instead.
-        None => recorded.evidence_refs.first() == Some(&checked.digest),
+        None => recorded.evidence_refs.first().map(String::as_str) == Some(checked.digest()),
     };
     if !same_plan || recorded.title.as_deref() != title {
         return Err(Failure::Refused(
@@ -1000,7 +938,7 @@ fn staffing(
         title: record.title.clone(),
         battalion: checked.battalion().to_owned(),
         colonel: checked.colonel().to_owned(),
-        plan_digest: checked.digest.clone(),
+        plan_digest: checked.digest().to_owned(),
         duty,
         agent_seats: staffed.len(),
         pending_starts: staffed.iter().filter(|seat| seat.action.is_some()).count(),
@@ -1413,42 +1351,6 @@ fn check_title(title: &str) -> Result<&str, Error> {
     Ok(title)
 }
 
-/// Whether the session verified for `start` still holds the seat at the bound generation.
-///
-/// The start's state is left to the caller: a failed replacement keeps that session bound.
-pub(in crate::app) fn start_holds_seat(start: &SeatStart, state: Option<&GroupSeatState>) -> bool {
-    state.is_some_and(|state| {
-        holds_session(state)
-            && state.session_id == start.session_id
-            && start.generation == Some(state.generation)
-    })
-}
-
-/// The start label a seat shows and the action it still owes, which is none once it has joined
-/// or retired.
-pub(super) fn start_view(
-    start: Option<&SeatStart>,
-    state: Option<&GroupSeatState>,
-    fresh_action: impl FnOnce() -> String,
-) -> (&'static str, Option<String>) {
-    if state.is_some_and(|state| state.retired_at.is_some()) {
-        return ("retired", None);
-    }
-    let joined = state.is_some_and(holds_session);
-    let online = start.is_some_and(|start| {
-        start.state == SeatStartState::Online && start_holds_seat(start, state)
-    });
-    let label = if online {
-        "online"
-    } else if joined {
-        "joined"
-    } else {
-        start.map_or("planned", |start| start.state.as_str())
-    };
-    let action = (!joined).then(|| start.map_or_else(fresh_action, |start| start.action.clone()));
-    (label, action)
-}
-
 fn seat_map(seats: Vec<GroupSeatState>) -> BTreeMap<String, GroupSeatState> {
     seats
         .into_iter()
@@ -1481,21 +1383,8 @@ fn refresh_preview_starts(
     }
 }
 
-/// How a seat that has no session yet is told to join.
-pub(super) fn start_action(
-    group: &GroupId,
-    seat: &str,
-    rank: Rank,
-    provider: Option<&str>,
-) -> String {
-    let opener = if rank == Rank::Colonel {
-        "from the opening chat".to_owned()
-    } else {
-        let host =
-            provider.map_or_else(|| "an agent".to_owned(), |provider| format!("a {provider}"));
-        format!("in {host} session")
-    };
-    format!("join {opener}: formation mail join {seat} --group {group}")
+fn roster_seats(checked: &Checked) -> Vec<RosterSeat> {
+    checked.expanded.seats.iter().map(roster_seat).collect()
 }
 
 /// The applied roster record for one planned seat.

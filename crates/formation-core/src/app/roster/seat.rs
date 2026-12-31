@@ -21,10 +21,10 @@ use super::Authority;
 use super::brief;
 use super::brief::rule::OwnedEdit;
 use super::catalog;
-use super::group::GroupStatus;
 use super::legacy;
+use super::lifecycle::GroupStatus;
 use super::plan::ExpandedPlan;
-use super::staffing::start_action;
+use super::start::start_action;
 use super::{
     AssignableKind, Failure, authorize_structural, check_assignable, check_not_closed,
     expand_stored_plan, occupied_obligations, private_no_seat, retire_seat_tx, retired_set_tx,

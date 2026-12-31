@@ -13,7 +13,9 @@ pub mod plan;
 mod predecessor;
 mod rule;
 pub(super) mod seat;
+mod snapshot;
 mod staffing;
+mod start;
 #[cfg(test)]
 mod tests;
 mod unit;
@@ -44,12 +46,9 @@ pub use close::{
 pub(in crate::app) use close::{DutyParticipants, duty_gaps};
 pub use formation_store::contract::handoff::HandoffTarget;
 pub use formation_store::contract::roster::PlatoonMode;
-pub use group::{
-    DeployedUnit, DeployedUnitListing, GroupListing, GroupSource, GroupStatus, GroupSummary,
-    GroupUnlistedSeat, GroupView, GroupViewSeat, UnitMember,
-};
+pub use group::{DeployedUnit, DeployedUnitListing, GroupListing, GroupSummary, UnitMember};
 pub use handoff::{HandoffRequest, HandoffSubmission, HandoffView};
-pub use lifecycle::{SeatCounts, Status, Unreadable};
+pub use lifecycle::{GroupSource, GroupStatus, SeatCounts, Status, Unreadable};
 pub use pickup::{
     HOST_PROGRAM_PREFIX, HostOutput, HostPort, PickupOutcome, SeatPickup, StartReport, StartRequest,
 };
@@ -63,11 +62,13 @@ pub use seat::{
     SeatDetail, SeatDutyRef, SeatHistoryView, SeatListEntry, SeatListFilter, SeatListing,
     SeatMutation, SeatRetirement, UpdateSeatRequest,
 };
-pub(in crate::app) use staffing::start_holds_seat;
+pub use snapshot::{GroupUnlistedSeat, GroupView, GroupViewSeat};
 pub use staffing::{
-    ApplyRequest, DutyPin, GroupChangeReport, GroupOpening, OpenRequest, OpeningOutcome,
-    PlanApplication, StaffedSeat, Staffing, UpdateChange, UpdateRequest,
+    ApplyRequest, GroupChangeReport, GroupOpening, OpenRequest, OpeningOutcome, PlanApplication,
+    StaffedSeat, Staffing, UpdateChange, UpdateRequest,
 };
+pub use start::DutyPin;
+pub(in crate::app) use start::start_holds_seat;
 pub use unit::company::{CompanyAction, CompanyChange, CompanyRequest};
 pub(in crate::app) use unit::mode::requested_mode;
 pub use unit::mode::{ModeRequest, ModeState};
