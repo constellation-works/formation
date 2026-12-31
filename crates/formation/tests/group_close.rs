@@ -14,7 +14,7 @@ mod group;
 #[allow(dead_code, reason = "this crate uses the stdin helper")]
 mod support;
 
-use formation_store::contract::{ArtifactStatus, GroupChangeKind, GroupLifecycle};
+use formation_store::contract::{ArtifactStatus, GroupChangeKind, GroupLifecycle, rfc3339};
 use formation_store::{GroupId, HomeStore};
 use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt;
@@ -1297,6 +1297,158 @@ fn closing_duties_follow_seats_that_joined_and_skip_a_planned_retirement() {
             assert!(!message.contains("duty/0-maj-never"), "{error}");
         }
     }
+}
+
+#[test]
+fn group_close_names_blocking_seats_and_ignores_stale_busy_marks() {
+    let home = Home::new();
+    home.write_duty(b"[duty.global]\n");
+    let plan = edited(|plan| {
+        plan["units"].as_array_mut().unwrap().retain(|unit| {
+            matches!(
+                unit["id"].as_str(),
+                Some("hq" | "orbit" | "formation" | "canon")
+            )
+        });
+    });
+    home.open("stale-busy-close", &plan);
+    home.join("0-colonel", OPENING);
+    for unit in ["orbit", "formation", "canon"] {
+        let session = format!("{unit}-stale-busy-session");
+        home.join(&format!("{unit}-lt"), &session);
+        write_report(&home, unit, &session, "0", None);
+    }
+    write_summary(&home, "0", &["orbit=1", "formation=1", "canon=1"]);
+    home.ok(
+        &[
+            "group",
+            "update",
+            "g-23",
+            "--suspend",
+            "--revision",
+            "1",
+            "--json",
+        ],
+        b"",
+    );
+    let inventory = json!({
+        "closer_confirmation": {"revision": 2, "no_outside_writers": true},
+        "reconciled": true,
+        "active_writers": [],
+        "evidence": [],
+        "outstanding": [],
+    });
+    let saved = save_close_fixture(
+        &home,
+        "stale-busy-inventory",
+        OPENING,
+        2,
+        serde_json::to_string(&inventory).unwrap().as_bytes(),
+    );
+    let key = saved["artifact_id"].as_str().unwrap();
+    let close = close_args(key, None);
+    let refused = || {
+        let output = home.run_as(Some(OPENING), &close, b"");
+        assert!(!output.status.success(), "{output:?}");
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], "group_close_refused", "{error}");
+        error["error"].as_str().unwrap().to_owned()
+    };
+
+    let now = i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs(),
+    )
+    .unwrap();
+    let recent = now - 60;
+    let inside = now - 3500;
+    let outside = now - 3660;
+    let stale = now - 19 * 3600;
+    let recent_rfc = rfc3339(recent).unwrap();
+    let inside_rfc = rfc3339(inside).unwrap();
+    let stale_rfc = rfc3339(stale).unwrap();
+
+    // Active busy mark and stale busy + wake reservation block; stale busy alone does not.
+    home.sql(&format!(
+        "UPDATE group_seat SET hook_provider = 'codex', hook_busy = 1, wake_requested = 0, \
+         seen = {recent} WHERE name = 'orbit-lt';
+         UPDATE group_seat SET hook_provider = 'codex', hook_busy = 1, wake_requested = 0, \
+         seen = {stale} WHERE name = 'formation-lt';
+         UPDATE group_seat SET hook_provider = 'codex', hook_busy = 1, wake_requested = 1, \
+         seen = {stale} WHERE name = 'canon-lt';"
+    ));
+    let message = refused();
+    assert!(message.contains("1 hour"), "{message}");
+    assert!(
+        message.contains(&format!(
+            "canon-lt (has a wake reservation, last seen {stale_rfc}; \
+             retire with `formation roster retire canon-lt --confirm --group g-23`)"
+        )),
+        "{message}"
+    );
+    assert!(
+        message.contains(&format!(
+            "orbit-lt (busy, last seen {recent_rfc}; \
+             retire with `formation roster retire orbit-lt --confirm --group g-23`)"
+        )),
+        "{message}"
+    );
+    assert!(!message.contains("formation-lt"), "{message}");
+
+    // Active busy + wake reservation and a never-seen wake reservation both report accurately.
+    home.sql(&format!(
+        "UPDATE group_seat SET hook_busy = 1, wake_requested = 1, seen = {recent} \
+         WHERE name = 'orbit-lt';
+         UPDATE group_seat SET hook_busy = 0, wake_requested = 1, seen = 0 \
+         WHERE name = 'canon-lt';"
+    ));
+    let message = refused();
+    assert!(
+        message.contains(
+            "canon-lt (has a wake reservation, last seen never; \
+             retire with `formation roster retire canon-lt --confirm --group g-23`)"
+        ),
+        "{message}"
+    );
+    assert!(
+        message.contains(&format!(
+            "orbit-lt (busy and has a wake reservation, last seen {recent_rfc}; \
+             retire with `formation roster retire orbit-lt --confirm --group g-23`)"
+        )),
+        "{message}"
+    );
+    assert!(!message.contains("formation-lt"), "{message}");
+
+    // Just inside the 1-hour limit still blocks; just outside or never seen does not.
+    home.sql(&format!(
+        "UPDATE group_seat SET hook_busy = 1, wake_requested = 0, seen = {inside} \
+         WHERE name = 'canon-lt';
+         UPDATE group_seat SET hook_busy = 1, wake_requested = 0, seen = {outside} \
+         WHERE name = 'orbit-lt';
+         UPDATE group_seat SET hook_busy = 1, wake_requested = 0, seen = 0 \
+         WHERE name = 'formation-lt';"
+    ));
+    let message = refused();
+    assert!(
+        message.contains(&format!(
+            "canon-lt (busy, last seen {inside_rfc}; \
+             retire with `formation roster retire canon-lt --confirm --group g-23`)"
+        )),
+        "{message}"
+    );
+    assert!(!message.contains("orbit-lt"), "{message}");
+    assert!(!message.contains("formation-lt"), "{message}");
+
+    // Once every busy mark is stale (19h, just past 1h, or never seen), close succeeds.
+    home.sql(&format!(
+        "UPDATE group_seat SET hook_busy = 1, wake_requested = 0, seen = {stale} \
+         WHERE name = 'canon-lt';"
+    ));
+    let archived = close_without_checker(&home, key, None).unwrap();
+    assert_eq!(archived["revision"], 3, "{archived}");
+    assert_eq!(archived["closure"]["kind"], "verified", "{archived}");
 }
 
 // A system-wide installation requires root. Run the public core command through its

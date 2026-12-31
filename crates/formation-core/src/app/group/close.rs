@@ -33,6 +33,10 @@ pub use unused::{PlainCloseRequest, UnusedGroup};
 
 const MAX_INVENTORY_BYTES: u64 = 64 * 1024;
 
+/// How long a `hook_busy` mark without new seat activity still blocks group close.
+/// Matches the one-hour stale-turn window in `watch::unread`.
+const STALE_BUSY_SECONDS: i64 = 60 * 60;
+
 /// A confirmed close tied to the group revision covered by its inventory.
 pub struct CloseRequest {
     /// Group ID.
@@ -560,12 +564,8 @@ fn local_review(group: &GroupSnapshot<'_>, actor: &str, now: i64) -> Result<Revi
         ));
     }
     let seats = group.seats().list()?;
-    if seats.iter().any(|seat| {
-        seat.name != actor
-            && seat.session_id.is_some()
-            && (seat.hook_busy == Some(true) || seat.wake_requested)
-    }) {
-        return Err(refusal("a bound seat is busy or has a wake reservation"));
+    if let Some(message) = blocking_seats_refusal(&seats, actor, group.group_id().as_str(), now) {
+        return Err(refusal(&message));
     }
     let mut review = Review {
         gaps: Vec::new(),
@@ -857,6 +857,46 @@ fn verified_record(
 
 fn describe(gap: &Gap) -> String {
     format!("{} ({})", gap.id, gap.message)
+}
+
+fn blocking_seats_refusal(
+    seats: &[GroupSeatState],
+    actor: &str,
+    group_id: &str,
+    now: i64,
+) -> Option<String> {
+    let details = seats
+        .iter()
+        .filter_map(|seat| {
+            if seat.name == actor || seat.session_id.is_none() {
+                return None;
+            }
+            let busy = seat.hook_busy == Some(true)
+                && seat.seen > 0
+                && now.saturating_sub(seat.seen) < STALE_BUSY_SECONDS;
+            let state = match (busy, seat.wake_requested) {
+                (true, true) => "busy and has a wake reservation",
+                (true, false) => "busy",
+                (false, true) => "has a wake reservation",
+                (false, false) => return None,
+            };
+            let seen = rfc3339(seat.seen)
+                .filter(|_| seat.seen > 0)
+                .unwrap_or_else(|| "never".to_owned());
+            Some(format!(
+                "{} ({state}, last seen {seen}; retire with `formation roster retire {} \
+                 --confirm --group {group_id}`)",
+                seat.name, seat.name,
+            ))
+        })
+        .collect::<Vec<_>>();
+    (!details.is_empty()).then(|| {
+        format!(
+            "a bound seat is busy or has a wake reservation (busy marks expire after 1 hour \
+             without activity): {}",
+            details.join("; ")
+        )
+    })
 }
 
 /// Who confirmed that outside writers are quiet, when and for which revision, from the stored
