@@ -15,8 +15,8 @@ use serde::Serialize;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use super::chain;
 use crate::app::artifact;
+use crate::app::roster::chain;
 use crate::composition;
 use crate::runtime::Ctx;
 

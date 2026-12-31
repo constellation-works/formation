@@ -8,7 +8,7 @@ use formation_store::{GroupId, HomeSnapshot};
 use serde::Serialize;
 use std::collections::BTreeSet;
 
-use super::plan::ExpandedPlan;
+use crate::app::platoon::plan::ExpandedPlan;
 use crate::{Env, composition};
 
 /// Pinned source and its document availability, without report bodies or authority.

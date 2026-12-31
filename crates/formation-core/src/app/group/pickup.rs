@@ -25,11 +25,11 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::plan::ExpandedSeat;
-use super::seat;
 use super::staffing;
-use super::start::{Checked, start_action, start_holds_seat};
-use super::{AssignableKind, Failure, check_assignable};
+use crate::app::platoon::plan::ExpandedSeat;
+use crate::app::roster::seat;
+use crate::app::roster::start::{Checked, start_action, start_holds_seat};
+use crate::app::roster::{AssignableKind, Failure, check_assignable};
 use crate::composition;
 use crate::runtime::{Ctx, holds_session};
 

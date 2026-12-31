@@ -1,26 +1,12 @@
-//! Output rendering for platoon plans and unit definitions.
+//! Output rendering for unit definitions.
 
 use cw_cli::{Cell, Column, Sink, Table};
-use formation_core::app::roster::{ExpandedPlan, UnitDefinition};
+use formation_core::app::roster::UnitDefinition;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
 use crate::output::Mode;
 use crate::output::common::{json, stdout_result, terminal};
-
-pub(super) fn plan_output(plan: &ExpandedPlan, mode: Mode) -> ExitCode {
-    if mode == Mode::Json {
-        return json::write_json(&serde_json::json!(plan));
-    }
-    stdout_result(writeln!(
-        io::stdout().lock(),
-        "{} agent seats, {} human general, {} privates (routes granted: {})",
-        plan.agent_seats,
-        plan.human_general,
-        plan.privates,
-        plan.routes_granted
-    ))
-}
 
 pub(super) fn units_output(units: &[UnitDefinition], mode: Mode) -> ExitCode {
     if mode == Mode::Json {

@@ -2,7 +2,7 @@
 
 use clap::{ArgGroup, Args, Subcommand, ValueEnum};
 use formation_core::Env;
-use formation_core::app::roster::{
+use formation_core::app::group::{
     self, ApplyRequest, CloseEvidenceInput, CloseEvidenceRequest, CloseRequest, Command,
     GroupStatus, HandoffRequest, HandoffSubmission, OpenRequest, PlainCloseRequest, StartRequest,
     UpdateChange, UpdateRequest,
@@ -11,9 +11,9 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use super::input;
 use crate::command::common::contract::{self, GlobalOptions};
 use crate::command::common::host::{Host, HostFence};
+use crate::command::roster::input;
 use crate::output;
 
 /// Largest platoon plan read from stdin.
@@ -548,7 +548,7 @@ fn handoff(env: &Env, global: &GlobalOptions, args: Handoff) -> ExitCode {
 }
 
 fn exec(env: &Env, command: Command, mode: output::Mode) -> ExitCode {
-    roster::exec(env, command, |result| output::roster_result(result, mode))
+    group::exec(env, command, |result| output::group_result(result, mode))
 }
 
 /// Read the bounded plan on stdin and build the command that carries it.

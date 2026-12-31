@@ -1805,7 +1805,10 @@ pub(crate) fn normalize_title(group: &str, seat: &str, raw: &str) -> Result<Stri
 }
 
 /// The live chat title of one seat, with exactly one `[<group>]` prefix.
-pub(super) fn live_title(group: &GroupSnapshot<'_>, seat_id: &str) -> Result<String, Error> {
+pub(in crate::app) fn live_title(
+    group: &GroupSnapshot<'_>,
+    seat_id: &str,
+) -> Result<String, Error> {
     let record = group.record();
     let roster = group.roster().seats()?;
     let seat = find_exact_seat(&roster, seat_id, record.id.as_str())?;

@@ -1,7 +1,7 @@
 //! Output rendering for group openings, plan applications and group updates.
 
 use cw_cli::{Cell, Column, Sink, Table};
-use formation_core::app::roster::{
+use formation_core::app::group::{
     GroupChangeReport, GroupOpening, PlanApplication, SeatPickup, StaffedSeat, Staffing,
     StartReport,
 };

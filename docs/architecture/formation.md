@@ -37,13 +37,13 @@ output/
 
 ### Command handlers and host adapters
 
-`command/` defines the `Command` enum, `dispatch` routing, sixteen subcommand variants (`group` and `unit` routed through `command/roster/`) and the shared host adapters under `command/common/`.
+`command/` defines the `Command` enum, `dispatch` routing, sixteen subcommand variants (`unit` routed through `command/roster/`) and the shared host adapters under `command/common/`.
 
 | Subcommand | Role |
 | --- | --- |
 | `duty` | Validate and read the Formation home's duty file by scope and phase (`check`, `list`, `show`), inspect group assignments (`--assigned`) and record evidence (`report`, `verify`, `block`, `waive`, `handoff`) |
 | `grant` | Add, withhold, revoke, list and check **grants** (permissions delegated by the operator) |
-| `group` | Open, read, change and staff **groups** and read historical shifts |
+| `group` | `command/group.rs` calls `app::group::exec` for open, read, change, staff, handoff and close. `output/group.rs` renders group views, staffing and close receipts |
 | `hook` | Deliver unread mail through client **hooks** (Claude Code, Codex or Antigravity callbacks) |
 | `house` | Validate and load the house catalog of grants, classes, subjects and rules |
 | `init` | Install the embedded Formation skill and provider hooks |

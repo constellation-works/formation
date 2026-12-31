@@ -1378,7 +1378,7 @@ fn run_close_port(home: &Home, mut input: Value) -> Result<Value, Value> {
 #[test]
 #[ignore = "fixture subprocess used by the group close tests"]
 fn close_port_fixture_entry() {
-    use formation_core::app::roster::{self, CloseRequest, Command, FencePort, Outcome};
+    use formation_core::app::group::{self, CloseRequest, Command, FencePort, Outcome};
 
     struct ObservedPort(String, Vec<u8>, String);
 
@@ -1438,7 +1438,7 @@ fn close_port_fixture_entry() {
         )),
     });
     let env = formation_core::Env::from_process();
-    let value = roster::exec(&env, command, |result| match result {
+    let value = group::exec(&env, command, |result| match result {
         Ok(Outcome::GroupClosed(archive)) => json!({"ok": archive}),
         Ok(_) => panic!("unexpected roster outcome"),
         Err(error) => json!({"error": {"code": error.code(), "message": error.to_string()}}),
@@ -2062,7 +2062,7 @@ fn an_installed_checker_or_a_late_join_stops_the_plain_close() {
 #[test]
 #[ignore = "fixture subprocess used by the plain close test"]
 fn plain_close_fixture_entry() {
-    use formation_core::app::roster::{self, Command, FencePort, PlainCloseRequest};
+    use formation_core::app::group::{self, Command, FencePort, PlainCloseRequest};
 
     struct Port(String, PathBuf);
 
@@ -2104,7 +2104,7 @@ fn plain_close_fixture_entry() {
         host: Box::new(Port(std::env::var("FORMATION_PLAIN_CLOSE").unwrap(), home)),
     });
     let env = formation_core::Env::from_process().with_terminal(true);
-    let code = roster::exec(&env, command, |result| match result {
+    let code = group::exec(&env, command, |result| match result {
         Ok(_) => String::new(),
         Err(error) => format!("{} {error}", error.code()),
     });

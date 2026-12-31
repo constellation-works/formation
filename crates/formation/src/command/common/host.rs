@@ -1,6 +1,6 @@
 //! Run one host adapter request through the supervised subprocess boundary.
 
-use formation_core::app::roster::{FencePort, HostOutput, HostPort, host_close_fence};
+use formation_core::app::group::{FencePort, HostOutput, HostPort, host_close_fence};
 use formation_core::app::watch::{ProbeLimits, ProbeOutput};
 use std::ffi::OsString;
 use std::path::Path;

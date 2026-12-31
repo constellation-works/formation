@@ -16,12 +16,12 @@ use formation_store::{GroupRosterSeats, GroupSnapshot, HomeStore, HomeTx, Roster
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::lifecycle::GroupStatus;
-use super::plan::{ExpandedPlan, ExpandedSeat};
 use super::predecessor::{self, PredecessorBrief};
-use super::start::{Checked, DutyPin, start_action, start_view};
-use super::{AssignableKind, Failure, check_assignable, decode_stored_plan};
 use crate::app::duty;
+use crate::app::platoon::plan::{ExpandedPlan, ExpandedSeat};
+use crate::app::roster::lifecycle::GroupStatus;
+use crate::app::roster::start::{Checked, DutyPin, start_action, start_view};
+use crate::app::roster::{AssignableKind, Failure, check_assignable, decode_stored_plan, unit};
 use crate::composition;
 use crate::runtime::{Ctx, holds_session};
 
@@ -254,7 +254,7 @@ impl Diff {
             refresh_starts: Vec::new(),
             invalidated: Vec::new(),
             removed: Vec::new(),
-            unit_changes: super::unit::unit_diff_ids(current, proposed),
+            unit_changes: unit::unit_diff_ids(current, proposed),
             unchanged: 0,
         };
         for seat in &proposed.seats {
@@ -473,7 +473,7 @@ pub(super) fn open(ctx: &Ctx<'_>, request: OpenRequest) -> Result<GroupOpening, 
                 group.roster().set_unit(&seat.name, Some(unit))?;
             }
         }
-        super::unit::seed_units_from_expanded(&group, &checked.expanded, now, Some(&colonel))?;
+        unit::seed_units_from_expanded(&group, &checked.expanded, now, Some(&colonel))?;
         Ok((OpeningOutcome::Created, record.id))
     })?;
     opening(&store, &id, outcome)
@@ -587,7 +587,7 @@ pub(super) fn apply(ctx: &Ctx<'_>, request: ApplyRequest) -> Result<PlanApplicat
             })
             .collect();
         group.plan_starts(&starts, updated.revision, now)?;
-        super::unit::sync_units_from_expanded(
+        unit::sync_units_from_expanded(
             &group,
             &current.expanded,
             &checked.expanded,
@@ -632,7 +632,7 @@ fn check_plan_change(
         },
     )?;
     if !diff.is_empty() {
-        super::unit::guard_retained_commanders(
+        unit::guard_retained_commanders(
             &current.expanded,
             &proposed.expanded,
             &group.units()?,

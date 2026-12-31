@@ -13,6 +13,7 @@ mod common;
 mod completion;
 mod duty;
 mod grant;
+mod group;
 mod hook;
 mod init;
 mod mail;
@@ -41,6 +42,7 @@ pub(crate) use grant::{
     authority_list as grant_authority_list, group_list as grant_group_list,
     seat_list as grant_seat_list, write as grant_write,
 };
+pub(crate) use group::result as group_result;
 pub(crate) use hook::{
     antigravity_prompt as hook_antigravity_prompt, antigravity_stop as hook_antigravity_stop,
     empty_object as hook_empty, hook_error, hook_json, hook_rewake, hook_trust, hook_usage,
