@@ -4,7 +4,7 @@ summary: End-to-end data flow across Formation's crates and links to each compon
 reader: a contributor new to the codebase
 question: how does a command flow through Formation's crates, and which page covers each crate?
 created_date: 2026-12-08
-updated_date: 2026-12-30
+updated_date: 2026-12-31
 ---
 
 # Formation architecture overview
@@ -62,7 +62,7 @@ Older releases kept one pointer file per session in the Formation home. Nothing 
 
 ## Group and roster commands
 
-The [roster app](../../crates/formation-core/src/app/roster/mod.rs) enters through the same runtime dispatch boundary and uses the same presence rule as mail.
+The [group app](../../crates/formation-core/src/app/group/mod.rs) handles the `group` rows and the [roster app](../../crates/formation-core/src/app/roster/mod.rs) handles the `roster` rows; both enter through the same runtime dispatch boundary and use the same presence rule as mail.
 
 | Command | Storage access | Behavior |
 | --- | --- | --- |
