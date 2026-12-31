@@ -30,6 +30,11 @@ The lieutenant works from the bottom up:
    ```
 
    Say what was delivered and verified, what is unfinished and where, every blocker and hold, and the next action with its owner. Say what you could not check. To edit it, use the revision it now shows.
+   If a replacement lieutenant took over after the first lieutenant retired or went offline, the colonel must hand the platoon's command over first so the new seat holds the report assignment and receives the old seat's watches:
+
+   ```sh
+   formation unit handoff <repo> --to <new-lieutenant> --revision <group-revision> --reason "<why>" --group <group>
+   ```
 6. **Report your duties.** Every seat that took part reports its starting and closing duty with evidence, and another seat verifies each one.
    A planned seat that never joined has no reporting session and owes no closing evidence, even after retirement; do not chase a report for it.
    A seat that did join still owes its assigned duties even if since unbound or retired. Reconcile its evidence rather than dropping it.

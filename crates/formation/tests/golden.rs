@@ -99,6 +99,7 @@ fn help_output() {
         ("help/unit-update.txt", vec!["unit", "update", "--help"]),
         ("help/unit-add.txt", vec!["unit", "add", "--help"]),
         ("help/unit-move.txt", vec!["unit", "move", "--help"]),
+        ("help/unit-handoff.txt", vec!["unit", "handoff", "--help"]),
         ("help/unit-kinds.txt", vec!["unit", "kinds", "--help"]),
         ("help/unit-list.txt", vec!["unit", "list", "--help"]),
         ("help/unit-show.txt", vec!["unit", "show", "--help"]),

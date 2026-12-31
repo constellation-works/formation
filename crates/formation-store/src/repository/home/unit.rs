@@ -104,6 +104,73 @@ impl super::GroupTx<'_> {
             .map_err(error::sql)?;
         Ok(())
     }
+
+    /// Transfer command of an active platoon from `old_commander` to `new_commander` and reparent
+    /// any active, non-retired child squad commanders currently reporting to `old_commander`.
+    pub fn transfer_platoon_command(
+        &self,
+        platoon: &str,
+        old_commander: &str,
+        new_commander: &str,
+    ) -> Result<Vec<String>, Error> {
+        let changed = self
+            .conn
+            .execute(
+                "UPDATE group_unit SET commander_seat = ?4
+                  WHERE group_id = ?1 AND unit_id = ?2 AND retired_at IS NULL
+                    AND kind = 'platoon' AND commander_seat = ?3",
+                params![
+                    self.group_id().as_str(),
+                    platoon,
+                    old_commander,
+                    new_commander,
+                ],
+            )
+            .map_err(error::sql)?;
+        if changed != 1 {
+            return Err(Failure::GroupState("platoon command assignment changed").into());
+        }
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT r.name FROM group_roster_seat AS r
+                  WHERE r.group_id = ?1
+                    AND r.reports_to = ?3
+                    AND r.name IN (
+                        SELECT commander_seat FROM group_unit
+                         WHERE group_id = ?1 AND parent_id = ?2
+                           AND kind = 'squad' AND retired_at IS NULL
+                           AND commander_seat IS NOT NULL
+                    )
+                    AND NOT EXISTS (
+                        SELECT 1 FROM group_seat AS s
+                         WHERE s.group_id = r.group_id
+                           AND s.name = r.name
+                           AND s.retired_at IS NOT NULL
+                    )
+                  ORDER BY r.name ASC",
+            )
+            .map_err(error::sql)?;
+        let reparented = stmt
+            .query_map(
+                params![self.group_id().as_str(), platoon, old_commander],
+                |row| row.get::<_, String>(0),
+            )
+            .map_err(error::sql)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(error::sql)?;
+        drop(stmt);
+        for seat in &reparented {
+            self.conn
+                .execute(
+                    "UPDATE group_roster_seat SET reports_to = ?3
+                      WHERE group_id = ?1 AND name = ?2 AND reports_to = ?4",
+                    params![self.group_id().as_str(), seat, new_commander, old_commander],
+                )
+                .map_err(error::sql)?;
+        }
+        Ok(reparented)
+    }
 }
 
 pub(super) fn list_units(

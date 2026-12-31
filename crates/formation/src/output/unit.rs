@@ -34,6 +34,7 @@ pub(crate) fn result(result: Result<Outcome, formation_core::Error>, mode: Mode)
         Ok(Outcome::DeployedUnits(listing)) => deployed::deployed_units_output(&listing, mode),
         Ok(Outcome::DeployedUnit(unit)) => deployed::deployed_unit_output(&unit, mode),
         Ok(Outcome::Company(change)) => manage::company_output(&change, mode),
+        Ok(Outcome::UnitHandedOff(handoff)) => manage::handoff_output(&handoff, mode),
         Ok(Outcome::UnitUpdated(state)) => manage::mode_output(&state, mode),
         Ok(Outcome::UnitAdded(added)) => manage::added_output(&added, mode),
         Ok(Outcome::UnitRetired(retired)) => manage::retired_output(&retired, mode),

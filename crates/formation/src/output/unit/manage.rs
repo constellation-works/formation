@@ -1,6 +1,8 @@
 //! Output rendering for `unit add` and `unit retire` results.
 
-use formation_core::app::unit::{CompanyChange, ModeState, UnitAddition, UnitRetirement};
+use formation_core::app::unit::{
+    CommandHandoff, CompanyChange, ModeState, UnitAddition, UnitRetirement,
+};
 use std::io::{self, Write};
 use std::process::ExitCode;
 
@@ -167,6 +169,48 @@ pub(super) fn mode_output(state: &ModeState, mode: Mode) -> ExitCode {
     }
     let mut out = io::stdout().lock();
     stdout_result(json::to_writer_pretty(&mut out, state).and_then(|()| writeln!(out)))
+}
+
+pub(super) fn handoff_output(handoff: &CommandHandoff, mode: Mode) -> ExitCode {
+    if mode == Mode::Json {
+        return json::write_json(&serde_json::json!(handoff));
+    }
+    stdout_result(write_handoff(&mut io::stdout().lock(), handoff))
+}
+
+fn write_handoff(out: &mut impl Write, handoff: &CommandHandoff) -> io::Result<()> {
+    writeln!(
+        out,
+        "unit          {} (rev {})",
+        display_line(&handoff.unit),
+        handoff.revision
+    )?;
+    writeln!(out, "group         {}", display_line(&handoff.group))?;
+    writeln!(
+        out,
+        "command       {} -> {} (generation {})",
+        display_line(&handoff.from),
+        display_line(&handoff.to),
+        handoff.generation
+    )?;
+    writeln!(out, "by            {}", display_line(&handoff.actor))?;
+    writeln!(out, "at            {}", handoff.at)?;
+    writeln!(out, "reason        {}", display_line(&handoff.reason))?;
+    if !handoff.watches_transferred.is_empty() {
+        writeln!(
+            out,
+            "watches       {}",
+            display_line(&handoff.watches_transferred.join(", "))
+        )?;
+    }
+    if !handoff.reports_reparented.is_empty() {
+        writeln!(
+            out,
+            "reparented    {}",
+            display_line(&handoff.reports_reparented.join(", "))
+        )?;
+    }
+    Ok(())
 }
 
 pub(super) fn company_output(change: &CompanyChange, mode: Mode) -> ExitCode {
