@@ -191,8 +191,8 @@ impl<'a> App for Update<'a> {
     }
 
     fn run(ctx: &Ctx<'_>, cmd: Command<'a>) -> Result<Report, Error> {
-        let roots = composition::init_roots(ctx.env)?;
-        update(ctx.env, &roots.formation, &cmd)
+        let formation = composition::formation_home(ctx.env)?;
+        update(ctx.env, &formation, &cmd)
     }
 }
 

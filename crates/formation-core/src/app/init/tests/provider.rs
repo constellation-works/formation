@@ -37,7 +37,7 @@ impl Alias {
             formation: at.join("formation"),
             claude: at.join("claude"),
             codex: at.join("codex"),
-            agents_skills: at.join("skills"),
+            agents_skills: at.join(".agents").join("skills"),
             gemini: at.join("gemini"),
         };
         let (direct, aliased) = (roots_at(&home), roots_at(&alias));
@@ -319,9 +319,10 @@ fn partial_failure_through_an_alias_keeps_the_new_digest_authoritative() {
     let owned = &receipt["providers"]["codex"];
     let files = owned["files"].as_object().unwrap();
     assert_eq!(files.len(), 2, "{receipt}");
+    let physical = direct.canonicalize().unwrap();
     for name in ["a.md", "b.md"] {
-        let via_alias = aliased.join(".agents/skills/formation").join(name);
-        assert!(files.contains_key(via_alias.to_str().unwrap()), "{receipt}");
+        let key = physical.join(".agents/skills/formation").join(name);
+        assert!(files.contains_key(key.to_str().unwrap()), "{receipt}");
     }
     assert_eq!(owned["hooks"].as_object().unwrap().len(), 1, "{receipt}");
 

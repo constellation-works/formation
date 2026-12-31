@@ -2,15 +2,18 @@
 
 use cw_base::Error;
 use formation_store::scaffold::{self, Entry};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use super::hook::Groups;
 use super::provider::{self, Layout};
 use super::receipt::{Owned, Receipt};
 use super::{HookProvider, Item, Status, file};
 use crate::Env;
-use crate::composition::{self, InitRoots};
+use crate::composition::{self, InitEnv};
 use crate::runtime::{self, App, AuditAction, Ctx, RoomAccess};
+
+const LEGACY_RELATIVE_DETAIL: &str =
+    "recorded with a relative path by an older release; remove this path by hand";
 
 /// Whether to apply the cleanup.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -60,11 +63,12 @@ pub fn exec<R>(env: &Env, command: Command, finish: impl FnOnce(Result<Report, E
     runtime::exec::<Uninstall, R>(env, command, finish)
 }
 
-fn uninstall(roots: &InitRoots, command: Command) -> Result<Report, Error> {
-    let home = if scaffold::inspect(&roots.formation)? == Entry::Link {
-        scaffold::canonical(&roots.formation)?
+fn uninstall(roots: &InitEnv, command: Command) -> Result<Report, Error> {
+    let formation = roots.formation();
+    let home = if scaffold::inspect(formation)? == Entry::Link {
+        scaffold::canonical(formation)?
     } else {
-        roots.formation.clone()
+        formation.to_path_buf()
     };
     let path = home.join("init.json");
     let preview = command == Command::Preview;
@@ -130,6 +134,17 @@ fn uninstall(roots: &InitRoots, command: Command) -> Result<Report, Error> {
         next.push("Run formation uninstall --confirm to apply these changes.".into());
     }
     if !receipt.providers.is_empty() {
+        if items.iter().any(|item| {
+            item.detail
+                .as_deref()
+                .is_some_and(|detail| detail.starts_with(LEGACY_RELATIVE_DETAIL))
+        }) {
+            next.push(
+                "Entries recorded with a relative path by an older release cannot be matched \
+                 automatically; remove those files and hook entries by hand."
+                    .into(),
+            );
+        }
         next.push(
             "Check preserved paths and rerun with the original client profiles before removing \
              the CLI."
@@ -148,7 +163,7 @@ fn uninstall(roots: &InitRoots, command: Command) -> Result<Report, Error> {
 }
 
 fn retire(
-    roots: &InitRoots,
+    roots: &InitEnv,
     command: Command,
     receipt: &mut Receipt,
     items: &mut Vec<Item>,
@@ -162,31 +177,36 @@ fn retire(
         let Some(owned) = receipt.providers.get_mut(name) else {
             continue;
         };
-        let layout = provider::layout(roots, provider);
+        let layout = provider::layout(roots.resolve_provider(provider)?, provider);
         if provider == HookProvider::Codex
             && !owned.files.is_empty()
             && let Some(agents) = layout.root.parent()
-            && let Some(error) = provider::dir_refusal(agents, layout.root)
+            && let Some(error) = provider::dir_refusal(agents, &layout.root)
         {
             return Err(error);
         }
         retire_files(&layout, command, owned, items)?;
-        let active = layout.hooks.as_ref().and_then(|(_, path)| {
-            provider::previous_key(&owned.hooks, path, &file::key(path)).cloned()
-        });
+        let exact_hook = layout.hooks.as_ref().map(|(_, path)| file::key(path));
+        let active = exact_hook
+            .as_ref()
+            .filter(|key| owned.hooks.contains_key(*key))
+            .cloned();
         for key in owned
             .hooks
             .keys()
             .filter(|key| Some(*key) != active.as_ref())
         {
-            items.push(outside(key));
+            items.push(preserved_hook(
+                key,
+                layout.hooks.as_ref().map(|(_, path)| path.as_path()),
+            ));
         }
-        if let (Some((root, path)), Some(key)) = (layout.hooks, active) {
+        if let (Some((root, path)), Some(key)) = (&layout.hooks, active) {
             if let Some(error) = provider::dir_refusal(root, root) {
                 return Err(error);
             }
             let (mut item, remaining) =
-                provider::merge_hooks(root, &path, &Groups::new(), &owned.hooks[&key], command)?;
+                provider::merge_hooks(root, path, &Groups::new(), &owned.hooks[&key], command)?;
             if remaining.is_empty() {
                 owned.hooks.remove(&key);
             }
@@ -204,7 +224,7 @@ fn retire(
 }
 
 fn retire_files(
-    layout: &Layout<'_>,
+    layout: &Layout,
     command: Command,
     owned: &mut Owned,
     items: &mut Vec<Item>,
@@ -213,11 +233,11 @@ fn retire_files(
     let mut processed = Vec::new();
     for (key, digest) in &owned.files {
         let Some(path) = local_file(base, Path::new(key)) else {
-            items.push(outside(key));
+            items.push(preserved_file(base, key));
             continue;
         };
         if let Some(parent) = path.parent()
-            && let Some(error) = provider::dir_refusal(layout.root, parent)
+            && let Some(error) = provider::dir_refusal(&layout.root, parent)
         {
             return Err(error);
         }
@@ -234,7 +254,7 @@ fn retire_files(
     // Keep the keys until cleanup succeeds so a retry can finish removing the
     // empty plugin directory even if all its files were removed on the first pass.
     if command == Command::Confirm && !processed.is_empty() {
-        if let Some(error) = provider::dir_refusal(layout.root, &layout.skill) {
+        if let Some(error) = provider::dir_refusal(&layout.root, &layout.skill) {
             return Err(error);
         }
         scaffold::remove_empty_dir(&layout.skill)?;
@@ -257,22 +277,63 @@ fn outside(key: &str) -> Item {
     }
 }
 
-/// Accept an alternate spelling of HOME, but operate through the current root.
-/// No component taken from the receipt can walk back out of the installation.
-fn local_file(base: &Path, recorded: &Path) -> Option<PathBuf> {
-    if !recorded.is_absolute()
-        || recorded
-            .components()
-            .any(|part| part == Component::ParentDir)
+fn legacy_relative(key: &str) -> Item {
+    Item {
+        path: PathBuf::from(key),
+        status: Status::Preserved,
+        detail: Some(LEGACY_RELATIVE_DETAIL.into()),
+    }
+}
+
+fn resolved_mismatch(key: &str, target: &Path) -> Item {
+    Item {
+        path: PathBuf::from(key),
+        status: Status::Preserved,
+        detail: Some(format!(
+            "recorded path resolves to {}; if this is the profile you installed, run \
+             `formation init` with it first",
+            target.display()
+        )),
+    }
+}
+
+fn preserved_file(base: &Path, key: &str) -> Item {
+    let recorded = Path::new(key);
+    if !recorded.is_absolute() {
+        return legacy_relative(key);
+    }
+    if provider::is_absolute_clean(recorded)
+        && let Some(parent) = recorded.parent()
+        && let Some(anchor) = parent
+            .ancestors()
+            .find(|dir| provider::same_path(dir, base))
+        && let Ok(relative) = recorded.strip_prefix(anchor)
     {
+        return resolved_mismatch(key, &base.join(relative));
+    }
+    outside(key)
+}
+
+fn preserved_hook(key: &str, current: Option<&Path>) -> Item {
+    let recorded = Path::new(key);
+    if !recorded.is_absolute() {
+        return legacy_relative(key);
+    }
+    if let Some(current) = current
+        && provider::is_absolute_clean(recorded)
+        && provider::same_path(recorded, current)
+    {
+        return resolved_mismatch(key, current);
+    }
+    outside(key)
+}
+
+/// Accept a recorded file path only when it is literally under the current verified physical root.
+/// Re-resolving a mismatched recorded path through today's symlinks can lead into another profile.
+fn local_file(base: &Path, recorded: &Path) -> Option<PathBuf> {
+    if !provider::is_absolute_clean(recorded) {
         return None;
     }
     let parent = recorded.parent()?;
-    if parent.starts_with(base) {
-        return Some(recorded.to_path_buf());
-    }
-    let anchor = parent
-        .ancestors()
-        .find(|dir| provider::same_path(dir, base))?;
-    Some(base.join(recorded.strip_prefix(anchor).ok()?))
+    parent.starts_with(base).then(|| recorded.to_path_buf())
 }

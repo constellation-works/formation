@@ -9,7 +9,7 @@
 )]
 
 use cw_base::{Error, Kind};
-use formation_store::contract::{ADMIRAL, GENERAL, GroupIdOrigin, GroupLifecycle};
+use formation_store::contract::{ADMIRAL, GENERAL, GroupIdOrigin, GroupLifecycle, HookProvider};
 use formation_store::{GroupId, HomeStore, InvalidGroupId, InvalidSessionId, SessionId, Store};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -318,7 +318,8 @@ enum ResolvedTargetStore {
     },
 }
 
-/// The directories `formation init` writes under.
+/// The directories `formation init` writes under, used by core unit tests.
+#[cfg(test)]
 pub(crate) struct InitRoots {
     /// The Formation home (`$FORMATION_HOME` or `~/.formation`).
     pub(crate) formation: PathBuf,
@@ -330,6 +331,129 @@ pub(crate) struct InitRoots {
     pub(crate) agents_skills: PathBuf,
     /// Antigravity's configuration directory (`~/.gemini`).
     pub(crate) gemini: PathBuf,
+}
+
+/// Verified physical roots for one provider's skill and hook locations.
+pub(crate) struct ProviderRoots {
+    /// The directory whose presence enables auto-detection.
+    pub(crate) detect: PathBuf,
+    /// The directory under which missing skill or plugin subdirectories may be created.
+    pub(crate) root: PathBuf,
+    /// The hook root directory when hooks merge into a shared document.
+    pub(crate) hooks_root: Option<PathBuf>,
+}
+
+/// Lazy provider-root resolver for `formation init` and `formation uninstall`.
+///
+/// Resolving each provider only when selected keeps an invalid setting on an unused provider from
+/// blocking another provider, while anchoring every active provider to its physical path without
+/// dereferencing `.agents`, `.claude`, `.codex` or `.gemini` themselves.
+pub(crate) struct InitEnv {
+    formation: PathBuf,
+    user_home: PathBuf,
+    claude_config_dir: Option<PathBuf>,
+    codex_home: Option<PathBuf>,
+    cwd: Option<PathBuf>,
+    #[cfg(test)]
+    fixed: Option<InitRoots>,
+}
+
+impl InitEnv {
+    #[cfg(test)]
+    pub(crate) fn fixed(roots: InitRoots) -> Self {
+        Self {
+            formation: roots.formation.clone(),
+            user_home: PathBuf::new(),
+            claude_config_dir: None,
+            codex_home: None,
+            cwd: None,
+            fixed: Some(roots),
+        }
+    }
+
+    pub(crate) fn formation(&self) -> &Path {
+        &self.formation
+    }
+
+    pub(crate) fn resolve_provider(&self, provider: HookProvider) -> Result<ProviderRoots, Error> {
+        #[cfg(test)]
+        if let Some(roots) = &self.fixed {
+            return Ok(match provider {
+                HookProvider::Claude => ProviderRoots {
+                    detect: roots.claude.clone(),
+                    root: roots.claude.clone(),
+                    hooks_root: Some(roots.claude.clone()),
+                },
+                HookProvider::Codex => ProviderRoots {
+                    detect: roots.codex.clone(),
+                    root: roots.agents_skills.clone(),
+                    hooks_root: Some(roots.codex.clone()),
+                },
+                HookProvider::Antigravity => ProviderRoots {
+                    detect: roots.gemini.clone(),
+                    root: roots.gemini.clone(),
+                    hooks_root: None,
+                },
+            });
+        }
+        match provider {
+            HookProvider::Claude => {
+                let claude = match &self.claude_config_dir {
+                    Some(raw) => self.resolve_root(raw)?,
+                    None => self.resolve_home()?.join(".claude"),
+                };
+                Ok(ProviderRoots {
+                    detect: claude.clone(),
+                    root: claude.clone(),
+                    hooks_root: Some(claude),
+                })
+            }
+            HookProvider::Codex => {
+                let home = self.resolve_home()?;
+                let codex = match &self.codex_home {
+                    Some(raw) => self.resolve_root(raw)?,
+                    None => home.join(".codex"),
+                };
+                // Keep `.agents` and `skills` un-dereferenced so link refusals on `~/.agents`
+                // still fire instead of following a swapped link into another profile.
+                let agents_skills = home.join(".agents").join("skills");
+                Ok(ProviderRoots {
+                    detect: codex.clone(),
+                    root: agents_skills,
+                    hooks_root: Some(codex),
+                })
+            }
+            HookProvider::Antigravity => {
+                let gemini = self.resolve_home()?.join(".gemini");
+                Ok(ProviderRoots {
+                    detect: gemini.clone(),
+                    root: gemini,
+                    hooks_root: None,
+                })
+            }
+        }
+    }
+
+    fn resolve_home(&self) -> Result<PathBuf, Error> {
+        let absolute = self.absolutize(&self.user_home)?;
+        formation_store::scaffold::resolve_dir(&absolute)
+    }
+
+    fn resolve_root(&self, raw: &Path) -> Result<PathBuf, Error> {
+        let absolute = self.absolutize(raw)?;
+        formation_store::scaffold::resolve_root(&absolute)
+    }
+
+    fn absolutize(&self, raw: &Path) -> Result<PathBuf, Error> {
+        if raw.is_absolute() {
+            return Ok(raw.to_path_buf());
+        }
+        let cwd = match self.cwd.as_deref() {
+            Some(cwd) => cwd.to_path_buf(),
+            None => std::env::current_dir().map_err(ComposeError::CurrentDir)?,
+        };
+        Ok(cwd.join(raw))
+    }
 }
 
 pub(crate) enum ReadTarget {
@@ -438,21 +562,17 @@ pub(crate) fn find_program(env: &Env, program: &str) -> Option<PathBuf> {
         .find(|path| formation_store::scaffold::is_executable(path))
 }
 
-/// Resolve the directories `formation init` writes under.
-pub(crate) fn init_roots(env: &Env) -> Result<InitRoots, Error> {
+/// Capture the lazy provider-root resolver for `formation init` and `formation uninstall`.
+pub(crate) fn init_roots(env: &Env) -> Result<InitEnv, Error> {
     let home = user_home(env)?;
-    Ok(InitRoots {
+    Ok(InitEnv {
         formation: formation_home(env)?,
-        claude: env
-            .claude_config_dir
-            .clone()
-            .unwrap_or_else(|| home.join(".claude")),
-        codex: env
-            .codex_home
-            .clone()
-            .unwrap_or_else(|| home.join(".codex")),
-        agents_skills: home.join(".agents").join("skills"),
-        gemini: home.join(".gemini"),
+        user_home: home,
+        claude_config_dir: env.claude_config_dir.clone(),
+        codex_home: env.codex_home.clone(),
+        cwd: env.cwd.clone(),
+        #[cfg(test)]
+        fixed: None,
     })
 }
 

@@ -23,8 +23,9 @@ use formation_store::scaffold;
 use std::path::{Path, PathBuf};
 
 use crate::Env;
-use crate::composition::{self, InitRoots};
+use crate::composition::{self, InitEnv};
 use crate::runtime::{self, App, AuditAction, Ctx, RoomAccess};
+use provider::Layout;
 use receipt::Receipt;
 
 pub use formation_store::contract::HookProvider;
@@ -133,9 +134,9 @@ pub struct Report {
 
 /// What auto-detection made of one provider.
 enum Choice {
-    /// Named, or its directory exists.
-    Install(HookProvider),
-    /// Its directory exists but is refused; the error names the path and why.
+    /// Named, or its directory exists, paired with its verified layout.
+    Install(HookProvider, Layout),
+    /// Its directory exists or its path is refused; the error names the path and why.
     Held(HookProvider, Error),
 }
 
@@ -156,7 +157,7 @@ impl<'a> App for Init<'a> {
 
     fn run(ctx: &Ctx<'_>, cmd: Command<'a>) -> Result<Report, Error> {
         let roots = composition::init_roots(ctx.env)?;
-        install(&roots, &cmd)
+        install_with(&roots, &cmd)
     }
 }
 
@@ -181,17 +182,30 @@ pub fn exec<R>(env: &Env, cmd: Command<'_>, finish: impl FnOnce(Result<Report, E
     runtime::exec::<Init<'_>, R>(env, cmd, finish)
 }
 
-fn install(roots: &InitRoots, cmd: &Command<'_>) -> Result<Report, Error> {
+#[cfg(test)]
+fn install(roots: &composition::InitRoots, cmd: &Command<'_>) -> Result<Report, Error> {
+    let env = InitEnv::fixed(composition::InitRoots {
+        formation: roots.formation.clone(),
+        claude: roots.claude.clone(),
+        codex: roots.codex.clone(),
+        agents_skills: roots.agents_skills.clone(),
+        gemini: roots.gemini.clone(),
+    });
+    install_with(&env, cmd)
+}
+
+fn install_with(roots: &InitEnv, cmd: &Command<'_>) -> Result<Report, Error> {
     let selected = select(roots, &cmd.providers)?;
-    let receipt_path = roots.formation.join("init.json");
+    let formation = roots.formation();
+    let receipt_path = formation.join("init.json");
     let (preflight_receipt, _) = Receipt::load(&receipt_path)?;
     let mut choices = Vec::new();
     for choice in selected {
         match choice {
-            Choice::Install(provider) => {
-                match provider::refusal(roots, provider, &cmd.payload, &preflight_receipt)? {
+            Choice::Install(provider, layout) => {
+                match provider::refusal(&layout, provider, &cmd.payload, &preflight_receipt)? {
                     Some(refusal) => choices.push(Choice::Held(provider, refusal)),
-                    None => choices.push(Choice::Install(provider)),
+                    None => choices.push(Choice::Install(provider, layout)),
                 }
             }
             held @ Choice::Held(..) => choices.push(held),
@@ -211,10 +225,10 @@ fn install(roots: &InitRoots, cmd: &Command<'_>) -> Result<Report, Error> {
     {
         let mut can_install = false;
         for choice in &choices {
-            if let Choice::Install(provider) = choice {
+            if let Choice::Install(provider, layout) = choice {
                 let owned = *provider == HookProvider::Antigravity
                     && preflight_receipt.providers.contains_key(provider.as_str());
-                if provider::plugin_installed(roots, *provider, owned)?.is_none() {
+                if provider::plugin_installed(layout, *provider, owned)?.is_none() {
                     can_install = true;
                     break;
                 }
@@ -225,18 +239,18 @@ fn install(roots: &InitRoots, cmd: &Command<'_>) -> Result<Report, Error> {
         }
     }
     let mut home = Vec::new();
-    home.push(directory(&roots.formation, &roots.formation)?);
-    let _lock = scaffold::lock(&roots.formation.join("init.lock"))?;
+    home.push(directory(formation, formation)?);
+    let _lock = scaffold::lock(&formation.join("init.lock"))?;
     home.push(duty_example(
-        &roots.formation.join(composition::DUTY_FILE),
+        &formation.join(composition::DUTY_FILE),
         cmd.duty_example,
     )?);
     let (mut receipt, receipt_before) = Receipt::load(&receipt_path)?;
     let mut reports = Vec::new();
     for choice in choices {
         match choice {
-            Choice::Install(provider) => {
-                match provider::install(roots, provider, &cmd.payload, &mut receipt) {
+            Choice::Install(provider, layout) => {
+                match provider::install(&layout, provider, &cmd.payload, &mut receipt) {
                     Ok(report) => reports.push(report),
                     Err(error) => {
                         receipt.version = cmd.version.to_owned();
@@ -297,29 +311,39 @@ fn install(roots: &InitRoots, cmd: &Command<'_>) -> Result<Report, Error> {
 /// The providers to install: those named, or every provider whose directory exists. Only a
 /// missing directory is absent; a refused one is held back with its refusal, which is reported
 /// as a skip beside the providers that install. When none can install, the refusal is the error.
-fn select(roots: &InitRoots, named: &[HookProvider]) -> Result<Vec<Choice>, Error> {
+fn select(roots: &InitEnv, named: &[HookProvider]) -> Result<Vec<Choice>, Error> {
     let all = [
         HookProvider::Claude,
         HookProvider::Codex,
         HookProvider::Antigravity,
     ];
     if !named.is_empty() {
-        return Ok(all
-            .into_iter()
-            .filter(|provider| named.contains(provider))
-            .map(Choice::Install)
-            .collect());
+        let mut choices = Vec::new();
+        for provider in all.into_iter().filter(|provider| named.contains(provider)) {
+            match roots.resolve_provider(provider) {
+                Ok(resolved) => {
+                    choices.push(Choice::Install(
+                        provider,
+                        provider::layout(resolved, provider),
+                    ));
+                }
+                Err(refusal) => choices.push(Choice::Held(provider, refusal)),
+            }
+        }
+        return Ok(choices);
     }
     let mut choices = Vec::new();
     for provider in all {
-        let root = match provider {
-            HookProvider::Claude => &roots.claude,
-            HookProvider::Codex => &roots.codex,
-            HookProvider::Antigravity => &roots.gemini,
+        let layout = match roots.resolve_provider(provider) {
+            Ok(resolved) => provider::layout(resolved, provider),
+            Err(refusal) => {
+                choices.push(Choice::Held(provider, refusal));
+                continue;
+            }
         };
-        match scaffold::inspect(root) {
+        match scaffold::inspect(&layout.detect) {
             Ok(scaffold::Entry::Missing) => {}
-            Ok(_) => choices.push(Choice::Install(provider)),
+            Ok(_) => choices.push(Choice::Install(provider, layout)),
             Err(refusal) => choices.push(Choice::Held(provider, refusal)),
         }
     }
@@ -327,12 +351,13 @@ fn select(roots: &InitRoots, named: &[HookProvider]) -> Result<Vec<Choice>, Erro
         .iter()
         .any(|choice| matches!(choice, Choice::Held(..)))
     {
+        let formation = roots.formation();
         let antigravity_owned = if choices
             .iter()
-            .any(|choice| matches!(choice, Choice::Install(HookProvider::Antigravity)))
-            && matches!(scaffold::inspect(&roots.formation)?, scaffold::Entry::Dir)
+            .any(|choice| matches!(choice, Choice::Install(HookProvider::Antigravity, _)))
+            && matches!(scaffold::inspect(formation)?, scaffold::Entry::Dir)
         {
-            Receipt::load(&roots.formation.join("init.json"))?
+            Receipt::load(&formation.join("init.json"))?
                 .0
                 .providers
                 .contains_key(HookProvider::Antigravity.as_str())
@@ -341,9 +366,9 @@ fn select(roots: &InitRoots, named: &[HookProvider]) -> Result<Vec<Choice>, Erro
         };
         let mut can_install = false;
         for choice in &choices {
-            if let Choice::Install(provider) = choice {
+            if let Choice::Install(provider, layout) = choice {
                 let owned = *provider == HookProvider::Antigravity && antigravity_owned;
-                if provider::plugin_installed(roots, *provider, owned)?.is_none() {
+                if provider::plugin_installed(layout, *provider, owned)?.is_none() {
                     can_install = true;
                     break;
                 }
@@ -355,7 +380,7 @@ fn select(roots: &InitRoots, named: &[HookProvider]) -> Result<Vec<Choice>, Erro
     }
     if choices
         .iter()
-        .any(|choice| matches!(choice, Choice::Install(_)))
+        .any(|choice| matches!(choice, Choice::Install(..)))
     {
         return Ok(choices);
     }
@@ -381,7 +406,7 @@ fn unselected(choices: Vec<Choice>) -> Error {
         .into_iter()
         .filter_map(|choice| match choice {
             Choice::Held(_, refusal) => Some(refusal),
-            Choice::Install(_) => None,
+            Choice::Install(..) => None,
         })
         .collect();
     if refusals.len() < 2 {
