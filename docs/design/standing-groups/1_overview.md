@@ -7,7 +7,7 @@ status: Draft
 feature: standing-groups
 doc_role: overview
 stage: designing
-next: Complete the remaining confirmation trial cases (app terminal panel, SSH, long lists, Linux, screen-control session) before authorizing implementation.
+next: Complete the remaining confirmation trial cases before authorizing implementation.
 type: design
 summary: What a team keeps across shifts, what ends at close and why a unit needs explicit grants.
 tags: [standing-groups]

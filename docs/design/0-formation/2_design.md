@@ -140,8 +140,11 @@ and the [earlier retirement record](references/retirement.md).
 
 ## 8. Concerns & Honest Limitations
 
-- The confirmation window and operating system check remain untried.
-  A machine that cannot verify the operator must rely on day grants.
+- An [initial macOS trial](../standing-groups/2_design.md#macos-trial-december-2026)
+  passed for the confirmation window and password check on 2026-12-31;
+  the app terminal panel, SSH, long lists, Linux and a session with
+  screen control remain untried. A machine that cannot verify the
+  operator must rely on day grants.
 - A host can deliver mail without waking a session. A seat must know
   which delivery route was verified on its own host.
 - A person still judges whether an action fits a written limit. Formation
