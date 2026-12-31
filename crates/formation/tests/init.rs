@@ -767,7 +767,18 @@ fn uninstall_preserves_distinct_profile_when_parent_alias_repoints() {
     assert_eq!(report["changed"], false, "{report}");
     assert!(
         report["items"].as_array().unwrap().iter().all(|item| {
-            item["status"] == "preserved" && item["detail"] == "outside the current installation"
+            item["status"] == "preserved"
+                && item["detail"]
+                    == "recorded with a relative path by an older release; remove this path by hand"
+        }),
+        "{report}"
+    );
+    assert!(
+        report["next"].as_array().unwrap().iter().any(|line| {
+            line.as_str().is_some_and(|text| {
+                text.contains("recorded with a relative path by an older release")
+                    && text.contains("by hand")
+            })
         }),
         "{report}"
     );
@@ -777,6 +788,365 @@ fn uninstall_preserves_distinct_profile_when_parent_alias_repoints() {
         settings_before
     );
     assert_eq!(read_json(&receipt_path), legacy_receipt);
+}
+
+/// Uninstall accepts a recorded path only when it literally matches the current physical path:
+/// (A) legacy alias receipts across both changed and unchanged parent aliases, (B) a real parent
+/// directory later replaced by a symlink to another profile, and (C) `~/.agents` replaced by a
+/// symlink to another home's `.agents`.
+#[test]
+fn uninstall_blocks_alias_swap_real_parent_swap_and_agents_link_swap() {
+    // Case A (old alias record, e.g. from an older release): both changed and unchanged aliases.
+    {
+        let root = TempRoot::new("FORMATION").unwrap();
+        let home1 = root.path().join("home1");
+        let home2 = root.path().join("home2");
+        let profile1 = root.path().join("profile1");
+        let profile2 = root.path().join("profile2");
+        for dir in [&home1, &home2, &profile1, &profile2] {
+            make_dir(dir, 0o755);
+        }
+        let active = root.path().join("active");
+        std::os::unix::fs::symlink(&profile1, &active).unwrap();
+        let formation1 = home1.join(".formation");
+        let formation2 = home2.join(".formation");
+
+        for (home, formation, base) in [
+            (&home1, &formation1, &active),
+            (&home2, &formation2, &profile2),
+        ] {
+            let out = SpawnedChild::spawn(
+                root.command(env!("CARGO_BIN_EXE_formation"))
+                    .env("HOME", home)
+                    .env("FORMATION_HOME", formation)
+                    .env("CLAUDE_CONFIG_DIR", base.join(".claude-alt"))
+                    .env("CODEX_HOME", base.join(".codex-alt"))
+                    .args([
+                        "init",
+                        "--provider",
+                        "claude",
+                        "--provider",
+                        "codex",
+                        "--json",
+                    ]),
+            )
+            .wait_within(Duration::from_secs(10));
+            assert!(out.status.success(), "{out:?}");
+        }
+
+        // Rewrite profile1's receipt keys to the alias spelling an older release recorded.
+        let receipt1_path = formation1.join("init.json");
+        let p1_phys = physical_path(&profile1);
+        let p1_text = p1_phys.to_str().unwrap();
+        let alias_text = active.to_str().unwrap();
+        let aliased_receipt_bytes = std::fs::read_to_string(&receipt1_path)
+            .unwrap()
+            .replace(p1_text, alias_text);
+        std::fs::write(&receipt1_path, &aliased_receipt_bytes).unwrap();
+        set_mode(&receipt1_path, 0o600);
+        let aliased_receipt = read_json(&receipt1_path);
+
+        // Snapshot profile2 before repointing `active -> profile2`.
+        let p2_skill = profile2.join(".claude-alt/skills/formation");
+        let p2_snap: Vec<_> = files(&p2_skill)
+            .into_iter()
+            .map(|rel| (rel.clone(), std::fs::read(p2_skill.join(&rel)).unwrap()))
+            .collect();
+        let p2_claude_hooks = std::fs::read(profile2.join(".claude-alt/settings.json")).unwrap();
+        let p2_codex_hooks = std::fs::read(profile2.join(".codex-alt/hooks.json")).unwrap();
+
+        std::fs::remove_file(&active).unwrap();
+        std::os::unix::fs::symlink(&profile2, &active).unwrap();
+
+        let p2_phys = physical_path(&profile2);
+        let p2_phys_str = p2_phys.to_str().unwrap();
+        for extra in [&[][..], &["--confirm"][..]] {
+            let out = SpawnedChild::spawn(
+                root.command(env!("CARGO_BIN_EXE_formation"))
+                    .env("HOME", &home1)
+                    .env("FORMATION_HOME", &formation1)
+                    .env("CLAUDE_CONFIG_DIR", active.join(".claude-alt"))
+                    .env("CODEX_HOME", active.join(".codex-alt"))
+                    .args(["uninstall", "--json"])
+                    .args(extra),
+            )
+            .wait_within(Duration::from_secs(10));
+            assert!(out.status.success(), "{extra:?}: {out:?}");
+            let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+            let preserved: Vec<&Value> = report["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|item| {
+                    item["path"]
+                        .as_str()
+                        .is_some_and(|path| path.starts_with(alias_text))
+                })
+                .collect();
+            let expected_count = aliased_receipt["providers"]["claude"]["files"]
+                .as_object()
+                .unwrap()
+                .len()
+                + 2;
+            assert_eq!(preserved.len(), expected_count, "{extra:?}: {report}");
+            assert!(
+                preserved.iter().all(|item| {
+                    item["status"] == "preserved"
+                        && item["detail"].as_str().is_some_and(|detail| {
+                            detail.contains(p2_phys_str)
+                                && detail.contains("run `formation init` with it first")
+                        })
+                }),
+                "{extra:?}: {report}"
+            );
+        }
+        for (rel, bytes) in &p2_snap {
+            assert_eq!(&std::fs::read(p2_skill.join(rel)).unwrap(), bytes);
+        }
+        assert_eq!(
+            std::fs::read(profile2.join(".claude-alt/settings.json")).unwrap(),
+            p2_claude_hooks
+        );
+        assert_eq!(
+            std::fs::read(profile2.join(".codex-alt/hooks.json")).unwrap(),
+            p2_codex_hooks
+        );
+        assert_eq!(
+            read_json(&receipt1_path)["providers"]["claude"],
+            aliased_receipt["providers"]["claude"]
+        );
+        assert_eq!(
+            read_json(&receipt1_path)["providers"]["codex"]["hooks"],
+            aliased_receipt["providers"]["codex"]["hooks"]
+        );
+
+        // Unchanged alias: point back to profile1, run `init` once to rewrite physical keys, then
+        // `uninstall --confirm` removes everything cleanly.
+        std::fs::remove_file(&active).unwrap();
+        std::os::unix::fs::symlink(&profile1, &active).unwrap();
+        let refresh = SpawnedChild::spawn(
+            root.command(env!("CARGO_BIN_EXE_formation"))
+                .env("HOME", &home1)
+                .env("FORMATION_HOME", &formation1)
+                .env("CLAUDE_CONFIG_DIR", active.join(".claude-alt"))
+                .env("CODEX_HOME", active.join(".codex-alt"))
+                .args([
+                    "init",
+                    "--provider",
+                    "claude",
+                    "--provider",
+                    "codex",
+                    "--json",
+                ]),
+        )
+        .wait_within(Duration::from_secs(10));
+        assert!(refresh.status.success(), "{refresh:?}");
+        let cleanup = SpawnedChild::spawn(
+            root.command(env!("CARGO_BIN_EXE_formation"))
+                .env("HOME", &home1)
+                .env("FORMATION_HOME", &formation1)
+                .env("CLAUDE_CONFIG_DIR", active.join(".claude-alt"))
+                .env("CODEX_HOME", active.join(".codex-alt"))
+                .args(["uninstall", "--confirm", "--json"]),
+        )
+        .wait_within(Duration::from_secs(10));
+        assert!(cleanup.status.success(), "{cleanup:?}");
+        assert_eq!(read_json(&receipt1_path)["providers"], json!({}));
+        assert!(!profile1.join(".claude-alt/skills/formation").exists());
+    }
+
+    // Case B: parent was a real folder at install time, later replaced by a symlink to profile 2.
+    {
+        let root = TempRoot::new("FORMATION").unwrap();
+        let home1 = root.path().join("home1");
+        let home2 = root.path().join("home2");
+        let parent1 = root.path().join("parent1");
+        let parent2 = root.path().join("parent2");
+        for dir in [&home1, &home2, &parent1, &parent2] {
+            make_dir(dir, 0o755);
+        }
+        let formation1 = home1.join(".formation");
+        let formation2 = home2.join(".formation");
+
+        for (home, formation, parent) in [
+            (&home1, &formation1, &parent1),
+            (&home2, &formation2, &parent2),
+        ] {
+            let out = SpawnedChild::spawn(
+                root.command(env!("CARGO_BIN_EXE_formation"))
+                    .env("HOME", home)
+                    .env("FORMATION_HOME", formation)
+                    .env("CLAUDE_CONFIG_DIR", parent.join("claude"))
+                    .env("CODEX_HOME", parent.join("codex"))
+                    .args([
+                        "init",
+                        "--provider",
+                        "claude",
+                        "--provider",
+                        "codex",
+                        "--json",
+                    ]),
+            )
+            .wait_within(Duration::from_secs(10));
+            assert!(out.status.success(), "{out:?}");
+        }
+
+        let receipt1_path = formation1.join("init.json");
+        let receipt1_before = read_json(&receipt1_path);
+        let p2_skill = parent2.join("claude/skills/formation");
+        let p2_snap: Vec<_> = files(&p2_skill)
+            .into_iter()
+            .map(|rel| (rel.clone(), std::fs::read(p2_skill.join(&rel)).unwrap()))
+            .collect();
+        let p2_claude_hooks = std::fs::read(parent2.join("claude/settings.json")).unwrap();
+        let p2_codex_hooks = std::fs::read(parent2.join("codex/hooks.json")).unwrap();
+
+        // Replace real `parent1` with a symlink to `parent2`.
+        let p1_phys = physical_path(&parent1);
+        let p2_phys = physical_path(&parent2);
+        std::fs::rename(&parent1, root.path().join("parent1.orig")).unwrap();
+        std::os::unix::fs::symlink(&parent2, &parent1).unwrap();
+
+        for extra in [&[][..], &["--confirm"][..]] {
+            let out = SpawnedChild::spawn(
+                root.command(env!("CARGO_BIN_EXE_formation"))
+                    .env("HOME", &home1)
+                    .env("FORMATION_HOME", &formation1)
+                    .env("CLAUDE_CONFIG_DIR", parent1.join("claude"))
+                    .env("CODEX_HOME", parent1.join("codex"))
+                    .args(["uninstall", "--json"])
+                    .args(extra),
+            )
+            .wait_within(Duration::from_secs(10));
+            assert!(out.status.success(), "{extra:?}: {out:?}");
+            let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+            let p1_prefix = p1_phys.to_str().unwrap();
+            let p2_prefix = p2_phys.to_str().unwrap();
+            let preserved: Vec<&Value> = report["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|item| {
+                    item["path"]
+                        .as_str()
+                        .is_some_and(|path| path.starts_with(p1_prefix))
+                })
+                .collect();
+            let expected_count = receipt1_before["providers"]["claude"]["files"]
+                .as_object()
+                .unwrap()
+                .len()
+                + 2;
+            assert_eq!(preserved.len(), expected_count, "{extra:?}: {report}");
+            assert!(
+                preserved.iter().all(|item| {
+                    item["status"] == "preserved"
+                        && item["detail"].as_str().is_some_and(|detail| {
+                            detail.contains(p2_prefix)
+                                && detail.contains("run `formation init` with it first")
+                        })
+                }),
+                "{extra:?}: {report}"
+            );
+        }
+        for (rel, bytes) in &p2_snap {
+            assert_eq!(&std::fs::read(p2_skill.join(rel)).unwrap(), bytes);
+        }
+        assert_eq!(
+            std::fs::read(parent2.join("claude/settings.json")).unwrap(),
+            p2_claude_hooks
+        );
+        assert_eq!(
+            std::fs::read(parent2.join("codex/hooks.json")).unwrap(),
+            p2_codex_hooks
+        );
+        assert_eq!(
+            read_json(&receipt1_path)["providers"]["claude"],
+            receipt1_before["providers"]["claude"]
+        );
+        assert_eq!(
+            read_json(&receipt1_path)["providers"]["codex"]["hooks"],
+            receipt1_before["providers"]["codex"]["hooks"]
+        );
+    }
+
+    // Case C: `~/.agents` replaced by a symlink to another home's `.agents`.
+    {
+        let root = TempRoot::new("FORMATION").unwrap();
+        let home1 = root.path().join("home1");
+        let home2 = root.path().join("home2");
+        for dir in [&home1, &home2] {
+            make_dir(dir, 0o755);
+        }
+        let formation1 = home1.join(".formation");
+        let formation2 = home2.join(".formation");
+        for (home, formation) in [(&home1, &formation1), (&home2, &formation2)] {
+            let out = SpawnedChild::spawn(
+                root.command(env!("CARGO_BIN_EXE_formation"))
+                    .env("HOME", home)
+                    .env("FORMATION_HOME", formation)
+                    .args(["init", "--provider", "codex", "--json"]),
+            )
+            .wait_within(Duration::from_secs(10));
+            assert!(out.status.success(), "{out:?}");
+        }
+
+        let h2_skill = home2.join(".agents/skills/formation");
+        let h2_snap: Vec<_> = files(&h2_skill)
+            .into_iter()
+            .map(|rel| (rel.clone(), std::fs::read(h2_skill.join(&rel)).unwrap()))
+            .collect();
+        let receipt1_path = formation1.join("init.json");
+        let receipt1_before = std::fs::read(&receipt1_path).unwrap();
+
+        std::fs::rename(home1.join(".agents"), root.path().join("agents1.orig")).unwrap();
+        std::os::unix::fs::symlink(home2.join(".agents"), home1.join(".agents")).unwrap();
+
+        for extra in [&[][..], &["--confirm"][..]] {
+            let out = SpawnedChild::spawn(
+                root.command(env!("CARGO_BIN_EXE_formation"))
+                    .env("HOME", &home1)
+                    .env("FORMATION_HOME", &formation1)
+                    .args(["uninstall", "--json"])
+                    .args(extra),
+            )
+            .wait_within(Duration::from_secs(10));
+            assert!(!out.status.success(), "{extra:?}: {out:?}");
+            let error: Value = serde_json::from_slice(&out.stderr).unwrap();
+            assert_eq!(error["code"], "init_conflict", "{extra:?}: {error}");
+            assert!(
+                error["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains(".agents: it is a symbolic link"),
+                "{extra:?}: {error}"
+            );
+        }
+
+        // `init --provider codex` also refuses a symlinked `.agents`.
+        let reinit = SpawnedChild::spawn(
+            root.command(env!("CARGO_BIN_EXE_formation"))
+                .env("HOME", &home1)
+                .env("FORMATION_HOME", &formation1)
+                .args(["init", "--provider", "codex", "--json"]),
+        )
+        .wait_within(Duration::from_secs(10));
+        assert!(!reinit.status.success(), "{reinit:?}");
+        let reinit_error: Value = serde_json::from_slice(&reinit.stderr).unwrap();
+        assert_eq!(reinit_error["code"], "init_conflict", "{reinit_error}");
+        assert!(
+            reinit_error["error"]
+                .as_str()
+                .unwrap()
+                .contains(".agents: it is a symbolic link"),
+            "{reinit_error}"
+        );
+
+        for (rel, bytes) in &h2_snap {
+            assert_eq!(&std::fs::read(h2_skill.join(rel)).unwrap(), bytes);
+        }
+        assert_eq!(std::fs::read(&receipt1_path).unwrap(), receipt1_before);
+    }
 }
 
 /// Invalid parent traversals and direct symlink roots are refused before writes, and an invalid

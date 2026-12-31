@@ -346,28 +346,28 @@ pub(crate) struct ProviderRoots {
 /// Lazy provider-root resolver for `formation init` and `formation uninstall`.
 ///
 /// Resolving each provider only when selected keeps an invalid setting on an unused provider from
-/// blocking another provider, while anchoring every active provider to its physical path.
+/// blocking another provider, while anchoring every active provider to its physical path without
+/// dereferencing `.agents`, `.claude`, `.codex` or `.gemini` themselves.
 pub(crate) struct InitEnv {
     formation: PathBuf,
-    claude: PathBuf,
-    codex: PathBuf,
-    agents_skills: PathBuf,
-    gemini: PathBuf,
+    user_home: PathBuf,
+    claude_config_dir: Option<PathBuf>,
+    codex_home: Option<PathBuf>,
     cwd: Option<PathBuf>,
-    resolve: bool,
+    #[cfg(test)]
+    fixed: Option<InitRoots>,
 }
 
 impl InitEnv {
     #[cfg(test)]
     pub(crate) fn fixed(roots: InitRoots) -> Self {
         Self {
-            formation: roots.formation,
-            claude: roots.claude,
-            codex: roots.codex,
-            agents_skills: roots.agents_skills,
-            gemini: roots.gemini,
+            formation: roots.formation.clone(),
+            user_home: PathBuf::new(),
+            claude_config_dir: None,
+            codex_home: None,
             cwd: None,
-            resolve: false,
+            fixed: Some(roots),
         }
     }
 
@@ -376,9 +376,32 @@ impl InitEnv {
     }
 
     pub(crate) fn resolve_provider(&self, provider: HookProvider) -> Result<ProviderRoots, Error> {
+        #[cfg(test)]
+        if let Some(roots) = &self.fixed {
+            return Ok(match provider {
+                HookProvider::Claude => ProviderRoots {
+                    detect: roots.claude.clone(),
+                    root: roots.claude.clone(),
+                    hooks_root: Some(roots.claude.clone()),
+                },
+                HookProvider::Codex => ProviderRoots {
+                    detect: roots.codex.clone(),
+                    root: roots.agents_skills.clone(),
+                    hooks_root: Some(roots.codex.clone()),
+                },
+                HookProvider::Antigravity => ProviderRoots {
+                    detect: roots.gemini.clone(),
+                    root: roots.gemini.clone(),
+                    hooks_root: None,
+                },
+            });
+        }
         match provider {
             HookProvider::Claude => {
-                let claude = self.resolve_path(&self.claude)?;
+                let claude = match &self.claude_config_dir {
+                    Some(raw) => self.resolve_root(raw)?,
+                    None => self.resolve_home()?.join(".claude"),
+                };
                 Ok(ProviderRoots {
                     detect: claude.clone(),
                     root: claude.clone(),
@@ -386,8 +409,14 @@ impl InitEnv {
                 })
             }
             HookProvider::Codex => {
-                let codex = self.resolve_path(&self.codex)?;
-                let agents_skills = self.resolve_path(&self.agents_skills)?;
+                let home = self.resolve_home()?;
+                let codex = match &self.codex_home {
+                    Some(raw) => self.resolve_root(raw)?,
+                    None => home.join(".codex"),
+                };
+                // Keep `.agents` and `skills` un-dereferenced so link refusals on `~/.agents`
+                // still fire instead of following a swapped link into another profile.
+                let agents_skills = home.join(".agents").join("skills");
                 Ok(ProviderRoots {
                     detect: codex.clone(),
                     root: agents_skills,
@@ -395,7 +424,7 @@ impl InitEnv {
                 })
             }
             HookProvider::Antigravity => {
-                let gemini = self.resolve_path(&self.gemini)?;
+                let gemini = self.resolve_home()?.join(".gemini");
                 Ok(ProviderRoots {
                     detect: gemini.clone(),
                     root: gemini,
@@ -405,20 +434,25 @@ impl InitEnv {
         }
     }
 
-    fn resolve_path(&self, raw: &Path) -> Result<PathBuf, Error> {
-        if !self.resolve {
+    fn resolve_home(&self) -> Result<PathBuf, Error> {
+        let absolute = self.absolutize(&self.user_home)?;
+        formation_store::scaffold::resolve_dir(&absolute)
+    }
+
+    fn resolve_root(&self, raw: &Path) -> Result<PathBuf, Error> {
+        let absolute = self.absolutize(raw)?;
+        formation_store::scaffold::resolve_root(&absolute)
+    }
+
+    fn absolutize(&self, raw: &Path) -> Result<PathBuf, Error> {
+        if raw.is_absolute() {
             return Ok(raw.to_path_buf());
         }
-        let absolute = if raw.is_absolute() {
-            raw.to_path_buf()
-        } else {
-            let cwd = match self.cwd.as_deref() {
-                Some(cwd) => cwd.to_path_buf(),
-                None => std::env::current_dir().map_err(ComposeError::CurrentDir)?,
-            };
-            cwd.join(raw)
+        let cwd = match self.cwd.as_deref() {
+            Some(cwd) => cwd.to_path_buf(),
+            None => std::env::current_dir().map_err(ComposeError::CurrentDir)?,
         };
-        formation_store::scaffold::resolve_root(&absolute)
+        Ok(cwd.join(raw))
     }
 }
 
@@ -533,18 +567,12 @@ pub(crate) fn init_roots(env: &Env) -> Result<InitEnv, Error> {
     let home = user_home(env)?;
     Ok(InitEnv {
         formation: formation_home(env)?,
-        claude: env
-            .claude_config_dir
-            .clone()
-            .unwrap_or_else(|| home.join(".claude")),
-        codex: env
-            .codex_home
-            .clone()
-            .unwrap_or_else(|| home.join(".codex")),
-        agents_skills: home.join(".agents").join("skills"),
-        gemini: home.join(".gemini"),
+        user_home: home,
+        claude_config_dir: env.claude_config_dir.clone(),
+        codex_home: env.codex_home.clone(),
         cwd: env.cwd.clone(),
-        resolve: true,
+        #[cfg(test)]
+        fixed: None,
     })
 }
 

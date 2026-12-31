@@ -37,7 +37,7 @@ impl Alias {
             formation: at.join("formation"),
             claude: at.join("claude"),
             codex: at.join("codex"),
-            agents_skills: at.join("skills"),
+            agents_skills: at.join(".agents").join("skills"),
             gemini: at.join("gemini"),
         };
         let (direct, aliased) = (roots_at(&home), roots_at(&alias));

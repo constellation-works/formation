@@ -109,6 +109,12 @@ pub(super) fn refusal(
     embedded(provider, payload)?;
     let mut refusals: Vec<Error> = Vec::new();
     let mut seen: Vec<String> = Vec::new();
+    if provider == HookProvider::Codex
+        && let Some(agents) = layout.root.parent()
+        && let Some(refusal) = dir_refusal(agents, &layout.root)
+    {
+        push_refusal(&mut refusals, &mut seen, refusal);
+    }
     for (relative, _) in payload.skill {
         let path = layout.skill.join(relative);
         if let Some(refusal) = target_refusal(&layout.root, &path) {

@@ -534,6 +534,32 @@ pub fn canonical(path: &Path) -> Result<PathBuf, Error> {
 /// non-traversable directory, or when an existing ancestor is not a traversable directory; I/O
 /// when the filesystem cannot be inspected.
 pub fn resolve_root(path: &Path) -> Result<PathBuf, Error> {
+    let current = normalize_traversals(path)?;
+    let Some(leaf) = current.file_name().map(OsString::from) else {
+        return Ok(current);
+    };
+    let Some(parent) = current
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    else {
+        return Ok(current);
+    };
+    Ok(resolve_existing_ancestors(parent)?.join(leaf))
+}
+
+/// Resolve an absolute base directory (such as `HOME`) to a stable physical path, resolving a
+/// symlink at the directory itself while validating traversals and appending any missing suffix.
+///
+/// # Errors
+/// Refused when traversal ascends through a missing path, non-directory, broken link or
+/// non-traversable directory, or when an existing ancestor is not a traversable directory; I/O
+/// when the filesystem cannot be inspected.
+pub fn resolve_dir(path: &Path) -> Result<PathBuf, Error> {
+    let current = normalize_traversals(path)?;
+    resolve_existing_ancestors(&current)
+}
+
+fn normalize_traversals(path: &Path) -> Result<PathBuf, Error> {
     let mut current = PathBuf::new();
     let mut has_normal = false;
     for component in path.components() {
@@ -555,16 +581,7 @@ pub fn resolve_root(path: &Path) -> Result<PathBuf, Error> {
             }
         }
     }
-    let Some(leaf) = current.file_name().map(OsString::from) else {
-        return Ok(current);
-    };
-    let Some(parent) = current
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-    else {
-        return Ok(current);
-    };
-    Ok(resolve_existing_ancestors(parent)?.join(leaf))
+    Ok(current)
 }
 
 fn resolve_existing_ancestors(dir: &Path) -> Result<PathBuf, Error> {
