@@ -5,7 +5,7 @@ use cw_base::Error;
 use formation_store::contract::HookProvider;
 use formation_store::scaffold::{self, Entry};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
 use super::file::{self, FILE_MODE, SCRIPT_MODE};
@@ -519,8 +519,9 @@ pub(super) fn merge_hooks(
 
 /// Why a provider's Formation plugin makes `init` skip it, if it does.
 ///
-/// The registries are read with [`scaffold::peek`]: `init` never writes them, and the provider
-/// creates them under its own umask, so a group-writable one is still read rather than refused.
+/// The registries (and Claude's `settings.json` when checking `enabledPlugins`) are read with
+/// [`scaffold::peek`]: `init` never writes the registries, and the provider creates them under its
+/// own umask, so a group-writable one is still read rather than refused.
 pub(super) fn plugin_installed(
     layout: &Layout,
     provider: HookProvider,
@@ -532,16 +533,12 @@ pub(super) fn plugin_installed(
             let Entry::File { bytes, .. } = scaffold::peek(&path)? else {
                 return Ok(None);
             };
-            let id = serde_json::from_slice::<Value>(&bytes)
-                .ok()
-                .and_then(|value| {
-                    value
-                        .get("plugins")?
-                        .as_object()?
-                        .keys()
-                        .find(|key| key.starts_with(PLUGIN_PREFIX))
-                        .cloned()
-                });
+            let candidates = claude_user_plugins(&bytes);
+            if candidates.is_empty() {
+                return Ok(None);
+            }
+            let disabled = claude_disabled_plugins(&layout.detect.join("settings.json"))?;
+            let id = candidates.into_iter().find(|id| !disabled.contains(id));
             Ok(id.map(|id| plugin_reason(&id, "claude plugin uninstall", &path)))
         }
         HookProvider::Codex => {
@@ -549,12 +546,7 @@ pub(super) fn plugin_installed(
             let Entry::File { bytes, .. } = scaffold::peek(&path)? else {
                 return Ok(None);
             };
-            let text = String::from_utf8_lossy(&bytes);
-            let id = text.lines().find_map(|line| {
-                let rest = line.trim().strip_prefix("[plugins.\"")?;
-                let id = rest.split('"').next()?;
-                id.starts_with(PLUGIN_PREFIX).then(|| id.to_owned())
-            });
+            let id = codex_enabled_plugin(&bytes);
             Ok(id.map(|id| plugin_reason(&id, "codex plugin remove", &path)))
         }
         HookProvider::Antigravity => {
@@ -569,6 +561,66 @@ pub(super) fn plugin_installed(
             )))
         }
     }
+}
+
+/// User-scoped `formation@…` plugin IDs listed in Claude Code's `installed_plugins.json`.
+///
+/// Empty entry arrays, non-array values, malformed entries and non-user scopes (`project`,
+/// `local`) do not supply user-scope skill and hooks under `~/.claude`.
+fn claude_user_plugins(bytes: &[u8]) -> Vec<String> {
+    let Ok(value) = serde_json::from_slice::<Value>(bytes) else {
+        return Vec::new();
+    };
+    let Some(plugins) = value.get("plugins").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    plugins
+        .iter()
+        .filter(|(key, entries)| {
+            key.starts_with(PLUGIN_PREFIX)
+                && entries.as_array().is_some_and(|list| {
+                    list.iter()
+                        .any(|entry| entry.get("scope").and_then(Value::as_str) == Some("user"))
+                })
+        })
+        .map(|(key, _)| key.clone())
+        .collect()
+}
+
+/// Plugin IDs explicitly set to `false` under `enabledPlugins` in Claude Code's `settings.json`.
+fn claude_disabled_plugins(path: &Path) -> Result<BTreeSet<String>, Error> {
+    let Entry::File { bytes, .. } = scaffold::peek(path)? else {
+        return Ok(BTreeSet::new());
+    };
+    let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
+        return Ok(BTreeSet::new());
+    };
+    let Some(enabled) = value.get("enabledPlugins").and_then(Value::as_object) else {
+        return Ok(BTreeSet::new());
+    };
+    Ok(enabled
+        .iter()
+        .filter(|(key, flag)| key.starts_with(PLUGIN_PREFIX) && flag.as_bool() == Some(false))
+        .map(|(key, _)| key.clone())
+        .collect())
+}
+
+/// First enabled `formation@…` plugin table in Codex's `config.toml`.
+///
+/// Parses the file as TOML so equivalent key spellings (`"..."`, `'...'`, inline tables) match
+/// uniformly, while an entry with `enabled = false` does not block `init`.
+fn codex_enabled_plugin(bytes: &[u8]) -> Option<String> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    let value: toml::Value = toml::from_str(text).ok()?;
+    let plugins = value.get("plugins")?.as_table()?;
+    plugins.iter().find_map(|(key, entry)| {
+        if !key.starts_with(PLUGIN_PREFIX) {
+            return None;
+        }
+        let table = entry.as_table()?;
+        let disabled = table.get("enabled").and_then(toml::Value::as_bool) == Some(false);
+        (!disabled).then(|| key.clone())
+    })
 }
 
 /// Why the plugin `id`, read from `registry`, makes `init` skip a provider.

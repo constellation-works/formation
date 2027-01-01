@@ -2,7 +2,7 @@
 title: Formation — Setup design
 owner: claude
 created_date: 2026-12-05
-updated_date: 2026-12-31
+updated_date: 2027-01-01
 last_validated: 2026-12-13
 status: Draft
 feature: setup
@@ -75,11 +75,11 @@ Cleanup releases processed entries, including edits, so another run cannot claim
 
 `make update-plugins` stays the checkout route. To keep one source of hooks per provider, `init` skips:
 
-- Claude Code when `plugins/installed_plugins.json` lists a `formation@…` plugin;
-- Codex when `config.toml` has a `[plugins."formation@…"]` table;
+- Claude Code when `plugins/installed_plugins.json` lists a `formation@…` plugin with a non-empty `"scope": "user"` entry that is not set to `false` under `enabledPlugins` in `settings.json` (empty lists and `project`/`local`-only entries do not supply user-scope hooks and leave Claude installable);
+- Codex when `config.toml` parses as TOML with a `[plugins]` table entry for `formation@…` (any valid TOML key quoting or inline table) whose `enabled` key is not explicitly `false`;
 - Antigravity when `~/.gemini/config/plugins/formation` exists and the receipt has no Antigravity entry (an `agy plugin install` copy).
 
-The skip names the uninstall command that hands the provider to `init` only when the registry's plugin ID is `formation@` followed by a marketplace of one or more ASCII letters, digits, `.`, `_` or `-`. For any other entry the skip names the registry file and asks for that entry to be corrected or removed, and prints no uninstall command. Antigravity's skip always names `agy plugin uninstall formation`. `init` never writes the Claude and Codex registries, so `peek` reads them whatever their mode: a group- or other-writable one is read rather than refused. `peek` keeps the 4 MiB cap, so a larger regular file is refused. A link or non-regular entry is not read, and a registry that lists no `formation@…` plugin, or whose Claude JSON does not parse, leaves its provider installable.
+The skip names the uninstall command that hands the provider to `init` only when the registry's plugin ID is `formation@` followed by a marketplace of one or more ASCII letters, digits, `.`, `_` or `-`. For any other entry the skip names the registry file and asks for that entry to be corrected or removed, and prints no uninstall command. Antigravity's skip always names `agy plugin uninstall formation`. `init` never writes the Claude and Codex registries, so `peek` reads them (and Claude's `settings.json` when checking `enabledPlugins`) whatever their mode: a group- or other-writable registry is read rather than refused. `peek` keeps the 4 MiB cap, so a larger regular file is refused. A link or non-regular entry is not read, and a registry that lists no active user-scope `formation@…` plugin, or whose JSON or TOML does not parse, leaves its provider installable (and malformed `settings.json` does not disable a user-scope plugin).
 
 The Antigravity plugin directory is read only as an existence marker: any entry at that path, a link included, skips Antigravity while the receipt has no Antigravity entry. Once `init` owns Antigravity, the same directory is the skill and hook write destination (§2), and a group- or other-writable one is refused.
 

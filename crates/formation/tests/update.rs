@@ -626,7 +626,7 @@ fn update_reports_skipped_and_refreshed_providers() {
             std::fs::create_dir_all(plugins.parent().unwrap()).unwrap();
             std::fs::write(
                 &plugins,
-                r#"{"version":2,"plugins":{"formation@local":[]}}"#,
+                r#"{"version":2,"plugins":{"formation@local":[{"scope":"user"}]}}"#,
             )
             .unwrap();
             std::fs::set_permissions(&plugins, std::fs::Permissions::from_mode(0o644)).unwrap();

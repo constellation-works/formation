@@ -1798,7 +1798,7 @@ fn init_skips_a_provider_with_the_plugin_installed() {
     std::fs::create_dir_all(home.join(".claude/plugins")).unwrap();
     std::fs::write(
         home.join(".claude/plugins/installed_plugins.json"),
-        r#"{"version":2,"plugins":{"formation@formation-local":[]}}"#,
+        r#"{"version":2,"plugins":{"formation@formation-local":[{"scope":"user"}]}}"#,
     )
     .unwrap();
     set_mode(&home.join(".claude/plugins/installed_plugins.json"), 0o644);
@@ -1819,7 +1819,7 @@ fn init_skips_claude_plugin_listed_in_a_group_writable_registry() {
     make_dir(&home.join(".claude"), 0o755);
     make_dir(&home.join(".claude/plugins"), 0o755);
     let registry = home.join(".claude/plugins/installed_plugins.json");
-    let contents = r#"{"version":2,"plugins":{"formation@formation-local":[]}}"#;
+    let contents = r#"{"version":2,"plugins":{"formation@formation-local":[{"scope":"user"}]}}"#;
     std::fs::write(&registry, contents).unwrap();
     set_mode(&registry, 0o664);
     make_dir(&home.join(".codex"), 0o755);
@@ -2069,6 +2069,314 @@ fn init_fails_naming_both_refused_targets_of_one_provider() {
     assert_eq!(std::fs::read_to_string(&skill).unwrap(), "skill\n");
 }
 
+/// Codex TOML plugin detection parses equivalent key spellings and ignores disabled entries
+/// (`enabled = false`), malformed TOML and non-table values while keeping `config.toml` untouched.
+#[test]
+fn init_parses_codex_toml_plugin_spellings_and_enabled_state() {
+    struct CodexCase<'a> {
+        name: &'a str,
+        config: &'a str,
+        expect_skipped: bool,
+        expect_command: Option<&'a str>,
+        expect_invalid_id: bool,
+    }
+
+    let cases = [
+        CodexCase {
+            name: "double-quoted enabled plugin skips Codex",
+            config: "[plugins.\"formation@formation-local\"]\nenabled = true\n",
+            expect_skipped: true,
+            expect_command: Some("`codex plugin remove formation@formation-local`"),
+            expect_invalid_id: false,
+        },
+        CodexCase {
+            name: "single-quoted literal key enabled plugin skips Codex",
+            config: "[plugins.'formation@formation-local']\nenabled = true\n",
+            expect_skipped: true,
+            expect_command: Some("`codex plugin remove formation@formation-local`"),
+            expect_invalid_id: false,
+        },
+        CodexCase {
+            name: "inline plugin table skips Codex",
+            config: "[plugins]\n'formation@inline-market' = { enabled = true }\n",
+            expect_skipped: true,
+            expect_command: Some("`codex plugin remove formation@inline-market`"),
+            expect_invalid_id: false,
+        },
+        CodexCase {
+            name: "plugin table omitting enabled defaults to active and skips Codex",
+            config: "[plugins.'formation@default-on']\n",
+            expect_skipped: true,
+            expect_command: Some("`codex plugin remove formation@default-on`"),
+            expect_invalid_id: false,
+        },
+        CodexCase {
+            name: "disabled double-quoted plugin lets init install Codex",
+            config: "[plugins.\"formation@formation-local\"]\nenabled = false\n",
+            expect_skipped: false,
+            expect_command: None,
+            expect_invalid_id: false,
+        },
+        CodexCase {
+            name: "disabled single-quoted plugin lets init install Codex",
+            config: "[plugins.'formation@formation-local']\nenabled = false\n",
+            expect_skipped: false,
+            expect_command: None,
+            expect_invalid_id: false,
+        },
+        CodexCase {
+            name: "disabled entry beside enabled entry still skips Codex with enabled ID",
+            config: "[plugins.\"formation@a-disabled\"]\nenabled = false\n\n\
+                     [plugins.'formation@b-enabled']\nenabled = true\n",
+            expect_skipped: true,
+            expect_command: Some("`codex plugin remove formation@b-enabled`"),
+            expect_invalid_id: false,
+        },
+        CodexCase {
+            name: "empty plugins table lets init install Codex",
+            config: "[plugins]\n",
+            expect_skipped: false,
+            expect_command: None,
+            expect_invalid_id: false,
+        },
+        CodexCase {
+            name: "non-table plugin entry is ignored",
+            config: "[plugins]\n'formation@formation-local' = \"unexpected\"\n",
+            expect_skipped: false,
+            expect_command: None,
+            expect_invalid_id: false,
+        },
+        CodexCase {
+            name: "malformed TOML leaves Codex installable and preserves config.toml",
+            config: "[plugins.\"formation@formation-local\"\nenabled = true\n",
+            expect_skipped: false,
+            expect_command: None,
+            expect_invalid_id: false,
+        },
+        CodexCase {
+            name: "single-quoted invalid ID skips Codex without printing an uninstall command",
+            config: "[plugins.'formation@bad\"id']\nenabled = true\n",
+            expect_skipped: true,
+            expect_command: None,
+            expect_invalid_id: true,
+        },
+    ];
+
+    for case in cases {
+        let root = TempRoot::new("FORMATION").unwrap();
+        let home = root.home();
+        make_dir(&home.join(".codex"), 0o755);
+        let config = home.join(".codex/config.toml");
+        std::fs::write(&config, case.config).unwrap();
+        set_mode(&config, 0o644);
+
+        let report = init(&root, &["--provider", "codex"]);
+        let codex = provider(&report, "codex");
+        if case.expect_skipped {
+            assert_eq!(codex["status"], "skipped", "{}: {report}", case.name);
+            let reason = codex["reason"].as_str().unwrap();
+            if let Some(command) = case.expect_command {
+                assert!(reason.contains(command), "{}: {reason}", case.name);
+            }
+            if case.expect_invalid_id {
+                assert!(!reason.contains('`'), "{}: {reason}", case.name);
+                assert!(
+                    reason.contains("<home>/.codex/config.toml"),
+                    "{}: {reason}",
+                    case.name
+                );
+            }
+            assert!(!home.join(".codex/hooks.json").exists(), "{}", case.name);
+            assert!(
+                !home.join(".agents/skills/formation/SKILL.md").exists(),
+                "{}",
+                case.name
+            );
+        } else {
+            assert_eq!(codex["status"], "installed", "{}: {report}", case.name);
+            assert!(home.join(".codex/hooks.json").exists(), "{}", case.name);
+            assert!(
+                home.join(".agents/skills/formation/SKILL.md").exists(),
+                "{}",
+                case.name
+            );
+        }
+        assert_eq!(
+            std::fs::read_to_string(&config).unwrap(),
+            case.config,
+            "{}: config.toml preserved",
+            case.name
+        );
+    }
+}
+
+/// Claude plugin detection requires a non-empty user-scope installation that is not disabled in
+/// `settings.json`, so empty lists, project/local scopes, disabled entries and malformed JSON
+/// never skip user-scope `init` or emit an inapplicable user-scope uninstall command.
+#[test]
+fn init_checks_claude_plugin_scope_non_empty_entries_and_disabled_state() {
+    struct ClaudeCase<'a> {
+        name: &'a str,
+        registry: &'a str,
+        settings: Option<&'a str>,
+        expect_skipped: bool,
+        expect_command: Option<&'a str>,
+    }
+
+    let cases = [
+        ClaudeCase {
+            name: "user-scoped installation skips Claude with user uninstall command",
+            registry: concat!(
+                r#"{"version":2,"plugins":{"formation@formation-local":"#,
+                r#"[{"scope":"user","version":"0.8.0"}]}}"#
+            ),
+            settings: None,
+            expect_skipped: true,
+            expect_command: Some("`claude plugin uninstall formation@formation-local`"),
+        },
+        ClaudeCase {
+            name: "empty installation list lets init install Claude",
+            registry: r#"{"version":2,"plugins":{"formation@formation-local":[]}}"#,
+            settings: None,
+            expect_skipped: false,
+            expect_command: None,
+        },
+        ClaudeCase {
+            name: "project-scoped only installation lets init install user-scope Claude",
+            registry: concat!(
+                r#"{"version":2,"plugins":{"formation@formation-local":"#,
+                r#"[{"scope":"project","projectPath":"/tmp/other-repo"}]}}"#
+            ),
+            settings: None,
+            expect_skipped: false,
+            expect_command: None,
+        },
+        ClaudeCase {
+            name: "local-scoped only installation lets init install user-scope Claude",
+            registry: concat!(
+                r#"{"version":2,"plugins":{"formation@formation-local":"#,
+                r#"[{"scope":"local","projectPath":"/tmp/other-repo"}]}}"#
+            ),
+            settings: None,
+            expect_skipped: false,
+            expect_command: None,
+        },
+        ClaudeCase {
+            name: "mixed project and user scopes skips Claude with user uninstall command",
+            registry: concat!(
+                r#"{"version":2,"plugins":{"formation@formation-local":"#,
+                r#"[{"scope":"project","projectPath":"/tmp/other-repo"},{"scope":"user"}]}}"#
+            ),
+            settings: None,
+            expect_skipped: true,
+            expect_command: Some("`claude plugin uninstall formation@formation-local`"),
+        },
+        ClaudeCase {
+            name: "user-scoped entry disabled in settings.json lets init install Claude",
+            registry: r#"{"version":2,"plugins":{"formation@formation-local":[{"scope":"user"}]}}"#,
+            settings: Some(r#"{"enabledPlugins":{"formation@formation-local":false}}"#),
+            expect_skipped: false,
+            expect_command: None,
+        },
+        ClaudeCase {
+            name: "user-scoped entry explicitly enabled in settings.json skips Claude",
+            registry: r#"{"version":2,"plugins":{"formation@formation-local":[{"scope":"user"}]}}"#,
+            settings: Some(r#"{"enabledPlugins":{"formation@formation-local":true}}"#),
+            expect_skipped: true,
+            expect_command: Some("`claude plugin uninstall formation@formation-local`"),
+        },
+        ClaudeCase {
+            name: "disabled user plugin beside enabled user plugin skips with enabled ID",
+            registry: concat!(
+                r#"{"version":2,"plugins":{"formation@a-off":[{"scope":"user"}],"#,
+                r#""formation@b-on":[{"scope":"user"}]}}"#
+            ),
+            settings: Some(r#"{"enabledPlugins":{"formation@a-off":false,"formation@b-on":true}}"#),
+            expect_skipped: true,
+            expect_command: Some("`claude plugin uninstall formation@b-on`"),
+        },
+        ClaudeCase {
+            name: "malformed installed_plugins.json leaves Claude installable and preserves file",
+            registry: "{not json",
+            settings: None,
+            expect_skipped: false,
+            expect_command: None,
+        },
+        ClaudeCase {
+            name: "non-array or missing-scope entry leaves Claude installable",
+            registry: r#"{"version":2,"plugins":{"formation@a":"bad","formation@b":[{}]}}"#,
+            settings: None,
+            expect_skipped: false,
+            expect_command: None,
+        },
+        ClaudeCase {
+            name: "malformed settings.json does not disable a user-scoped plugin",
+            registry: r#"{"version":2,"plugins":{"formation@formation-local":[{"scope":"user"}]}}"#,
+            settings: Some("{not json"),
+            expect_skipped: true,
+            expect_command: Some("`claude plugin uninstall formation@formation-local`"),
+        },
+    ];
+
+    for case in cases {
+        let root = TempRoot::new("FORMATION").unwrap();
+        let home = root.home();
+        make_dir(&home.join(".claude"), 0o755);
+        make_dir(&home.join(".claude/plugins"), 0o755);
+        let registry = home.join(".claude/plugins/installed_plugins.json");
+        std::fs::write(&registry, case.registry).unwrap();
+        set_mode(&registry, 0o644);
+        let settings_path = home.join(".claude/settings.json");
+        if let Some(settings) = case.settings {
+            std::fs::write(&settings_path, settings).unwrap();
+            set_mode(&settings_path, 0o600);
+        }
+
+        let report = init(&root, &["--provider", "claude"]);
+        let claude = provider(&report, "claude");
+        if case.expect_skipped {
+            assert_eq!(claude["status"], "skipped", "{}: {report}", case.name);
+            let reason = claude["reason"].as_str().unwrap();
+            if let Some(command) = case.expect_command {
+                assert!(reason.contains(command), "{}: {reason}", case.name);
+            }
+            assert!(!home.join(".claude/skills").exists(), "{}", case.name);
+            if let Some(settings) = case.settings {
+                assert_eq!(
+                    std::fs::read_to_string(&settings_path).unwrap(),
+                    settings,
+                    "{}: settings.json preserved on skip",
+                    case.name
+                );
+            } else {
+                assert!(!settings_path.exists(), "{}", case.name);
+            }
+        } else {
+            assert_eq!(claude["status"], "installed", "{}: {report}", case.name);
+            assert!(
+                home.join(".claude/skills/formation/SKILL.md").exists(),
+                "{}",
+                case.name
+            );
+            assert!(settings_path.exists(), "{}", case.name);
+            if case.settings.is_some() {
+                assert_eq!(
+                    read_json(&settings_path)["enabledPlugins"]["formation@formation-local"],
+                    false,
+                    "{}: enabledPlugins preserved during merge",
+                    case.name
+                );
+            }
+        }
+        assert_eq!(
+            std::fs::read_to_string(&registry).unwrap(),
+            case.registry,
+            "{}: installed_plugins.json preserved",
+            case.name
+        );
+    }
+}
+
 /// Only an entry that is wholly a plugin ID is named with a removal command. Any other entry
 /// skips its provider with a message that points at the file, in JSON and in text.
 #[test]
@@ -2089,7 +2397,10 @@ fn init_suggests_a_removal_command_only_for_a_valid_plugin_id() {
         make_dir(&claude, 0o755);
         make_dir(&claude.join("plugins"), 0o755);
         let registry = claude.join("plugins/installed_plugins.json");
-        let contents = serde_json::json!({"version": 2, "plugins": {(id.as_str()): []}});
+        let contents = serde_json::json!({
+            "version": 2,
+            "plugins": {(id.as_str()): [{"scope": "user"}]}
+        });
         std::fs::write(&registry, contents.to_string()).unwrap();
         set_mode(&registry, 0o664);
         let codex = root.home().join(".codex");
