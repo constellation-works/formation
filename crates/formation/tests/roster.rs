@@ -1879,3 +1879,153 @@ fn lists_and_retirement_escape_direction_marks_and_separators() {
     ]);
     assert!(retired.contains(shown), "{retired}");
 }
+
+#[test]
+fn roster_show_duty_hint_runs_for_leading_hyphen_ids() {
+    let home = Home::new();
+    let write_duty = |bytes: &[u8]| {
+        let path = home.path().join("duty.toml");
+        std::fs::write(&path, bytes).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        home.ok(None, &["duty", "check", "--json"], b"")["digest"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let open_from_plan = |group_id: &str, attempt: &str| {
+        let plan = edited_plan(|plan| {
+            plan["group"] = json!(group_id);
+        });
+        let _ = home.ok(
+            None,
+            &["group", "add", "--attempt", attempt, "--json"],
+            &plan,
+        );
+    };
+    let add_seat = |group_id: &str, seat: &str| {
+        let group_flag = format!("--group={group_id}");
+        let _ = home.ok(
+            None,
+            &[
+                "roster",
+                "add",
+                "--rank",
+                "sergeant",
+                "--reports-to",
+                "orbit-lt",
+                &group_flag,
+                "--json",
+                "--",
+                seat,
+            ],
+            b"",
+        );
+    };
+
+    let g23_digest = home.ok(None, &["duty", "check", "--json"], b"")["digest"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    home.open("g-23", "att-23");
+    add_seat("g-23", "-reviewer");
+
+    let shift_marker = "shift-only pinned check";
+    let shift_duty = format!(
+        "[duty.global]\nstarting = \"Shift start.\"\n\n[duty.sergeant]\nduring = \"{shift_marker}\"\n"
+    );
+    let shift_digest = write_duty(shift_duty.as_bytes());
+    open_from_plan("-shift", "att-shift");
+    add_seat("-shift", "-reviewer");
+    add_seat("-shift", "--help");
+
+    let flag_marker = "group-flag pinned check";
+    let flag_duty = format!(
+        "[duty.global]\nstarting = \"Flag group start.\"\n\n[duty.sergeant]\nduring = \"{flag_marker}\"\n"
+    );
+    let flag_digest = write_duty(flag_duty.as_bytes());
+    open_from_plan("--group", "att-flag");
+    add_seat("--group", "--assigned");
+    add_seat("--group", "--group");
+
+    // Overwrite live duty.toml so any fallback to live state fails immediately.
+    let live_decoy = "live-only decoy";
+    let _ = write_duty(format!("[duty.global]\nstarting = \"{live_decoy}\"\n").as_bytes());
+
+    let cases = [
+        (
+            "g-23",
+            "orbit-sgt-1",
+            g23_digest.as_str(),
+            "Keep evidence with the work.",
+        ),
+        (
+            "g-23",
+            "-reviewer",
+            g23_digest.as_str(),
+            "Keep evidence with the work.",
+        ),
+        ("-shift", "orbit-sgt-1", shift_digest.as_str(), shift_marker),
+        ("-shift", "-reviewer", shift_digest.as_str(), shift_marker),
+        ("-shift", "--help", shift_digest.as_str(), shift_marker),
+        ("--group", "--assigned", flag_digest.as_str(), flag_marker),
+        ("--group", "--group", flag_digest.as_str(), flag_marker),
+    ];
+
+    for (group_id, seat, expected_digest, expected_marker) in cases {
+        let group_flag = format!("--group={group_id}");
+        let detail = home.ok(
+            None,
+            &["roster", "show", &group_flag, "--json", "--", seat],
+            b"",
+        );
+        let command = detail["duty"]["command"].as_str().unwrap();
+        let digest = detail["duty"]["digest"].as_str().unwrap();
+        assert_eq!(digest, expected_digest, "{group_id}/{seat}");
+        if group_id == "g-23" && seat == "orbit-sgt-1" {
+            assert_eq!(
+                command,
+                "formation duty show orbit-sgt-1 --assigned --group g-23"
+            );
+        }
+        let expected_brief = format!("`{command}` (pinned {expected_digest})");
+        let duties_line = detail["brief"]["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|line| line["label"] == "duties")
+            .unwrap();
+        assert_eq!(duties_line["text"], expected_brief, "{group_id}/{seat}");
+        assert!(
+            detail["brief"]["text"]
+                .as_str()
+                .unwrap()
+                .contains(&expected_brief),
+            "{group_id}/{seat}: {}",
+            detail["brief"]["text"]
+        );
+
+        let tokens: Vec<&str> = command.split_ascii_whitespace().collect();
+        assert_eq!(tokens.first().copied(), Some("formation"), "{command}");
+        let out = home.run(None, &tokens[1..], b"");
+        assert!(
+            out.status.success(),
+            "{group_id}/{seat} `{command}` failed: {out:?}"
+        );
+        assert!(out.stderr.is_empty(), "{group_id}/{seat}: {out:?}");
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        let header = stdout.lines().next().unwrap_or_default();
+        assert_eq!(
+            header,
+            format!("{group_id} {seat} (sergeant) generation unbound {expected_digest}"),
+            "{group_id}/{seat} `{command}`: {stdout}"
+        );
+        assert!(
+            stdout.contains(expected_marker),
+            "{group_id}/{seat} `{command}` missing {expected_marker:?}: {stdout}"
+        );
+        assert!(
+            !stdout.contains(live_decoy),
+            "{group_id}/{seat} `{command}` read live duty.toml: {stdout}"
+        );
+    }
+}

@@ -1216,11 +1216,7 @@ pub(in crate::app) fn build_seat_detail(
 
     let duty = pinned_duty.as_ref().map(|pin| SeatDutyRef {
         digest: pin.digest.clone(),
-        command: format!(
-            "formation duty show {} --assigned --group {}",
-            seat.name,
-            record.id.as_str()
-        ),
+        command: duty_show_command(&seat.name, record.id.as_str()),
     });
 
     // Keep roster and card read errors ahead of authority errors.
@@ -1968,6 +1964,19 @@ fn history_view(entry: SeatHistoryEntry) -> SeatHistoryView {
         session_id: entry.session_id.map(|id| id.as_str().to_owned()),
         replaced_session_id: entry.replaced_session_id.map(|id| id.as_str().to_owned()),
         at: (entry.at > 0).then(|| rfc3339(entry.at)).flatten(),
+    }
+}
+
+fn duty_show_command(seat: &str, group: &str) -> String {
+    let group_flag = if group.starts_with('-') {
+        format!("--group={group}")
+    } else {
+        format!("--group {group}")
+    };
+    if seat.starts_with('-') {
+        format!("formation duty show --assigned {group_flag} -- {seat}")
+    } else {
+        format!("formation duty show {seat} --assigned {group_flag}")
     }
 }
 
