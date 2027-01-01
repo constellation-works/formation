@@ -25,7 +25,7 @@ use std::path::{Component, Path, PathBuf};
 use crate::Env;
 use crate::composition::{self, InitEnv};
 use crate::runtime::{self, App, AuditAction, Ctx, RoomAccess};
-use provider::Layout;
+use provider::{InstallOutcome, Layout, SkippedHooks};
 use receipt::Receipt;
 
 pub use formation_store::contract::HookProvider;
@@ -284,12 +284,12 @@ fn install_with(roots: &InitEnv, cmd: &Command<'_>) -> Result<Report, Error> {
         cmd.duty_example,
     )?);
     let (mut receipt, receipt_before) = Receipt::load(&receipt_path)?;
-    let mut reports = Vec::new();
+    let mut outcomes = Vec::new();
     for choice in choices {
         match choice {
             Choice::Install(provider, layout) => {
                 match provider::install(&layout, provider, &cmd.payload, &mut receipt) {
-                    Ok(report) => reports.push(report),
+                    Ok(outcome) => outcomes.push(outcome),
                     Err(error) => {
                         receipt.version = cmd.version.to_owned();
                         let saved = receipt
@@ -302,12 +302,15 @@ fn install_with(roots: &InitEnv, cmd: &Command<'_>) -> Result<Report, Error> {
                     }
                 }
             }
-            Choice::Held(provider, refusal) => reports.push(ProviderReport {
-                provider,
-                status: ProviderStatus::Skipped,
-                reason: Some(refusal.to_string()),
-                skill: None,
-                items: Vec::new(),
+            Choice::Held(provider, refusal) => outcomes.push(InstallOutcome {
+                report: ProviderReport {
+                    provider,
+                    status: ProviderStatus::Skipped,
+                    reason: Some(refusal.to_string()),
+                    skill: None,
+                    items: Vec::new(),
+                },
+                skipped_hooks: None,
             }),
         }
     }
@@ -325,7 +328,11 @@ fn install_with(roots: &InitEnv, cmd: &Command<'_>) -> Result<Report, Error> {
     };
     let changed = home
         .iter()
-        .chain(reports.iter().flat_map(|report| report.items.iter()))
+        .chain(
+            outcomes
+                .iter()
+                .flat_map(|outcome| outcome.report.items.iter()),
+        )
         .any(|item| {
             matches!(
                 item.status,
@@ -337,11 +344,12 @@ fn install_with(roots: &InitEnv, cmd: &Command<'_>) -> Result<Report, Error> {
         status: receipt_status,
         detail: None,
     });
-    let any_installed = reports
+    let any_installed = outcomes
         .iter()
-        .any(|report| report.status == ProviderStatus::Installed);
+        .any(|outcome| outcome.report.status == ProviderStatus::Installed);
     let hook_executable = any_installed.then(|| diagnose_hook_executable(roots));
-    let next = next_steps(&reports, hook_executable.as_ref());
+    let next = next_steps(&outcomes, hook_executable.as_ref());
+    let reports = outcomes.into_iter().map(|outcome| outcome.report).collect();
     Ok(Report {
         home,
         providers: reports,
@@ -590,27 +598,52 @@ fn is_shell_managed_prefix(dir: &Path) -> bool {
     false
 }
 
-fn next_steps(reports: &[ProviderReport], hook_executable: Option<&HookExecutable>) -> Vec<String> {
+fn next_steps(outcomes: &[InstallOutcome], hook_executable: Option<&HookExecutable>) -> Vec<String> {
     let mut next = Vec::new();
-    let installed = |provider| {
-        reports
-            .iter()
-            .any(|report| report.provider == provider && report.status == ProviderStatus::Installed)
+    let outcome_for = |provider| {
+        outcomes.iter().find(|outcome| {
+            outcome.report.provider == provider
+                && outcome.report.status == ProviderStatus::Installed
+        })
     };
-    if installed(HookProvider::Claude) {
-        next.push(String::from(
-            "Claude Code: open a new chat so it loads the Formation hooks; review them with /hooks.",
-        ));
+    if let Some(outcome) = outcome_for(HookProvider::Claude) {
+        next.push(match &outcome.skipped_hooks {
+            Some(SkippedHooks { path, reason }) => format!(
+                "Claude Code: hooks were not installed because {} was preserved ({reason}). \
+                 Repair or replace that file and rerun `formation init --provider claude`, then \
+                 open a new chat.",
+                path.display()
+            ),
+            None => String::from(
+                "Claude Code: open a new chat so it loads the Formation hooks; review them with /hooks.",
+            ),
+        });
     }
-    if installed(HookProvider::Codex) {
-        next.push(String::from(
-            "Codex: open a new chat, then review and trust the Formation hooks in /hooks (CLI) or Settings > Hooks; Codex runs no new hook until you trust it.",
-        ));
+    if let Some(outcome) = outcome_for(HookProvider::Codex) {
+        next.push(match &outcome.skipped_hooks {
+            Some(SkippedHooks { path, reason }) => format!(
+                "Codex: hooks were not installed because {} was preserved ({reason}). Repair or \
+                 replace that file and rerun `formation init --provider codex`, then open a new \
+                 chat and trust the hooks in /hooks (CLI) or Settings > Hooks.",
+                path.display()
+            ),
+            None => String::from(
+                "Codex: open a new chat, then review and trust the Formation hooks in /hooks (CLI) or Settings > Hooks; Codex runs no new hook until you trust it.",
+            ),
+        });
     }
-    if installed(HookProvider::Antigravity) {
-        next.push(String::from(
-            "Antigravity: open a new conversation so it loads the Formation plugin.",
-        ));
+    if let Some(outcome) = outcome_for(HookProvider::Antigravity) {
+        next.push(match &outcome.skipped_hooks {
+            Some(SkippedHooks { path, reason }) => format!(
+                "Antigravity: hooks were not installed because {} was preserved ({reason}). \
+                 Repair or replace that file and rerun `formation init --provider antigravity`, \
+                 then open a new conversation.",
+                path.display()
+            ),
+            None => String::from(
+                "Antigravity: open a new conversation so it loads the Formation plugin.",
+            ),
+        });
     }
     if let Some(executable) = hook_executable {
         match executable.status {

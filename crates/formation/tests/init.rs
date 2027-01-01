@@ -3052,3 +3052,201 @@ fn init_diagnoses_hook_executable_path_reachability_and_trust() {
     assert!(report.get("hook_executable").is_none(), "{report}");
     assert!(report["next"].as_array().unwrap().is_empty(), "{report}");
 }
+/// When a provider's hook file is preserved unmerged (malformed JSON, unsupported shape,
+/// symlink or directory), `init` keeps the existing content, names the provider, path and
+/// repair step in both human and JSON output, leaves healthy sibling providers untouched,
+/// and recovers cleanly once the file is fixed and `init` reruns.
+#[test]
+fn init_warns_and_gives_recovery_step_when_hook_merge_is_skipped() {
+    let cases = [
+        ("claude", "malformed_json", "not valid JSON"),
+        (
+            "claude",
+            "root_array",
+            "the hook configuration is not a JSON object",
+        ),
+        (
+            "claude",
+            "hooks_array",
+            "its \"hooks\" value is not an object",
+        ),
+        ("claude", "event_object", "a hook event is not an array"),
+        ("claude", "symlink", "a symbolic link"),
+        ("claude", "directory", "not a regular file"),
+        ("codex", "malformed_json", "not valid JSON"),
+        (
+            "codex",
+            "hooks_array",
+            "its \"hooks\" value is not an object",
+        ),
+        ("codex", "symlink", "a symbolic link"),
+    ];
+
+    for (broken_provider, kind, expected_reason) in cases {
+        let root = TempRoot::new("FORMATION").unwrap();
+        let home = root.home();
+        make_dir(&home.join(".claude"), 0o755);
+        make_dir(&home.join(".codex"), 0o755);
+
+        let (hook_rel, broken_label, healthy_provider, healthy_needle) = match broken_provider {
+            "claude" => (
+                ".claude/settings.json",
+                "Claude Code",
+                "codex",
+                "Codex: open a new chat, then review and trust",
+            ),
+            "codex" => (
+                ".codex/hooks.json",
+                "Codex",
+                "claude",
+                "Claude Code: open a new chat so it loads the Formation hooks",
+            ),
+            _ => unreachable!("{broken_provider}"),
+        };
+        let hook_path = home.join(hook_rel);
+        let original_bytes: Option<Vec<u8>> = match kind {
+            "malformed_json" => {
+                let bytes = b"{not json\n".to_vec();
+                std::fs::write(&hook_path, &bytes).unwrap();
+                set_mode(&hook_path, 0o600);
+                Some(bytes)
+            }
+            "root_array" => {
+                let bytes = b"[]\n".to_vec();
+                std::fs::write(&hook_path, &bytes).unwrap();
+                set_mode(&hook_path, 0o600);
+                Some(bytes)
+            }
+            "hooks_array" => {
+                let bytes = b"{\"hooks\":[]}\n".to_vec();
+                std::fs::write(&hook_path, &bytes).unwrap();
+                set_mode(&hook_path, 0o600);
+                Some(bytes)
+            }
+            "event_object" => {
+                let bytes = b"{\"hooks\":{\"Stop\":{}}}\n".to_vec();
+                std::fs::write(&hook_path, &bytes).unwrap();
+                set_mode(&hook_path, 0o600);
+                Some(bytes)
+            }
+            "symlink" => {
+                let target = root.path().join("external-hooks.json");
+                std::fs::write(&target, b"{\"keep\":true}\n").unwrap();
+                set_mode(&target, 0o600);
+                std::os::unix::fs::symlink(&target, &hook_path).unwrap();
+                None
+            }
+            "directory" => {
+                make_dir(&hook_path, 0o700);
+                None
+            }
+            _ => unreachable!("{kind}"),
+        };
+
+        let report = init(&root, &[]);
+        let next: Vec<&str> = report["next"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|line| line.as_str().unwrap())
+            .collect();
+        let broken_step = next
+            .iter()
+            .find(|line| line.starts_with(&format!("{broken_label}:")))
+            .unwrap_or_else(|| panic!("{broken_provider}/{kind}: missing step in {next:?}"));
+        let expected_display = format!("<home>/{hook_rel}");
+        assert!(
+            broken_step.contains("hooks were not installed")
+                && broken_step.contains(&expected_display)
+                && broken_step.contains(expected_reason)
+                && broken_step.contains(&format!("formation init --provider {broken_provider}")),
+            "{broken_provider}/{kind}: {broken_step}"
+        );
+        assert!(
+            !broken_step.contains("open a new chat so it loads the Formation hooks"),
+            "{broken_provider}/{kind}: misleading step {broken_step}"
+        );
+        assert!(
+            next.iter().any(|line| line.contains(healthy_needle)),
+            "{broken_provider}/{kind}: healthy {healthy_provider} missing in {next:?}"
+        );
+
+        // Human output carries the same warning and recovery step.
+        let human = SpawnedChild::spawn(
+            root.command(env!("CARGO_BIN_EXE_formation"))
+                .env("HOME", &home)
+                .env("FORMATION_HOME", home.join(".formation"))
+                .arg("init"),
+        )
+        .wait_within(Duration::from_secs(10));
+        assert!(
+            human.status.success(),
+            "{broken_provider}/{kind}: {human:?}"
+        );
+        let stdout = std::str::from_utf8(&human.stdout).unwrap();
+        assert!(
+            stdout.contains("hooks were not installed")
+                && stdout.contains(expected_reason)
+                && stdout.contains(&format!("formation init --provider {broken_provider}")),
+            "{broken_provider}/{kind}: {stdout}"
+        );
+
+        // Existing content / symlink / directory is preserved intact.
+        match (&original_bytes, kind) {
+            (Some(bytes), _) => {
+                assert_eq!(&std::fs::read(&hook_path).unwrap(), bytes);
+            }
+            (None, "symlink") => {
+                assert!(
+                    std::fs::symlink_metadata(&hook_path)
+                        .unwrap()
+                        .file_type()
+                        .is_symlink()
+                );
+            }
+            (None, "directory") => {
+                assert!(hook_path.is_dir());
+            }
+            _ => unreachable!(),
+        }
+
+        // Healthy sibling hook file is recorded and unchanged across the recovery rerun.
+        let healthy_hook = match healthy_provider {
+            "codex" => home.join(".codex/hooks.json"),
+            "claude" => home.join(".claude/settings.json"),
+            _ => unreachable!(),
+        };
+        let healthy_before = std::fs::read(&healthy_hook).unwrap();
+
+        // Repair or replace the broken file, rerun the named command, and verify recovery.
+        if kind == "directory" {
+            std::fs::remove_dir(&hook_path).unwrap();
+        } else {
+            std::fs::remove_file(&hook_path).unwrap();
+        }
+        std::fs::write(&hook_path, b"{\"repaired\":true}\n").unwrap();
+        set_mode(&hook_path, 0o600);
+
+        let recovered = init(&root, &["--provider", broken_provider]);
+        let recovered_next: Vec<&str> = recovered["next"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|line| line.as_str().unwrap())
+            .collect();
+        assert!(
+            !recovered_next
+                .iter()
+                .any(|line| line.contains("hooks were not installed")),
+            "{broken_provider}/{kind}: still warning after repair: {recovered_next:?}"
+        );
+        let merged: Value = read_json(&hook_path);
+        assert_eq!(merged["repaired"], true, "{broken_provider}/{kind}");
+        assert!(merged["hooks"].is_object(), "{broken_provider}/{kind}");
+        assert_eq!(
+            std::fs::read(&healthy_hook).unwrap(),
+            healthy_before,
+            "{broken_provider}/{kind}: healthy sibling changed"
+        );
+    }
+}
