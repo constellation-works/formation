@@ -1,7 +1,7 @@
 //! Installation and removal output: the report as JSON, or a summary a person can scan.
 
 use formation_core::app::init::uninstall::Report as UninstallReport;
-use formation_core::app::init::{Item, ProviderStatus, Report, Status};
+use formation_core::app::init::{ExecutableStatus, Item, ProviderStatus, Report, Status};
 use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
@@ -67,10 +67,30 @@ fn human(report: &Report) -> ExitCode {
                 )?,
             }
         }
+        if let Some(exec) = &report.hook_executable {
+            match exec.status {
+                ExecutableStatus::Missing => writeln!(
+                    out,
+                    "warning: `formation` was not found on PATH; hooks exit silently without delivering mail until clients can find it"
+                )?,
+                ExecutableStatus::ShellOnly => {
+                    let path = exec
+                        .path
+                        .as_deref()
+                        .map(|path| cw_cli::escape(&path.to_string_lossy()).into_owned())
+                        .unwrap_or_default();
+                    writeln!(
+                        out,
+                        "warning: `formation` resolves to {path} (shell-only PATH); desktop apps launched outside your shell may not inherit it"
+                    )?;
+                }
+                ExecutableStatus::Reachable => {}
+            }
+        }
         if !report.next.is_empty() {
             writeln!(out, "next:")?;
             for step in &report.next {
-                writeln!(out, "  {step}")?;
+                writeln!(out, "  {}", display_line(step))?;
             }
         }
         Ok(())

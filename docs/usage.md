@@ -778,6 +778,8 @@ A Claude Code or Codex subagent hook with `agent_id` resolves no route, so it is
 
 If `formation` is absent from `PATH`, both installed hooks for Claude Code and Codex exit successfully without writing to stdout. This is an intentional no-op: [Claude Code treats blank output with exit 0 as success](https://code.claude.com/docs/en/hooks#exit-code-0), and [Codex treats exit 0 with no output as success and continues](https://developers.openai.com/codex/hooks). Codex's `Stop` event expects JSON when a hook returns output, but no output is a valid success; `{}` is not required.
 
+Desktop apps launched from Finder or Dock on macOS do not load shell startup files. `formation init` checks trusted absolute `PATH` entries and warns when `formation` is missing or lives in a shell-only directory (`~/.local/bin`, `~/.cargo/bin`, Homebrew, `nvm`, `fnm`, `volta`). Launch the client from a shell with that `PATH`, or expose `formation` on the desktop `PATH`, then open a new chat.
+
 Each delivery opens with one line saying that a message is a request, never approval. Each message then starts with a header line that Formation writes: `From <seat>, sent <time>, receipt <n>, id <id>:`, or `From general, sent from a terminal at <time>, …` for your terminal, or `Watch <name>, added by <seat>: probe output, not a seat's request (…)`. An `In reply to receipt <n>` or `Request <id>` line can follow it. Every nonempty line of the message text starts with `> `, and an empty line is a bare `>`, so text a seat wrote never starts a header line, and control characters, line separators and bidirectional marks in it appear as escapes such as `\u{1b}`.
 
 Each delivery carries as many whole messages as fit the client's budget, oldest first. When mail stays pending, the delivery ends with a count such as `2 messages waiting.`; a delivery that carries everything pending has no count.
@@ -823,6 +825,7 @@ A rerun updates or retires unchanged files and hook groups that `init` wrote, an
 
 - **Codex:** Review and trust the hooks when prompted, and again whenever they change.
 - **Every client:** Open a new chat so the new hooks load; an open chat keeps the hooks it started with.
+- **Desktop `PATH` warning:** `init` checks trusted absolute `PATH` entries (never probing relative, world-writable or unlisted directories) and reports `hook_executable` (`reachable`, `shell_only` or `missing`). If it warns, start the client from a shell with that `PATH` or expose `formation` on the desktop `PATH` (for example `/usr/local/bin` or `launchd` user `PATH`). Even `reachable` cannot verify a desktop app's separate launch environment.
 - **Permission refusal:** If `init` refuses a directory writable by others, run `chmod go-w` on that directory and rerun.
 - **Symlinked `~/.agents` (Codex):** `init` and `uninstall` refuse Codex when `~/.agents` is a symbolic link (earlier 0.7.0 accepted that on `init`). Replace `~/.agents` with a real directory and rerun `formation init`.
 - **From a checkout:** Run `make update-plugins` instead of `init`, rerun it after pulling changes, then [check Codex mail](#check-codex-mail-after-a-refresh).

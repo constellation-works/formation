@@ -20,7 +20,7 @@ pub mod uninstall;
 
 use cw_base::{Error, Kind};
 use formation_store::scaffold;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use crate::Env;
 use crate::composition::{self, InitEnv};
@@ -119,6 +119,29 @@ pub struct ProviderReport {
     pub items: Vec<Item>,
 }
 
+/// Reachability of the `formation` binary on the current `PATH` for installed hooks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExecutableStatus {
+    /// Found in a trusted absolute `PATH` directory outside shell-only user or package-manager
+    /// locations.
+    Reachable,
+    /// Found on `PATH`, but in a shell-only directory desktop apps may not inherit.
+    ShellOnly,
+    /// Not found in any trusted absolute directory on `PATH`.
+    Missing,
+}
+
+/// Diagnostic for whether installed hooks can resolve `formation` on the current `PATH`.
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+pub struct HookExecutable {
+    /// Reachability classification on the current `PATH`.
+    pub status: ExecutableStatus,
+    /// Resolved path on `PATH`, when found in a trusted absolute directory.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<PathBuf>,
+}
+
 /// What `formation init` did.
 #[derive(Debug, serde::Serialize)]
 pub struct Report {
@@ -128,6 +151,9 @@ pub struct Report {
     pub providers: Vec<ProviderReport>,
     /// Whether any file or directory changed.
     pub changed: bool,
+    /// Reachability of `formation` on the current `PATH` when hooks were installed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hook_executable: Option<HookExecutable>,
     /// Steps left to the operator.
     pub next: Vec<String>,
 }
@@ -299,11 +325,16 @@ fn install_with(roots: &InitEnv, cmd: &Command<'_>) -> Result<Report, Error> {
         status: receipt_status,
         detail: None,
     });
-    let next = next_steps(&reports);
+    let any_installed = reports
+        .iter()
+        .any(|report| report.status == ProviderStatus::Installed);
+    let hook_executable = any_installed.then(|| diagnose_hook_executable(roots));
+    let next = next_steps(&reports, hook_executable.as_ref());
     Ok(Report {
         home,
         providers: reports,
         changed,
+        hook_executable,
         next,
     })
 }
@@ -461,7 +492,82 @@ fn duty_example(path: &Path, example: &[u8]) -> Result<Item, Error> {
     })
 }
 
-fn next_steps(reports: &[ProviderReport]) -> Vec<String> {
+fn diagnose_hook_executable(roots: &InitEnv) -> HookExecutable {
+    let Some(path) = roots.find_trusted_program("formation") else {
+        return HookExecutable {
+            status: ExecutableStatus::Missing,
+            path: None,
+        };
+    };
+    let status = match path.parent() {
+        Some(dir) if is_shell_only_dir(dir, roots.user_home()) => ExecutableStatus::ShellOnly,
+        _ => ExecutableStatus::Reachable,
+    };
+    HookExecutable {
+        status,
+        path: Some(path),
+    }
+}
+
+/// Whether `dir` is a user-home or shell-configured package-manager directory that desktop GUI
+/// apps launched outside an interactive shell (such as macOS Finder or Dock) may not inherit.
+fn is_shell_only_dir(dir: &Path, user_home: &Path) -> bool {
+    let canonical_dir = scaffold::canonical(dir).ok();
+    if !user_home.as_os_str().is_empty() {
+        if dir.starts_with(user_home) {
+            return true;
+        }
+        if let (Some(resolved_dir), Ok(resolved_home)) =
+            (canonical_dir.as_deref(), scaffold::canonical(user_home))
+            && resolved_dir.starts_with(&resolved_home)
+        {
+            return true;
+        }
+    }
+    is_shell_managed_prefix(dir)
+        || canonical_dir
+            .as_deref()
+            .is_some_and(is_shell_managed_prefix)
+}
+
+fn is_shell_managed_prefix(dir: &Path) -> bool {
+    const PREFIXES: &[&str] = &["/opt/homebrew", "/home/linuxbrew/.linuxbrew", "/opt/local"];
+    if PREFIXES.iter().any(|prefix| dir.starts_with(prefix)) {
+        return true;
+    }
+    let mut previous_local = false;
+    for part in dir.components() {
+        let Component::Normal(segment) = part else {
+            previous_local = false;
+            continue;
+        };
+        let Some(name) = segment.to_str() else {
+            previous_local = false;
+            continue;
+        };
+        if matches!(
+            name,
+            ".nvm"
+                | ".fnm"
+                | ".volta"
+                | ".asdf"
+                | ".mise"
+                | ".nodenv"
+                | ".cargo"
+                | ".linuxbrew"
+                | "homebrew"
+        ) {
+            return true;
+        }
+        if previous_local && name == "bin" {
+            return true;
+        }
+        previous_local = name == ".local";
+    }
+    false
+}
+
+fn next_steps(reports: &[ProviderReport], hook_executable: Option<&HookExecutable>) -> Vec<String> {
     let mut next = Vec::new();
     let installed = |provider| {
         reports
@@ -483,10 +589,42 @@ fn next_steps(reports: &[ProviderReport]) -> Vec<String> {
             "Antigravity: open a new conversation so it loads the Formation plugin.",
         ));
     }
-    if !next.is_empty() {
-        next.push(String::from(
-            "Keep `formation` on PATH: the hooks call it by name and do nothing when it is missing.",
-        ));
+    if let Some(executable) = hook_executable {
+        match executable.status {
+            ExecutableStatus::Missing => next.push(String::from(
+                "Warning: `formation` was not found in any trusted absolute directory on PATH. \
+                 Installed hooks call `formation` by name and exit 0 without delivering mail \
+                 when it is missing. Add the directory holding `formation` to PATH and ensure \
+                 desktop apps inherit it (macOS apps launched from Finder or Dock do not read \
+                 shell startup files), then open a new chat.",
+            )),
+            ExecutableStatus::ShellOnly => {
+                let resolved = executable
+                    .path
+                    .as_deref()
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_default();
+                next.push(format!(
+                    "Warning: `formation` resolves to {resolved}, a shell-only directory that \
+                     desktop apps launched outside your shell (such as from macOS Finder or \
+                     Dock) may not inherit. Launch the client from a shell with that PATH or \
+                     expose `formation` on the desktop PATH (for example via /usr/local/bin or \
+                     launchd user PATH), then open a new chat."
+                ));
+            }
+            ExecutableStatus::Reachable => {
+                let resolved = executable
+                    .path
+                    .as_deref()
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_default();
+                next.push(format!(
+                    "Keep `formation` on PATH (resolved to {resolved}): desktop launch context \
+                     is separate from this shell and unverified here; hooks call `formation` by \
+                     name and exit 0 without delivering mail when it is missing."
+                ));
+            }
+        }
     }
     next
 }

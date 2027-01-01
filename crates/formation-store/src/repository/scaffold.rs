@@ -423,6 +423,30 @@ pub fn is_executable(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && mode_of(&meta) & 0o111 != 0)
 }
 
+/// Resolve `program` inside `dir` when `dir` is an existing directory that other users cannot
+/// write to, and `dir/program` is an executable regular file (following links) whose target and
+/// canonical parent directory are also not writable by other users.
+#[must_use]
+pub fn trusted_executable_in(dir: &Path, program: &str) -> Option<PathBuf> {
+    let dir_meta = std::fs::metadata(dir).ok()?;
+    if !dir_meta.is_dir() || mode_of(&dir_meta) & 0o002 != 0 {
+        return None;
+    }
+    let candidate = dir.join(program);
+    let file_meta = std::fs::metadata(&candidate).ok()?;
+    if !file_meta.is_file() || mode_of(&file_meta) & 0o111 == 0 || mode_of(&file_meta) & 0o002 != 0
+    {
+        return None;
+    }
+    let resolved = std::fs::canonicalize(&candidate).ok()?;
+    let parent = resolved.parent()?;
+    let parent_meta = std::fs::metadata(parent).ok()?;
+    if !parent_meta.is_dir() || mode_of(&parent_meta) & 0o002 != 0 {
+        return None;
+    }
+    Some(candidate)
+}
+
 /// Create `path` and its missing parents below `root` (`0700` each), refusing a link or a
 /// non-directory on the way. `root` itself may be a link to a directory. Returns whether
 /// anything was created.

@@ -12,7 +12,7 @@ use cw_base::{Error, Kind};
 use formation_store::contract::{ADMIRAL, GENERAL, GroupIdOrigin, GroupLifecycle, HookProvider};
 use formation_store::{GroupId, HomeStore, InvalidGroupId, InvalidSessionId, SessionId, Store};
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// Overrides the base Formation directory (default: `~/.formation`).
 const ENV_FORMATION_HOME: &str = "FORMATION_HOME";
@@ -353,6 +353,7 @@ pub(crate) struct InitEnv {
     user_home: PathBuf,
     claude_config_dir: Option<PathBuf>,
     codex_home: Option<PathBuf>,
+    search_path: Option<OsString>,
     cwd: Option<PathBuf>,
     #[cfg(test)]
     fixed: Option<InitRoots>,
@@ -366,6 +367,7 @@ impl InitEnv {
             user_home: PathBuf::new(),
             claude_config_dir: None,
             codex_home: None,
+            search_path: None,
             cwd: None,
             fixed: Some(roots),
         }
@@ -373,6 +375,23 @@ impl InitEnv {
 
     pub(crate) fn formation(&self) -> &Path {
         &self.formation
+    }
+
+    pub(crate) fn user_home(&self) -> &Path {
+        &self.user_home
+    }
+
+    /// Resolve `program` to the first trusted executable on `PATH`, skipping empty, relative,
+    /// dot-segment and world-writable directories without probing outside `PATH`.
+    pub(crate) fn find_trusted_program(&self, program: &str) -> Option<PathBuf> {
+        std::env::split_paths(self.search_path.as_ref()?)
+            .filter(|dir| {
+                dir.is_absolute()
+                    && !dir
+                        .components()
+                        .any(|part| matches!(part, Component::CurDir | Component::ParentDir))
+            })
+            .find_map(|dir| formation_store::scaffold::trusted_executable_in(&dir, program))
     }
 
     pub(crate) fn resolve_provider(&self, provider: HookProvider) -> Result<ProviderRoots, Error> {
@@ -570,6 +589,7 @@ pub(crate) fn init_roots(env: &Env) -> Result<InitEnv, Error> {
         user_home: home,
         claude_config_dir: env.claude_config_dir.clone(),
         codex_home: env.codex_home.clone(),
+        search_path: env.search_path.clone(),
         cwd: env.cwd.clone(),
         #[cfg(test)]
         fixed: None,
