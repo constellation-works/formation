@@ -10,7 +10,7 @@ record:       orbit-squad-1
 reports to:   orbit-lt
 settles:      repair (orbit)
 rules:        `formation rule list --seat orbit-sgt-1` (0 rules)
-duties:       `formation duty show sergeant` (pinned sha256:df21bac6f8abab45702c24390b2647c6d1fa21a65ace180f44c40031776c0504)
+duties:       `formation duty show orbit-sgt-1 --assigned --group g-23` (pinned sha256:df21bac6f8abab45702c24390b2647c6d1fa21a65ace180f44c40031776c0504)
 order:        implement scheduler [filed]
 brief         48/8192 bytes filed by general at <timestamp>
 authority     grants no authority or routes
