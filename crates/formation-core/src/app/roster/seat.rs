@@ -264,7 +264,7 @@ pub struct SeatBriefLine {
 pub struct SeatDutyRef {
     /// `sha256:` digest of the pinned `duty.toml` snapshot.
     pub digest: String,
-    /// Command to inspect the rank's duties.
+    /// Command to read this seat's pinned assignment from the group's duty snapshot.
     pub command: String,
 }
 
@@ -1216,7 +1216,11 @@ pub(in crate::app) fn build_seat_detail(
 
     let duty = pinned_duty.as_ref().map(|pin| SeatDutyRef {
         digest: pin.digest.clone(),
-        command: format!("formation duty show {}", seat.role),
+        command: format!(
+            "formation duty show {} --assigned --group {}",
+            seat.name,
+            record.id.as_str()
+        ),
     });
 
     // Keep roster and card read errors ahead of authority errors.
