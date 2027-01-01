@@ -85,6 +85,7 @@ structure:
 	bash scripts/test-verify-release-ci.sh
 	bash scripts/test-ci-test-cost.sh
 	bash scripts/test-release.sh
+	bash scripts/test-update-plugins.sh
 	./scripts/check-architecture-map.sh
 	./scripts/check-dependency-direction.sh
 	$(CARGO) test -p $(BINARY) --test dependency_direction $(LOCKED)
@@ -251,46 +252,83 @@ install:
 	$(CARGO) build --release --bin $(BINARY) $(LOCKED)
 	install -d "$(INSTALL_BIN_DIR)"
 	install -m 755 target/release/$(BINARY) "$(INSTALL_BIN_DIR)/$(BINARY)"
+	@set -eu; \
+	install_dir="$(INSTALL_BIN_DIR)"; \
+	destination="$$install_dir/$(BINARY)"; \
+	resolved=$$(command -v "$(BINARY)" 2>/dev/null || true); \
+	if [ -z "$$resolved" ] || [ ! "$$resolved" -ef "$$destination" ]; then \
+		if [ -n "$$resolved" ]; then \
+			printf 'warning: %s on PATH resolves to %s instead of %s (shadowed).\n' "$(BINARY)" "$$resolved" "$$destination" >&2; \
+		else \
+			printf 'warning: %s was installed to %s, which is not on PATH.\n' "$(BINARY)" "$$destination" >&2; \
+		fi; \
+		export LC_ALL=C; \
+		case "$$install_dir" in \
+			*[!a-zA-Z0-9/._+@\ -]*) \
+				display_dir=$$(printf '%s' "$$install_dir" | tr -c '[:print:]' '?'); \
+				printf 'Use the full path or reinstall in a directory on PATH (%s).\n' "$$display_dir" >&2 ;; \
+			*) \
+				printf 'Run this command to use this installation in your current shell:\n' >&2; \
+				printf '  export PATH=%s%s%s"$${PATH:+:$$PATH}"\n' "'" "$$install_dir" "'" >&2 ;; \
+		esac; \
+	fi
 
 update-plugins: install
-	codex plugin marketplace add "$$PWD"
-	codex plugin add formation@formation-local
-	@python3 -I scripts/report-codex-hook-trust.py
 	@set -eu; \
-	plugin_id="formation@formation-local"; \
-	marketplace_name="formation-local"; \
-	installed_plugins="$$HOME/.claude/plugins/installed_plugins.json"; \
-	checkout_sha=$$(git rev-parse HEAD); \
-	marketplaces=$$(claude plugin marketplace list --json); \
-	marketplace_present=$$(printf '%s\n' "$$marketplaces" | jq -r --arg name "$$marketplace_name" 'any(.[]; .name == $$name)'); \
-	if [ "$$marketplace_present" = "true" ]; then \
-		claude plugin marketplace update "$$marketplace_name"; \
+	updated=0; \
+	if command -v codex >/dev/null 2>&1; then \
+		codex plugin marketplace add "$$PWD"; \
+		codex plugin add formation@formation-local; \
+		python3 -I scripts/report-codex-hook-trust.py; \
+		updated=1; \
 	else \
-		claude plugin marketplace add "$$PWD"; \
+		echo "Skipping Codex plugin update (codex is not on PATH)."; \
 	fi; \
-	plugins=$$(claude plugin list --json); \
-	plugin_present=$$(printf '%s\n' "$$plugins" | jq -r --arg id "$$plugin_id" 'any(.[]; .id == $$id and .scope == "user")'); \
-	if [ "$$plugin_present" = "true" ]; then \
-		claude plugin update "$$plugin_id" --scope user; \
-		installed_sha=$$(jq -r --arg id "$$plugin_id" '[.plugins[$$id][]? | select(.scope == "user") | .gitCommitSha // empty][0] // empty' "$$installed_plugins"); \
-		if [ "$$installed_sha" != "$$checkout_sha" ]; then \
-			echo "Claude plugin update left gitCommitSha at '$$installed_sha'; reinstalling from this checkout." >&2; \
-			claude plugin uninstall "$$plugin_id" --scope user --keep-data; \
+	if command -v claude >/dev/null 2>&1; then \
+		plugin_id="formation@formation-local"; \
+		marketplace_name="formation-local"; \
+		claude_dir="$${CLAUDE_CONFIG_DIR:-$$HOME/.claude}"; \
+		installed_plugins="$$claude_dir/plugins/installed_plugins.json"; \
+		checkout_sha=$$(git rev-parse HEAD); \
+		marketplaces=$$(claude plugin marketplace list --json); \
+		marketplace_present=$$(printf '%s\n' "$$marketplaces" | jq -r --arg name "$$marketplace_name" 'any(.[]; .name == $$name)'); \
+		if [ "$$marketplace_present" = "true" ]; then \
+			claude plugin marketplace update "$$marketplace_name"; \
+		else \
+			claude plugin marketplace add "$$PWD"; \
+		fi; \
+		plugins=$$(claude plugin list --json); \
+		plugin_present=$$(printf '%s\n' "$$plugins" | jq -r --arg id "$$plugin_id" 'any(.[]; .id == $$id and .scope == "user")'); \
+		if [ "$$plugin_present" = "true" ]; then \
+			claude plugin update "$$plugin_id" --scope user; \
+			installed_sha=$$(jq -r --arg id "$$plugin_id" '[.plugins[$$id][]? | select(.scope == "user") | .gitCommitSha // empty][0] // empty' "$$installed_plugins"); \
+			if [ "$$installed_sha" != "$$checkout_sha" ]; then \
+				echo "Claude plugin update left gitCommitSha at '$$installed_sha'; reinstalling from this checkout." >&2; \
+				claude plugin uninstall "$$plugin_id" --scope user --keep-data; \
+				claude plugin install formation --marketplace "$$PWD" --scope user; \
+			fi; \
+		else \
 			claude plugin install formation --marketplace "$$PWD" --scope user; \
 		fi; \
+		plugin_record=$$(jq -c --arg id "$$plugin_id" '[.plugins[$$id][]? | select(.scope == "user")][0] // null' "$$installed_plugins"); \
+		if [ "$$plugin_record" = "null" ]; then echo "error: Claude did not record $$plugin_id in user scope." >&2; exit 1; fi; \
+		installed_sha=$$(printf '%s\n' "$$plugin_record" | jq -r '.gitCommitSha // empty'); \
+		if [ "$$installed_sha" != "$$checkout_sha" ]; then echo "error: Claude plugin gitCommitSha is '$$installed_sha', expected checkout HEAD '$$checkout_sha'." >&2; exit 1; fi; \
+		plugin_path=$$(printf '%s\n' "$$plugin_record" | jq -r '.installPath // empty'); \
+		if [ -z "$$plugin_path" ] || [ ! -f "$$plugin_path/hooks/claude.json" ]; then echo "error: Claude plugin cache is missing hooks/claude.json." >&2; exit 1; fi; \
+		updated=1; \
 	else \
-		claude plugin install formation --marketplace "$$PWD" --scope user; \
+		echo "Skipping Claude Code plugin update (claude is not on PATH)."; \
 	fi; \
-	plugin_record=$$(jq -c --arg id "$$plugin_id" '[.plugins[$$id][]? | select(.scope == "user")][0] // null' "$$installed_plugins"); \
-	if [ "$$plugin_record" = "null" ]; then echo "error: Claude did not record $$plugin_id in user scope." >&2; exit 1; fi; \
-	installed_sha=$$(printf '%s\n' "$$plugin_record" | jq -r '.gitCommitSha // empty'); \
-	if [ "$$installed_sha" != "$$checkout_sha" ]; then echo "error: Claude plugin gitCommitSha is '$$installed_sha', expected checkout HEAD '$$checkout_sha'." >&2; exit 1; fi; \
-	plugin_path=$$(printf '%s\n' "$$plugin_record" | jq -r '.installPath // empty'); \
-	if [ -z "$$plugin_path" ] || [ ! -f "$$plugin_path/hooks/claude.json" ]; then echo "error: Claude plugin cache is missing hooks/claude.json." >&2; exit 1; fi
-	@if command -v agy >/dev/null 2>&1; then \
+	if command -v agy >/dev/null 2>&1; then \
 		agy plugin install "$$PWD/plugin"; \
+		updated=1; \
 	else \
 		echo "Skipping Antigravity plugin install (agy is not on PATH)."; \
+	fi; \
+	if [ "$$updated" -eq 0 ]; then \
+		echo "error: none of codex, claude, or agy is on PATH; install at least one supported client CLI first." >&2; \
+		exit 1; \
 	fi
 
 clean:
