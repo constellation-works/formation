@@ -41,7 +41,7 @@
 )]
 
 use cw_base::Error;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::{File, Metadata};
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
@@ -590,7 +590,9 @@ pub fn resolve_root(path: &Path) -> Result<PathBuf, Error> {
     else {
         return Ok(current);
     };
-    Ok(resolve_existing_ancestors(parent)?.join(leaf))
+    let mut resolved = resolve_existing_ancestors(parent)?;
+    push_normal_component(&mut resolved, &leaf);
+    Ok(resolved)
 }
 
 /// Resolve an absolute base directory (such as `HOME`) to a stable physical path, resolving a
@@ -631,7 +633,7 @@ fn normalize_traversals(path: &Path) -> Result<PathBuf, Error> {
             Component::Normal(part) => {
                 check_cur_dirs(&mut raw, &current)?;
                 raw.next();
-                current.push(part);
+                push_normal_component(&mut current, part);
             }
         }
     }
@@ -667,8 +669,12 @@ pub(super) fn leading_raw_root(components: impl IntoIterator<Item = LeadingCompo
     root
 }
 
-/// Raw path segments following `root`, split only on the active separators without advancing past
-/// the end of `bytes` when `Component::RootDir` is synthesized for an implicit-root prefix.
+/// Raw path segments following `root`, split only on the active body separators without advancing
+/// past the end of `bytes` when `Component::RootDir` is synthesized for an implicit-root prefix.
+///
+/// Rust's `Path::components()` checks the single physical root byte after a prefix with
+/// `has_physical_root` (accepting `/` or `\` on Windows even for verbatim prefixes such as
+/// `\\?\C:/...`), while body components on a verbatim path split only on `\`.
 pub(super) fn raw_segments(
     bytes: &[u8],
     root: RawRoot,
@@ -677,12 +683,50 @@ pub(super) fn raw_segments(
     let mut tail = bytes.get(root.prefix_len..).unwrap_or(b"");
     if root.has_root
         && let Some(&first) = tail.first()
-        && is_separator(first, root.verbatim, windows)
+        && is_root_separator(first, windows)
     {
         tail = &tail[1..];
     }
     tail.split(move |byte| is_separator(*byte, root.verbatim, windows))
         .filter(|segment| !segment.is_empty())
+}
+
+/// Append a single `Component::Normal` without letting `PathBuf::push` reparse `part`.
+///
+/// On Windows, `PathBuf::push` parses `part` as an independent non-verbatim path (normalizing `/`
+/// into `\`, resolving `..`, or truncating/clearing `buf` on leading `/` or drive prefixes such as
+/// `C:foo`). Appending raw encoded bytes with a single separator when needed preserves the exact
+/// component on both verbatim and non-verbatim paths.
+pub(super) fn push_normal_component_with(
+    buf: &mut PathBuf,
+    part: &OsStr,
+    verbatim: bool,
+    windows: bool,
+) {
+    let bytes = buf.as_os_str().as_encoded_bytes();
+    if let Some(&last) = bytes.last() {
+        let at_bare_drive = windows && is_bare_drive_prefix(bytes);
+        if !at_bare_drive && !is_separator(last, verbatim, windows) {
+            let sep = if windows { "\\" } else { "/" };
+            buf.as_mut_os_string().push(sep);
+        }
+    }
+    buf.as_mut_os_string().push(part);
+}
+
+fn push_normal_component(buf: &mut PathBuf, part: &OsStr) {
+    push_normal_component_with(buf, part, is_verbatim_path(buf), cfg!(windows));
+}
+
+fn is_verbatim_path(path: &Path) -> bool {
+    matches!(
+        path.components().next(),
+        Some(Component::Prefix(prefix)) if prefix.kind().is_verbatim()
+    )
+}
+
+fn is_bare_drive_prefix(bytes: &[u8]) -> bool {
+    matches!(bytes, [drive, b':'] if drive.is_ascii_alphabetic())
 }
 
 fn check_cur_dirs<'a>(
@@ -717,6 +761,10 @@ fn require_real_dir(current: &Path) -> Result<(), Error> {
     }
 }
 
+fn is_root_separator(byte: u8, windows: bool) -> bool {
+    is_separator(byte, false, windows)
+}
+
 fn is_separator(byte: u8, verbatim: bool, windows: bool) -> bool {
     if verbatim {
         windows && byte == b'\\'
@@ -733,7 +781,7 @@ fn resolve_existing_ancestors(dir: &Path) -> Result<PathBuf, Error> {
             Ok(_) => {
                 let mut resolved = traversable_dir(cursor)?;
                 for part in missing.into_iter().rev() {
-                    resolved.push(part);
+                    push_normal_component(&mut resolved, part);
                 }
                 return Ok(resolved);
             }
@@ -741,7 +789,7 @@ fn resolve_existing_ancestors(dir: &Path) -> Result<PathBuf, Error> {
                 let Some(name) = cursor.file_name() else {
                     return Err(io_error("resolve", cursor, source));
                 };
-                missing.push(name.to_os_string());
+                missing.push(name);
                 let Some(parent) = cursor.parent() else {
                     return Err(io_error("resolve", cursor, source));
                 };
