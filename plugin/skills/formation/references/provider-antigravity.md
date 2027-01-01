@@ -40,7 +40,7 @@ An Antigravity conversation can hold a seat. It cannot be woken when idle, so it
 
 Both handlers print `{}` and exit 0 when `formation` is not on PATH. Hook delivery records the handoff time, and the envelope stays in the inbox until `mail ack`. The hook's budget is 8,000 characters; read a larger envelope with `mail inbox`.
 
-A Stop that continues the turn can run again on the same mail. Formation does not read Antigravity's `continuationActive` input, and no run has ruled out a loop.
+Once `Stop` delivers an envelope it records the handoff time, so an immediate second `Stop` with no new mail prints `{}` and does not replay the same envelope. Because Formation does not read Antigravity's `continuationActive` input, newly arriving mail can still trigger back-to-back `Stop` continuations, and no live Antigravity run has exercised continuation chaining.
 
 A background `formation mail inbox --wait 900 --group <group>` keeps an idle Antigravity seat `listening` (15s presence heartbeat) and returns unread mail without marking it `delivered` or waking the chat. It takes no reader, standby or hook-waiter lease, so it does not block `group close` by lease; stop it before closing if a busy mark remains, since its heartbeat keeps the 1-hour expiry open.
 
@@ -63,7 +63,8 @@ These capabilities are unavailable or unqualified for Antigravity. Do not claim 
 | Binding from `ANTIGRAVITY_CONVERSATION_ID` without `--as` | Verified by build test | `cargo test -p formation --test mail antigravity` |
 | Plugin loader reads `plugin/hooks.json` with one hook and both events | Verified by the local `agy plugin validate --strict` | Validator output |
 | Hooks fire in a live Antigravity conversation | Not run | Planned live trial |
-| Continuation does not loop on the same mail | Not verified | Planned live trial |
+| Second `Stop` with no new mail prints `{}` (no replay of delivered mail) | Verified by build test | `cargo test -p formation --test hook_route antigravity` |
+| Live Antigravity `Stop` continuation chaining on newly arriving mail | Not verified | Planned live trial (`continuationActive` is unread) |
 | Unnamed join through Scribe | Deprecated, warns | No live trial. Use `formation mail join <seat> --group <group>` |
 | Subagent hook identity | Not known | None |
 | `invoke_subagent` and `send_message` with seat mail | Not exercised | None |

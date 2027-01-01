@@ -1,25 +1,37 @@
-# Formation for Claude Code
+# Formation plugin
 
-This plugin adds Formation to a Claude Code session: a skill that teaches the
-chat how to run or join a Formation shift, and two hooks that hand the chat its
-Formation mail. Formation lets several AI sessions on one machine work as one
-team. One chat leads, each repository has its own seat, and the seats exchange
-local mail instead of you relaying messages between chats by hand.
+This plugin bundles Formation's skill and hooks for Claude Code, Codex and
+Antigravity: a skill that teaches each chat how to run or join a Formation
+shift, and provider hooks that hand the chat its Formation mail. Formation lets
+several AI sessions on one machine work as one team. One chat leads, each
+repository has its own seat, and the seats exchange local mail instead of you
+relaying messages between chats by hand.
 
 ## Before you install
 
-After adding this checkout as the `formation-local` marketplace, add the
-plugin in Claude Code with `/plugin install formation@formation-local`, then
-install the `formation` program and put it on your `PATH`. The plugin on
-its own does nothing: every hook command starts with a check for `formation`,
-and when the program is missing the hook exits at once and delivers nothing.
-Mail sent while it is missing stays stored and arrives at the next hook once
-`formation` is back on `PATH`.
+Install the `formation` CLI and put it on your `PATH`. The plugin on its own
+does nothing: every hook command starts with a check for `formation`, and when
+the program is missing the hook exits at once and delivers nothing. Mail sent
+while it is missing stays stored and arrives at the next hook once `formation`
+is back on `PATH`.
 
 ```sh
 npm install -g @orbit-tools/formation   # or install a release binary
-formation init
 ```
+
+Choose one integration path per client:
+
+- **Plugin install (from a checkout):** Run `make update-plugins`, or add this
+  checkout as the `formation-local` marketplace and install the plugin
+  (`/plugin install formation@formation-local` in Claude Code,
+  `codex plugin add formation@formation-local` in Codex, or
+  `agy plugin install ./plugin` in Antigravity). If you run `formation init`
+  afterward, `init` **skips** any client whose Formation plugin is already
+  installed so hooks are not registered twice, and only creates
+  `~/.formation/duty.toml` or installs for other detected clients.
+- **Standalone `formation init`:** Run `formation init` instead of installing
+  the plugin to write the embedded skill and hooks directly into each detected
+  client's user configuration.
 
 Open a new chat after installing so the hooks load. A chat that is already
 open keeps the hooks it started with.
@@ -51,8 +63,9 @@ also gets nothing.
 
 This folder also carries the same pair of hooks for the other clients:
 `hooks/codex.json` for Codex, whose `Stop` hook checks once and waits for
-nothing, and `hooks.json` for Antigravity, which reads mail at its next turn
-only and never wakes an idle chat.
+nothing, and `hooks.json` for Antigravity, whose `PreInvocation` hook injects
+waiting mail before a turn and whose synchronous `Stop` hook checks once and
+continues the turn when unread mail arrived (with no idle wake).
 
 ## What it reads and writes
 
