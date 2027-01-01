@@ -4,7 +4,7 @@ summary: How an operator runs a shift in practice — what to say to the colonel
 reader: an operator who has never run a Formation shift
 question: how do I run a shift in practice?
 created_date: 2026-11-24
-updated_date: 2026-12-31
+updated_date: 2027-01-01
 last_validated: 2026-12-20
 ---
 
@@ -144,12 +144,26 @@ has a watch of the same name, the handoff refuses with `watch_conflict`
 and commits nothing: remove or rename one of the two same-named watches,
 then retry.
 
-Open requests held by the former lieutenant transfer to the replacement,
-acknowledging the former holder's unread request mail. Active child
-squad commanders are reparented. Group history records the colonel,
-timestamp, reason, `unit:old->new`, and a `<request-id>:old->new` entry
-for each transferred request. Afterwards only the new lieutenant can file
-and update the platoon handover report.
+Open requests held by the former lieutenant do not all follow the same
+route. Each one follows the asker's updated reporting chain (after active
+child squad commanders are reparented):
+
+- If that chain includes the replacement lieutenant, the request transfers
+  to the replacement.
+- Otherwise, if the former lieutenant is not retired, is still in the
+  roster, and remains in the asker's chain, that eligible former holder
+  keeps the request, unread mail included.
+- Otherwise the request routes to the acting colonel, the colonel running
+  the handoff.
+
+Only when a request is reassigned — to the replacement or to the colonel —
+does the handoff acknowledge the former holder's unread request mail; a
+retained request keeps its unread mail unread. Group history records the
+colonel, timestamp, reason, `unit:old->new`, and, for each reassigned
+request, a `<request-id>:old->new` entry naming the actual new holder, the
+replacement lieutenant or the colonel; retained requests have no such
+entry. Afterwards only the new lieutenant can file and update the platoon
+handover report.
 
 Open a group from a platoon plan with `formation group add --attempt <key> [--scribe-id <id>] [--title <text>] < plan.json`; [examples/plan.json](../examples/plan.json) is the opening order with four platoons and an architecture major. Pass the group ID Scribe returned with `--scribe-id`; without it Formation allocates a unique local ID. Before anything is written, the plan must validate (one battalion, so one opening colonel) and `duty.toml` must pass one complete read; a missing or invalid file creates no group. One transaction then records the group, its opening attempt, the exact `duty.toml` text and digest, the planned seats and a pending host start for each, which names the `mail join` that completes it. Formation starts no host and creates no `groups/<id>/` directory; the artifact tree appears with the first saved artifact. Repeating the same `--attempt` returns the same group from the pinned snapshot, even after `duty.toml` changes or disappears, while a different plan, title or ID under that attempt (`group_plan_conflict`, `group_identity_conflict`) commits nothing. `formation group check < plan.json` validates the same plan offline and grants no routes.
 
