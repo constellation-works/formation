@@ -105,13 +105,15 @@ impl super::GroupTx<'_> {
         Ok(())
     }
 
-    /// Transfer command of an active platoon from `old_commander` to `new_commander` and reparent
-    /// any active, non-retired child squad commanders currently reporting to `old_commander`.
+    /// Transfer command of an active platoon from `old_commander` to `new_commander`, align
+    /// `new_commander`'s `reports_to` edge with `parent_commander`, and reparent any active,
+    /// non-retired child squad commanders currently reporting to `old_commander`.
     pub fn transfer_platoon_command(
         &self,
         platoon: &str,
         old_commander: &str,
         new_commander: &str,
+        parent_commander: &str,
     ) -> Result<Vec<String>, Error> {
         let changed = self
             .conn
@@ -127,7 +129,15 @@ impl super::GroupTx<'_> {
                 ],
             )
             .map_err(error::sql)?;
-        if changed != 1 {
+        let routed = self
+            .conn
+            .execute(
+                "UPDATE group_roster_seat SET reports_to = ?3
+                  WHERE group_id = ?1 AND name = ?2 AND role = 'lieutenant'",
+                params![self.group_id().as_str(), new_commander, parent_commander],
+            )
+            .map_err(error::sql)?;
+        if changed != 1 || routed != 1 {
             return Err(Failure::GroupState("platoon command assignment changed").into());
         }
         let mut stmt = self

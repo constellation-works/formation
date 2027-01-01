@@ -2438,3 +2438,359 @@ fn unit_handoff_routes_retired_commander_requests_to_colonel() {
     );
     assert_eq!(passed["holder"], "general", "{passed}");
 }
+
+#[test]
+fn unit_handoff_aligns_company_platoon_replacement_to_company_captain() {
+    let company_plan = serde_json::to_vec(&json!({
+        "version": 1,
+        "units": [
+            {"id": "hq", "kind": "battalion"},
+            {"id": "tools", "kind": "company", "parent": "hq"},
+            {
+                "id": "orbit",
+                "kind": "platoon",
+                "parent": "tools",
+                "repo": "orbit",
+                "provider": "claude",
+                "mode": "defend"
+            },
+            {
+                "id": "formation",
+                "kind": "platoon",
+                "parent": "tools",
+                "repo": "formation",
+                "provider": "claude",
+                "mode": "defend"
+            }
+        ]
+    }))
+    .unwrap();
+    let home = Home::new();
+    home.open("unit-handoff-company-align", &company_plan);
+    home.join("0-colonel", OPENING);
+    home.join("tools-capt", "tools-capt-session");
+    home.join("orbit-lt", "orbit-lt-1-session");
+    home.join("formation-lt", "formation-lt-session");
+
+    // Add replacement lieutenant with default `--reports-to` (`0-colonel`), mismatched from
+    // company `tools` commander `tools-capt`.
+    let added = home.ok_as(
+        Some(OPENING),
+        &[
+            "roster",
+            "add",
+            "orbit-lt-2",
+            "--rank",
+            "lieutenant",
+            "--workspace",
+            "orbit",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    assert_eq!(added["reports_to"], "0-colonel", "{added}");
+    home.join("orbit-lt-2", "orbit-lt-2-session");
+
+    let rev = home.show("g-23")["revision"].as_u64().unwrap().to_string();
+    let handoff = home.ok_as(
+        Some(OPENING),
+        &[
+            "unit",
+            "handoff",
+            "orbit",
+            "--to",
+            "orbit-lt-2",
+            "--revision",
+            &rev,
+            "--reason",
+            "replace company platoon lieutenant",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    assert_eq!(handoff["to"], "orbit-lt-2", "{handoff}");
+
+    // Replacement lieutenant's `reports_to` is reconciled atomically to `tools-capt`.
+    let seat = home.ok_as(
+        Some(OPENING),
+        &["roster", "show", "orbit-lt-2", "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(seat["reports_to"], "tools-capt", "{seat}");
+
+    // `tools-capt` retains handoff read access for `orbit`.
+    let slate = home.ok_as(
+        Some("tools-capt-session"),
+        &["group", "handoff", "g-23", "--unit", "orbit", "--json"],
+        b"",
+    );
+    assert_eq!(slate["group"], "g-23", "{slate}");
+
+    // New requests from `orbit-lt-2` route to `tools-capt`, not bypassing to `0-colonel`.
+    let req = home.ok_as(
+        Some("orbit-lt-2-session"),
+        &[
+            "request",
+            "open",
+            "--class",
+            "design",
+            "--record",
+            "task-company-handoff",
+            "--ask",
+            "Company routed request?",
+            "--option",
+            "a: Keep in tools",
+            "--option",
+            "b: Split out",
+            "--recommend",
+            "a",
+            "--blocking",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    let req_id = req["id"].as_str().unwrap().to_owned();
+    assert_eq!(req["holder"], "tools-capt", "{req}");
+
+    // `unit move` and `unit retire company` see `old == tools-capt`, transferring the open
+    // request and moving `orbit-lt-2` cleanly to `0-colonel`.
+    let rev = home.show("g-23")["revision"].as_u64().unwrap().to_string();
+    home.ok_as(
+        Some(OPENING),
+        &[
+            "unit",
+            "move",
+            "orbit",
+            "--parent",
+            "hq",
+            "--revision",
+            &rev,
+            "--reason",
+            "return orbit under battalion",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    let moved_seat = home.ok_as(
+        Some(OPENING),
+        &["roster", "show", "orbit-lt-2", "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(moved_seat["reports_to"], "0-colonel", "{moved_seat}");
+    let after_move = home.ok_as(
+        Some(OPENING),
+        &["request", "show", &req_id, "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(after_move["holder"], "0-colonel", "{after_move}");
+
+    // Move `orbit` back under `tools`, open a second request, then retire company `tools`
+    // and verify `unit retire company` transfers it from `tools-capt` to `0-colonel`.
+    let rev = home.show("g-23")["revision"].as_u64().unwrap().to_string();
+    home.ok_as(
+        Some(OPENING),
+        &[
+            "unit",
+            "move",
+            "orbit",
+            "--parent",
+            "tools",
+            "--authorize-expansion",
+            "--generation",
+            "1",
+            "--revision",
+            &rev,
+            "--reason",
+            "place orbit back under tools",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    let req2 = home.ok_as(
+        Some("orbit-lt-2-session"),
+        &[
+            "request",
+            "open",
+            "--class",
+            "design",
+            "--record",
+            "task-company-retire",
+            "--ask",
+            "Company retire request?",
+            "--option",
+            "a: Keep",
+            "--option",
+            "b: Retire",
+            "--recommend",
+            "a",
+            "--blocking",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    let req2_id = req2["id"].as_str().unwrap().to_owned();
+    assert_eq!(req2["holder"], "tools-capt", "{req2}");
+
+    let rev = home.show("g-23")["revision"].as_u64().unwrap().to_string();
+    home.ok_as(
+        Some(OPENING),
+        &[
+            "unit",
+            "retire",
+            "company",
+            "tools",
+            "--confirm",
+            "--revision",
+            &rev,
+            "--reason",
+            "retire company after handoff",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    let after_retire = home.ok_as(
+        Some(OPENING),
+        &["request", "show", &req2_id, "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(after_retire["holder"], "0-colonel", "{after_retire}");
+    let final_seat = home.ok_as(
+        Some(OPENING),
+        &["roster", "show", "orbit-lt-2", "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(final_seat["reports_to"], "0-colonel", "{final_seat}");
+}
+
+#[test]
+fn unit_handoff_aligns_battalion_platoon_replacement_to_battalion_colonel() {
+    let mixed_plan = serde_json::to_vec(&json!({
+        "version": 1,
+        "units": [
+            {"id": "hq", "kind": "battalion"},
+            {"id": "tools", "kind": "company", "parent": "hq"},
+            {
+                "id": "formation",
+                "kind": "platoon",
+                "parent": "tools",
+                "repo": "formation",
+                "provider": "claude",
+                "mode": "defend"
+            },
+            {
+                "id": "orbit",
+                "kind": "platoon",
+                "parent": "hq",
+                "repo": "orbit",
+                "provider": "claude",
+                "mode": "defend"
+            }
+        ]
+    }))
+    .unwrap();
+    let home = Home::new();
+    home.open("unit-handoff-battalion-align", &mixed_plan);
+    home.join("0-colonel", OPENING);
+    home.join("tools-capt", "tools-capt-session");
+    home.join("orbit-lt", "orbit-lt-1-session");
+
+    // Add replacement lieutenant reporting to unrelated company captain `tools-capt`.
+    let added = home.ok_as(
+        Some(OPENING),
+        &[
+            "roster",
+            "add",
+            "orbit-lt-2",
+            "--rank",
+            "lieutenant",
+            "--workspace",
+            "orbit",
+            "--reports-to",
+            "tools-capt",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    assert_eq!(added["reports_to"], "tools-capt", "{added}");
+    home.join("orbit-lt-2", "orbit-lt-2-session");
+
+    let rev = home.show("g-23")["revision"].as_u64().unwrap().to_string();
+    let handoff = home.ok_as(
+        Some(OPENING),
+        &[
+            "unit",
+            "handoff",
+            "orbit",
+            "--to",
+            "orbit-lt-2",
+            "--revision",
+            &rev,
+            "--reason",
+            "replace battalion platoon lieutenant",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    assert_eq!(handoff["to"], "orbit-lt-2", "{handoff}");
+
+    // Replacement lieutenant now reports to `0-colonel`, not `tools-capt`.
+    let seat = home.ok_as(
+        Some(OPENING),
+        &["roster", "show", "orbit-lt-2", "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(seat["reports_to"], "0-colonel", "{seat}");
+
+    // Unrelated company captain `tools-capt` cannot read `orbit`'s handoff.
+    home.refused_as(
+        Some("tools-capt-session"),
+        &["group", "handoff", "g-23", "--unit", "orbit", "--json"],
+        b"",
+        "group_handoff_refused",
+    );
+
+    // Requests opened by `orbit-lt-2` route directly to `0-colonel`, never `tools-capt`.
+    let req = home.ok_as(
+        Some("orbit-lt-2-session"),
+        &[
+            "request",
+            "open",
+            "--class",
+            "design",
+            "--record",
+            "task-battalion-handoff",
+            "--ask",
+            "Battalion routed request?",
+            "--option",
+            "a: Keep direct",
+            "--option",
+            "b: Move later",
+            "--recommend",
+            "a",
+            "--blocking",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    assert_eq!(req["holder"], "0-colonel", "{req}");
+}

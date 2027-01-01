@@ -2455,6 +2455,62 @@ fn handoff_command(ctx: &Ctx<'_>, request: CommandHandoffRequest) -> Result<Comm
                 .into());
             }
         }
+        let parent_id = target.parent_id.as_deref().ok_or_else(|| {
+            Failure::Refused(
+                "invalid_parent",
+                format!(
+                    "platoon `{}` in group `{group_id}` has no superior unit",
+                    target.unit_id
+                ),
+            )
+        })?;
+        let parent_unit = units
+            .iter()
+            .find(|unit| unit.unit_id == parent_id && unit.retired_at.is_none())
+            .ok_or_else(|| {
+                Failure::Refused(
+                    "invalid_parent",
+                    format!(
+                        "platoon `{}` superior unit `{parent_id}` is not active in group \
+                         `{group_id}`",
+                        target.unit_id
+                    ),
+                )
+            })?;
+        if !matches!(parent_unit.kind, UnitKind::Battalion | UnitKind::Company) {
+            return Err(Failure::Refused(
+                "invalid_parent",
+                format!(
+                    "platoon `{}` superior unit `{parent_id}` must be a battalion or company, \
+                     not `{}`",
+                    target.unit_id,
+                    parent_unit.kind.as_str()
+                ),
+            )
+            .into());
+        }
+        let parent_commander = parent_unit.commander_seat.as_deref().ok_or_else(|| {
+            Failure::Refused(
+                "invalid_parent",
+                format!("superior unit `{parent_id}` has no commander seat"),
+            )
+        })?;
+        if parent_commander == request.to
+            || !roster.iter().any(|seat| seat.name == parent_commander)
+            || group
+                .seats()
+                .get(parent_commander)?
+                .is_some_and(|state| state.retired_at.is_some())
+        {
+            return Err(Failure::Refused(
+                "invalid_superior",
+                format!(
+                    "superior seat `{parent_commander}` is not an active superior in group \
+                     `{group_id}`"
+                ),
+            )
+            .into());
+        }
         let old_retired = group
             .seats()
             .get(&old_commander)?
@@ -2463,8 +2519,12 @@ fn handoff_command(ctx: &Ctx<'_>, request: CommandHandoffRequest) -> Result<Comm
             target.unit_id.clone(),
             format!("{}:{old_commander}->{}", target.unit_id, request.to),
         ];
-        let reports_reparented =
-            group.transfer_platoon_command(&target.unit_id, &old_commander, &request.to)?;
+        let reports_reparented = group.transfer_platoon_command(
+            &target.unit_id,
+            &old_commander,
+            &request.to,
+            parent_commander,
+        )?;
         group
             .roster()
             .set_unit(&request.to, Some(&target.unit_id))?;
