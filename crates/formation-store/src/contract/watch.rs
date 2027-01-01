@@ -68,7 +68,7 @@ pub struct WatchEntry {
     pub last_read: Option<i64>,
     /// What the reader's last read found, if it has read the watch.
     pub last_result: Option<String>,
-    /// Fingerprints remembered for the watch.
+    /// Count of fingerprints remembered for the watch.
     pub remembered: i64,
     /// Version of the definition used to fence in-flight results.
     pub revision: i64,
