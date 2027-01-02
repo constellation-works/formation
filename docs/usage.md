@@ -827,10 +827,22 @@ Without `--provider`, `init` inspects every client whose directory exists (omitt
 | Outcome | Meaning |
 | --- | --- |
 | Installed | The skill and hooks were written or updated from an earlier `init`. If a hook file was preserved instead of merged or overwritten, `init` leaves it untouched and names the file and recovery command in its next steps |
-| Skipped: plugin-managed | A Formation plugin is already installed (for example via `make update-plugins` or `agy plugin install`); the reason prints the uninstall command. If the registry entry is not a valid plugin ID, the reason names the file to correct and prints no command |
-| Skipped: refused | A directory or target is group/other-writable, `~/.agents` is a symbolic link for Codex, or a plugin registry exceeds 4 MiB; other clients still install, or `init` fails if none can |
+| Skipped: plugin-managed | An active user-scope plugin supplies this provider's skill and hooks; see the [detection rules](https://github.com/constellation-works/formation/blob/agent-main/docs/design/setup/2_design.md#4-coexisting-with-the-plugins) |
+| Skipped: refused | A provider directory or install target is group/other-writable, `~/.agents` is a symbolic link for Codex, or a file read for plugin detection exceeds 4 MiB; other clients still install, or `init` fails if none can |
 
-`init` reads Claude Code's `plugins/installed_plugins.json` and Codex's `config.toml` whatever their mode, because it never writes them. A group-writable registry that lists a Formation plugin still skips its provider; its mode alone never refuses it. The 4 MiB cap still applies, and a symbolic link or non-regular file is not read, so its provider stays installable. For example, a `0664` `installed_plugins.json` is read the same way; the mode Claude Code creates the file with is not established here.
+A valid Codex or Claude plugin ID gets an uninstall command; an invalid ID names the registry file and prints no command. Antigravity names `agy plugin uninstall formation`.
+
+Codex qualifies when `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`) has a `[plugins."formation@…"]` table whose `enabled` key is omitted or boolean `true`. A false or non-boolean value leaves Codex installable.
+
+Claude Code qualifies when `plugins/installed_plugins.json` has a `formation@…` entry with a `"scope": "user"` record and that ID is not explicitly `false` in `settings.json`'s `enabledPlugins`. Empty entries and `project`/`local`-only records leave Claude installable.
+
+After it finds a user-scope Claude candidate, `init` reads `settings.json` to check whether that plugin is explicitly disabled. These plugin-detection reads ignore group- or other-write mode bits, so a `0664` registry or settings file can still identify an active plugin.
+
+When Claude is installable and `init` merges hooks into `settings.json`, the normal install-target check still refuses a group- or other-writable settings file. The read-only detection check does not relax that merge policy.
+
+The 4 MiB cap applies to each regular file read for plugin detection. An oversized file is refused for its provider; other providers can still install, or `init` fails if none can.
+
+A link or non-regular `installed_plugins.json` or Codex `config.toml` is not read, so that provider remains installable. A linked or malformed Claude `settings.json` supplies no disabled IDs. The mode Claude Code creates these files with is not established here.
 
 The Antigravity plugin directory is read only as an existence marker, and only while the receipt has no Antigravity entry. Any entry at that path counts, including a link. Once `init` manages Antigravity, the same directory is its write destination, so a group- or other-writable one is refused like any provider directory.
 
