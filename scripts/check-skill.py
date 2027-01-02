@@ -3,6 +3,7 @@
 
 import argparse
 import re
+import string
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 from markdown_link import heading_anchors, local_links, without_code
@@ -18,6 +19,8 @@ SKILL_MAX_BYTES = 16_000
 SKILL_MAX_LINES = 500
 REFERENCE_MAX_BYTES = 16_000
 BUNDLED_DIRS = ("references", "scripts", "assets")
+# A blank line, or one holding only blockquote markers, ends a CommonMark paragraph.
+PARAGRAPH_BREAK = re.compile(r"\n(?:[^\S\n]*>)*[^\S\n]*(?=\n|\Z)")
 
 
 def same_repo_links(text):
@@ -38,11 +41,20 @@ def same_repo_links(text):
                 break
 
 
+def _paragraph_end(text, index):
+    found = PARAGRAPH_BREAK.search(text, index)
+    return found.start() if found else len(text)
+
+
 def _without_inline_code(text):
     parts = []
     cursor = 0
     index = 0
     while index < len(text):
+        if text[index] == "\\" and index + 1 < len(text) and text[index + 1] in string.punctuation:
+            # A backslash escapes the next ASCII punctuation character, so "\`" is literal text.
+            index += 2
+            continue
         if text[index] != "`":
             index += 1
             continue
@@ -51,12 +63,14 @@ def _without_inline_code(text):
         while index < len(text) and text[index] == "`":
             index += 1
         delimiter = text[start:index]
-        close = text.find(delimiter, index)
+        # A code span cannot cross a blank line, so its closing run must sit in this paragraph.
+        limit = _paragraph_end(text, index)
+        close = text.find(delimiter, index, limit)
         while close >= 0 and (
             (close > 0 and text[close - 1] == "`")
             or (close + len(delimiter) < len(text) and text[close + len(delimiter)] == "`")
         ):
-            close = text.find(delimiter, close + 1)
+            close = text.find(delimiter, close + 1, limit)
         if close < 0:
             continue
 
