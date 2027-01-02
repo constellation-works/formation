@@ -156,6 +156,54 @@ class CheckSkillSameRepoTests(unittest.TestCase):
             errors, _ = CHECK_SKILL.check_skill(skill, repo_root=root)
             self.assertEqual(errors, [])
 
+    def test_unpaired_backtick_does_not_hide_link_in_later_paragraph(self):
+        url = "https://github.com/constellation-works/formation/blob/HEAD/docs/missing.md#x"
+        body = f"A lone ` mark.\n\nSee [missing]({url}).\n\nRun `cmd`.\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            skill = make_fixture(root, body)
+            errors, _ = CHECK_SKILL.check_skill(skill, repo_root=root)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("broken same-repo link", errors[0])
+
+    def test_blank_blockquote_line_ends_code_span_search(self):
+        url = "https://github.com/constellation-works/formation/blob/HEAD/docs/missing.md#x"
+        body = f"> A lone ` mark.\n>\n> See [missing]({url}).\n>\n> Run `cmd`.\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            skill = make_fixture(root, body)
+            errors, _ = CHECK_SKILL.check_skill(skill, repo_root=root)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("broken same-repo link", errors[0])
+
+    def test_backslash_escaped_backticks_do_not_hide_link(self):
+        url = "https://github.com/constellation-works/formation/blob/HEAD/docs/missing.md#x"
+        body = f"\\`See [missing]({url})\\`.\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            skill = make_fixture(root, body)
+            errors, _ = CHECK_SKILL.check_skill(skill, repo_root=root)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("broken same-repo link", errors[0])
+
+    def test_escaped_backslash_does_not_escape_code_span_delimiter(self):
+        url = "https://github.com/constellation-works/formation/blob/HEAD/docs/missing.md#x"
+        body = f"Path \\\\`See [missing]({url})` here.\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            skill = make_fixture(root, body)
+            errors, _ = CHECK_SKILL.check_skill(skill, repo_root=root)
+            self.assertEqual(errors, [])
+
+    def test_real_code_span_after_stray_backtick_still_hides_link(self):
+        url = "https://github.com/constellation-works/formation/blob/HEAD/docs/missing.md#x"
+        body = f"A lone ` mark.\n\nUse `See [missing]({url})` here.\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            skill = make_fixture(root, body)
+            errors, _ = CHECK_SKILL.check_skill(skill, repo_root=root)
+            self.assertEqual(errors, [])
+
 
 if __name__ == "__main__":
     unittest.main()
