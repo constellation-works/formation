@@ -22,6 +22,10 @@ pub(super) struct Owned {
     /// Absolute path of each merged hook file, then each event and the groups added there.
     #[serde(default)]
     pub(super) hooks: BTreeMap<String, BTreeMap<String, Vec<Value>>>,
+    /// Hook files whose previous `init` run preserved an unmergeable file, mapped to the
+    /// events that failed to merge (empty when the whole document was unreadable or unmergeable).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) skipped_hooks: BTreeMap<String, Vec<String>>,
 }
 
 /// The receipt.
