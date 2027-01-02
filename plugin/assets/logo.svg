@@ -1,10 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
-  <title>Formation</title>
-  <rect width="128" height="128" rx="28" fill="#14213d"/>
-  <circle cx="64" cy="34" r="10" fill="#b197fc"/>
-  <circle cx="44" cy="56" r="8" fill="#e5e5e5"/>
-  <circle cx="84" cy="56" r="8" fill="#e5e5e5"/>
-  <circle cx="26" cy="78" r="7" fill="#e5e5e5" opacity="0.75"/>
-  <circle cx="102" cy="78" r="7" fill="#e5e5e5" opacity="0.75"/>
-  <path d="M26 98 L64 72 L102 98" fill="none" stroke="#b197fc" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Formation">
+  <rect width="64" height="64" rx="14" fill="#141923"/>
+  <path d="M32 12L46 28L32 23L18 28Z" fill="#7DD3FC"/>
+  <path d="M32 29L48 47L32 41L16 47Z" fill="#38BDF8"/>
+  <circle cx="32" cy="52" r="3" fill="#E0F2FE"/>
 </svg>

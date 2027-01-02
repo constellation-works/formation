@@ -1616,7 +1616,13 @@ fn a_terminal_gets_human_output_for_every_verb_and_json_overrides_a_human_prefer
         join.stdout,
         "Joined group trial as chief. No Scribe link.\n"
     );
-    assert!(join.stderr.is_empty());
+    assert!(
+        join.stderr.contains("joined without a host session")
+            && join.stderr.contains("formation mail inbox"),
+        "{}",
+        join.stderr
+    );
+    assert_eq!(join.stderr.lines().count(), 1, "{}", join.stderr);
     group.ok("captain", &["join", "captain"]);
 
     let send = on_terminal(
@@ -2038,4 +2044,80 @@ fn a_join_returns_its_group_and_seat_and_writes_only_the_database() {
     };
     assert_eq!(snap.session_route(&loser).unwrap(), None);
     drop(snap);
+}
+
+#[test]
+fn named_join_warns_only_when_no_host_session_is_bound() {
+    let group = Group::new();
+
+    // Sessionless named join in JSON mode preserves clean stdout JSON and silent stderr.
+    let no_session_json = group.run("captain", &["join", "captain", "--json"]);
+    assert!(no_session_json.status.success(), "{no_session_json:?}");
+    let doc: Value = serde_json::from_slice(&no_session_json.stdout).unwrap();
+    assert_eq!(doc["group"], "trial");
+    assert_eq!(doc["seat"], "captain");
+    assert_eq!(doc["generation"], 1);
+    assert_eq!(doc["rebound"], false);
+    assert_eq!(doc["replaced_session"], Value::Null);
+    assert_eq!(doc["scribe"], "not_linked");
+    assert!(
+        no_session_json.stderr.is_empty(),
+        "JSON mode should keep stderr quiet: {:?}",
+        text(&no_session_json.stderr)
+    );
+
+    // Sessionless named join in human mode: human line on stdout, one-line notice on stderr.
+    let mut human_cmd = group.command("scout");
+    human_cmd
+        .env("FORMATION_FORMAT", "human")
+        .args(["join", "scout"]);
+    let no_session_human = human_cmd.output().unwrap();
+    assert!(no_session_human.status.success(), "{no_session_human:?}");
+    assert_eq!(
+        text(&no_session_human.stdout),
+        "Joined group trial as scout. No Scribe link.\n"
+    );
+    let human_err = text(&no_session_human.stderr);
+    assert_eq!(human_err.lines().count(), 1, "{human_err:?}");
+    assert!(
+        human_err.contains("joined without a host session")
+            && human_err.contains("formation mail inbox"),
+        "{human_err:?}"
+    );
+
+    // Named join WITH a host session (human & JSON, for each supported host env var):
+    // no warning on stderr, and existing bindings are preserved/rebound normally.
+    for (env_var, session_id) in [
+        ("CLAUDE_CODE_SESSION_ID", "claude-sess-1"),
+        ("CODEX_THREAD_ID", "codex-sess-1"),
+        ("ANTIGRAVITY_CONVERSATION_ID", "agy-sess-1"),
+    ] {
+        let mut human = group.command("captain");
+        human
+            .env("FORMATION_FORMAT", "human")
+            .env(env_var, session_id)
+            .args(["join", "captain"]);
+        let human_out = human.output().unwrap();
+        assert!(human_out.status.success(), "{env_var}: {human_out:?}");
+        assert!(
+            human_out.stderr.is_empty(),
+            "{env_var}: expected empty stderr in human mode, got {:?}",
+            text(&human_out.stderr)
+        );
+
+        let mut json_cmd = group.command("captain");
+        json_cmd
+            .env(env_var, session_id)
+            .args(["join", "captain", "--json"]);
+        let out = json_cmd.output().unwrap();
+        assert!(out.status.success(), "{env_var}: {out:?}");
+        assert!(
+            out.stderr.is_empty(),
+            "{env_var}: expected empty stderr in JSON mode, got {:?}",
+            text(&out.stderr)
+        );
+        let rebound: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(rebound["seat"], "captain");
+        assert!(rebound["generation"].as_u64().unwrap() >= 2, "{rebound}");
+    }
 }

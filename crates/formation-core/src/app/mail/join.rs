@@ -151,6 +151,7 @@ pub(super) fn run(
         generation: bound.seat.generation,
         replaced_session: bound.replaced_session,
         scribe: status,
+        session_bound: bound.seat.session_id.is_some(),
     })
 }
 

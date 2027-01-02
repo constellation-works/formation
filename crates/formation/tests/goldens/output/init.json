@@ -327,6 +327,10 @@
           "status": "created"
         },
         {
+          "path": "<home>/.gemini/config/plugins/formation/assets/logo.svg",
+          "status": "created"
+        },
+        {
           "path": "<home>/.gemini/config/plugins/formation/plugin.json",
           "status": "created"
         },
