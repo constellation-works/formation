@@ -28,7 +28,9 @@ use std::time::Duration;
 use super::staffing;
 use crate::app::platoon::plan::ExpandedSeat;
 use crate::app::roster::seat;
-use crate::app::roster::start::{Checked, indefinite_article, start_action, start_holds_seat};
+use crate::app::roster::start::{
+    Checked, indefinite_article, join_command, start_action, start_holds_seat,
+};
 use crate::app::roster::{AssignableKind, Failure, check_assignable};
 use crate::composition;
 use crate::runtime::{Ctx, holds_session};
@@ -765,9 +767,8 @@ impl Run<'_> {
         let token = self.token(seat);
         let Some(program) = self.program(seat) else {
             let action = format!(
-                "join from the replacement session: formation mail join {} \
-                 --group {}",
-                seat.name, self.id
+                "join from the replacement session: {}",
+                join_command(self.id, &seat.name)
             );
             let (current_seat, start) = self.write_admitted(authority, |tx| {
                 let current = tx

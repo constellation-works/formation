@@ -146,5 +146,14 @@ pub(in crate::app) fn start_action(
         );
         format!("in {host} session")
     };
-    format!("join {opener}: formation mail join {seat} --group {group}")
+    format!("join {opener}: {}", join_command(group, seat))
+}
+
+/// A copyable join command for validated group and seat identifiers.
+pub(in crate::app) fn join_command(group: &GroupId, seat: &str) -> String {
+    if group.as_ref().starts_with('-') || seat.starts_with('-') {
+        format!("formation mail join --group={group} -- {seat}")
+    } else {
+        format!("formation mail join {seat} --group {group}")
+    }
 }
