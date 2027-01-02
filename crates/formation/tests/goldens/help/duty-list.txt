@@ -5,14 +5,14 @@ Usage: formation duty list [OPTIONS]
 Options:
       --assigned      Read pinned group assignments and occupant history from the group database
       --json          Print a JSON document
-      --group <NAME>  With --assigned; stored name [default: env, session, or sole open]
+      --group <NAME>  With --assigned [default: $FORMATION_GROUP, session, or sole non-closed group]
   -h, --help          Print help
 
 Without --assigned, shows each non-blank instruction from duty.toml with the table it came from. That offline read needs no group or database, and it refuses --group.
 
 With --assigned, reads the pinned duties and occupant history of the group from its database.
 
-`--group` accepts a stored group name, never a path. When omitted, FORMATION_GROUP takes precedence over the joined session. From a sessionless operator terminal, the sole non-closed group is selected; zero or several such groups are refused.
+`--group` accepts a stored group name, never a path. When omitted, $FORMATION_GROUP takes precedence over the joined session. From a sessionless operator terminal, the sole non-closed group is selected (suspended groups are included); zero or several such groups are refused.
 
 Example:
   formation duty list --json
