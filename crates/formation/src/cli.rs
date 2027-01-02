@@ -92,10 +92,13 @@ const NAMED: &str = "Group, as an alternative to GROUP [no default]";
 const SEATED: &str = "Group [default: $FORMATION_GROUP or session's]";
 
 /// `--group` on a duty read. The first line fits the option row; the rest explains its default.
-const DUTY_READ: &str = "With --assigned; stored name [default: env, session, or sole open]\n\
-`--group` accepts a stored group name, never a path. When omitted, FORMATION_GROUP takes \
-precedence over the joined session. From a sessionless operator terminal, the sole non-closed \
-group is selected; zero or several such groups are refused.";
+const DUTY_READ: &str = concat!(
+    "With --assigned [default: $FORMATION_GROUP, session, or sole non-closed group]\n",
+    "`--group` accepts a stored group name, never a path. When omitted, $FORMATION_GROUP ",
+    "takes precedence over the joined session. From a sessionless operator terminal, the ",
+    "sole non-closed group is selected (suspended groups are included); zero or several ",
+    "such groups are refused.",
+);
 
 /// The command paths in [`GROUP_HELP`] whose `--group` takes a stored group name and never a
 /// path. Their value is `NAME`, not the root's `NAME|PATH`, because the command refuses a path.
