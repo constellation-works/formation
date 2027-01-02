@@ -2,10 +2,40 @@
 //! keeping every other key, event and group as it is.
 
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Hook groups by event.
 pub(super) type Groups = BTreeMap<String, Vec<Value>>;
+
+/// Why a hook document could not be merged.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum MergeError {
+    /// The root JSON value is not an object.
+    RootNotObject,
+    /// The `"hooks"` value is not an object.
+    HooksNotObject,
+    /// One or more wanted event entries under `"hooks"` are not arrays.
+    EventsNotArrays(Vec<String>),
+}
+
+impl MergeError {
+    /// Human-readable reason matching the existing `init` preservation details.
+    pub(super) fn reason(&self) -> &'static str {
+        match self {
+            Self::RootNotObject => "the hook configuration is not a JSON object",
+            Self::HooksNotObject => "its \"hooks\" value is not an object",
+            Self::EventsNotArrays(_) => "a hook event is not an array",
+        }
+    }
+
+    /// Events awaiting recovery (empty when the whole document could not be merged).
+    pub(super) fn recovery_events(self) -> Vec<String> {
+        match self {
+            Self::RootNotObject | Self::HooksNotObject => Vec::new(),
+            Self::EventsNotArrays(events) => events,
+        }
+    }
+}
 
 /// The merged document and what `init` owns in it now.
 #[derive(Debug, PartialEq)]
@@ -32,20 +62,20 @@ pub(super) fn embedded(text: &str) -> Option<Groups> {
 ///
 /// For each event: when every previous group is still present, they are replaced in place by
 /// the wanted ones; when the wanted groups are all present already, nothing changes; when the
-/// user removed or edited a previous group, the event is preserved. Groups of an event the
-/// payload no longer ships are removed when still present as written.
+/// user removed or edited a previous group, the event is preserved unless `recover` names that
+/// event after an earlier unmergeable hook file was repaired. Groups of an event the payload
+/// no longer ships are removed when still present as written.
 ///
 /// # Errors
-/// The reason the document cannot be merged: it or its `hooks` is not an object, or an event
-/// is not an array.
+/// The reason the document cannot be merged: it or its `hooks` is not an object, or one or
+/// more wanted events are not arrays.
 pub(super) fn merge(
     mut document: Value,
     wanted: &Groups,
     previous: &Groups,
-) -> Result<Merged, &'static str> {
-    let root = document
-        .as_object_mut()
-        .ok_or("the hook configuration is not a JSON object")?;
+    recover: &BTreeSet<String>,
+) -> Result<Merged, MergeError> {
+    let root = document.as_object_mut().ok_or(MergeError::RootNotObject)?;
     if wanted.is_empty() && !root.contains_key("hooks") {
         return Ok(Merged {
             document,
@@ -57,27 +87,39 @@ pub(super) fn merge(
         .entry("hooks")
         .or_insert_with(|| Value::Object(Map::new()))
         .as_object_mut()
-        .ok_or("its \"hooks\" value is not an object")?;
+        .ok_or(MergeError::HooksNotObject)?;
+    let bad_events: Vec<String> = wanted
+        .keys()
+        .filter(|event| hooks.get(*event).is_some_and(|value| !value.is_array()))
+        .cloned()
+        .collect();
+    if !bad_events.is_empty() {
+        return Err(MergeError::EventsNotArrays(bad_events));
+    }
     let mut owned = Groups::new();
     let mut preserved = Vec::new();
     for (event, groups) in wanted {
         let before = previous.get(event).map_or(&[][..], Vec::as_slice);
+        let intact = hooks
+            .get(event)
+            .and_then(Value::as_array)
+            .is_some_and(|list| before.iter().all(|group| list.contains(group)));
+        if !recover.contains(event) && !before.is_empty() && !intact {
+            preserved.push(event.clone());
+            owned.insert(event.clone(), before.to_vec());
+            continue;
+        }
         let list = hooks
             .entry(event.clone())
             .or_insert_with(|| Value::Array(Vec::new()))
             .as_array_mut()
-            .ok_or("a hook event is not an array")?;
+            .ok_or_else(|| MergeError::EventsNotArrays(vec![event.clone()]))?;
         if groups.iter().all(|group| list.contains(group))
             && before.iter().all(|group| groups.contains(group))
         {
             if !before.is_empty() {
                 owned.insert(event.clone(), before.to_vec());
             }
-            continue;
-        }
-        if !before.iter().all(|group| list.contains(group)) {
-            preserved.push(event.clone());
-            owned.insert(event.clone(), before.to_vec());
             continue;
         }
         let at = before

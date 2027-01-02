@@ -12,6 +12,20 @@ use std::path::Path;
 /// The receipt format this binary writes and reads.
 const FORMAT: u32 = 1;
 
+/// Recovery state for a hook file preserved unmerged by an earlier `init`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SkippedHook {
+    /// Events that failed to merge and remain eligible for automatic recovery (empty when only
+    /// whole-file unreadable/unmergeable skips occurred).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) events: Vec<String>,
+    /// Events already observed as intentionally removed or edited while the file was skipped;
+    /// recovery must never silently re-register them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) opted_out: Vec<String>,
+}
+
 /// What one provider's install owns.
 #[derive(Clone, Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
@@ -22,6 +36,10 @@ pub(super) struct Owned {
     /// Absolute path of each merged hook file, then each event and the groups added there.
     #[serde(default)]
     pub(super) hooks: BTreeMap<String, BTreeMap<String, Vec<Value>>>,
+    /// Hook files whose previous `init` run preserved an unmergeable file, mapped to their
+    /// pending recovery state.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) skipped_hooks: BTreeMap<String, SkippedHook>,
 }
 
 /// The receipt.

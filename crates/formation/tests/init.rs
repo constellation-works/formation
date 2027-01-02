@@ -3252,6 +3252,683 @@ fn init_warns_and_gives_recovery_step_when_hook_merge_is_skipped() {
     }
 }
 
+/// On an already-managed Claude Code or Codex profile (whose `init.json` already records
+/// `Stop` and `UserPromptSubmit`), preserving a broken hook file clears stale hook ownership
+/// so removing the broken entry or replacing it with valid JSON without Formation's hooks
+/// reinstalls Formation's hook groups and restores the normal next step on rerun.
+#[test]
+fn init_recovers_managed_claude_and_codex_hooks_after_broken_file_preservation() {
+    let cases = [
+        ("claude", "malformed_json", "not valid JSON", "replace_key"),
+        (
+            "claude",
+            "root_array",
+            "the hook configuration is not a JSON object",
+            "replace_empty",
+        ),
+        (
+            "claude",
+            "hooks_array",
+            "its \"hooks\" value is not an object",
+            "remove",
+        ),
+        (
+            "claude",
+            "event_object",
+            "a hook event is not an array",
+            "replace_empty_hooks",
+        ),
+        (
+            "claude",
+            "event_object",
+            "a hook event is not an array",
+            "replace_unrelated_hooks",
+        ),
+        ("claude", "symlink", "a symbolic link", "remove"),
+        ("claude", "directory", "not a regular file", "remove"),
+        ("codex", "malformed_json", "not valid JSON", "replace_key"),
+        (
+            "codex",
+            "hooks_array",
+            "its \"hooks\" value is not an object",
+            "replace_empty",
+        ),
+        (
+            "codex",
+            "event_object",
+            "a hook event is not an array",
+            "replace_empty_hooks",
+        ),
+        (
+            "codex",
+            "event_object",
+            "a hook event is not an array",
+            "replace_unrelated_hooks",
+        ),
+        ("codex", "symlink", "a symbolic link", "remove"),
+        ("codex", "directory", "not a regular file", "remove"),
+    ];
+
+    for (broken_provider, kind, expected_reason, recovery) in cases {
+        let root = TempRoot::new("FORMATION").unwrap();
+        let home = root.home();
+        make_dir(&home.join(".claude"), 0o755);
+        make_dir(&home.join(".codex"), 0o755);
+
+        // Seed an already-managed profile with hooks recorded in init.json.
+        let initial = init(&root, &[]);
+        assert_eq!(initial["changed"], true, "{broken_provider}/{kind}");
+        let (hook_rel, broken_label, shipped_rel, normal_needle, healthy_rel) =
+            match broken_provider {
+                "claude" => (
+                    ".claude/settings.json",
+                    "Claude Code",
+                    "hooks/claude.json",
+                    "Claude Code: open a new chat so it loads the Formation hooks",
+                    ".codex/hooks.json",
+                ),
+                "codex" => (
+                    ".codex/hooks.json",
+                    "Codex",
+                    "hooks/codex.json",
+                    "Codex: open a new chat, then review and trust",
+                    ".claude/settings.json",
+                ),
+                _ => unreachable!("{broken_provider}"),
+            };
+        let hook_path = home.join(hook_rel);
+        let healthy_hook = home.join(healthy_rel);
+        let healthy_before = std::fs::read(&healthy_hook).unwrap();
+        let shipped = read_json(&Path::new(PLUGIN).join(shipped_rel));
+        let receipt_before = read_json(&home.join(".formation/init.json"));
+        let physical_hook = physical_path(&hook_path);
+        assert!(
+            receipt_before["providers"][broken_provider]["hooks"]
+                .get(physical_hook.to_str().unwrap())
+                .is_some(),
+            "{broken_provider}/{kind}: initial receipt should record hooks: {receipt_before}"
+        );
+
+        // Corrupt the managed hook file in each unsupported shape.
+        let original_bytes: Option<Vec<u8>> = match kind {
+            "malformed_json" => {
+                let bytes = b"{not json\n".to_vec();
+                std::fs::write(&hook_path, &bytes).unwrap();
+                set_mode(&hook_path, 0o600);
+                Some(bytes)
+            }
+            "root_array" => {
+                let bytes = b"[]\n".to_vec();
+                std::fs::write(&hook_path, &bytes).unwrap();
+                set_mode(&hook_path, 0o600);
+                Some(bytes)
+            }
+            "hooks_array" => {
+                let bytes = b"{\"hooks\":[]}\n".to_vec();
+                std::fs::write(&hook_path, &bytes).unwrap();
+                set_mode(&hook_path, 0o600);
+                Some(bytes)
+            }
+            "event_object" => {
+                let mut document = read_json(&hook_path);
+                document["hooks"]["Stop"] = json!({});
+                let bytes = format!("{document}\n").into_bytes();
+                std::fs::write(&hook_path, &bytes).unwrap();
+                set_mode(&hook_path, 0o600);
+                Some(bytes)
+            }
+            "symlink" => {
+                std::fs::remove_file(&hook_path).unwrap();
+                let target = root.path().join("external-hooks.json");
+                std::fs::write(&target, b"{\"keep\":true}\n").unwrap();
+                set_mode(&target, 0o600);
+                std::os::unix::fs::symlink(&target, &hook_path).unwrap();
+                None
+            }
+            "directory" => {
+                std::fs::remove_file(&hook_path).unwrap();
+                make_dir(&hook_path, 0o700);
+                None
+            }
+            _ => unreachable!("{kind}"),
+        };
+
+        let broken = init(&root, &["--provider", broken_provider]);
+        let broken_next: Vec<&str> = broken["next"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|line| line.as_str().unwrap())
+            .collect();
+        let broken_step = broken_next
+            .iter()
+            .find(|line| line.starts_with(&format!("{broken_label}:")))
+            .unwrap_or_else(|| panic!("{broken_provider}/{kind}: missing step in {broken_next:?}"));
+        assert!(
+            broken_step.contains("hooks were not installed")
+                && broken_step.contains(&format!("<home>/{hook_rel}"))
+                && broken_step.contains(expected_reason)
+                && broken_step.contains(&format!("formation init --provider {broken_provider}")),
+            "{broken_provider}/{kind}: {broken_step}"
+        );
+        match (&original_bytes, kind) {
+            (Some(bytes), _) => {
+                assert_eq!(&std::fs::read(&hook_path).unwrap(), bytes);
+            }
+            (None, "symlink") => {
+                assert!(
+                    std::fs::symlink_metadata(&hook_path)
+                        .unwrap()
+                        .file_type()
+                        .is_symlink()
+                );
+            }
+            (None, "directory") => {
+                assert!(hook_path.is_dir());
+            }
+            _ => unreachable!(),
+        }
+
+        // Follow the recovery instruction by removing or replacing the broken entry.
+        if kind == "directory" {
+            std::fs::remove_dir(&hook_path).unwrap();
+        } else {
+            std::fs::remove_file(&hook_path).unwrap();
+        }
+        match recovery {
+            "remove" => {}
+            "replace_empty" => {
+                std::fs::write(&hook_path, b"{}\n").unwrap();
+                set_mode(&hook_path, 0o600);
+            }
+            "replace_key" => {
+                std::fs::write(&hook_path, b"{\"repaired\":true}\n").unwrap();
+                set_mode(&hook_path, 0o600);
+            }
+            "replace_empty_hooks" => {
+                std::fs::write(&hook_path, b"{\"hooks\":{}}\n").unwrap();
+                set_mode(&hook_path, 0o600);
+            }
+            "replace_unrelated_hooks" => {
+                let unrelated = json!({
+                    "hooks": {
+                        "PreToolUse": [{"hooks": [{"type": "command", "command": "mine"}]}]
+                    }
+                });
+                std::fs::write(&hook_path, format!("{unrelated}\n")).unwrap();
+                set_mode(&hook_path, 0o600);
+            }
+            _ => unreachable!("{recovery}"),
+        }
+
+        let recovered = init(&root, &["--provider", broken_provider]);
+        let recovered_next: Vec<&str> = recovered["next"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|line| line.as_str().unwrap())
+            .collect();
+        assert!(
+            !recovered_next
+                .iter()
+                .any(|line| line.contains("hooks were not installed")),
+            "{broken_provider}/{kind}: still warning after repair: {recovered_next:?}"
+        );
+        assert!(
+            recovered_next
+                .iter()
+                .any(|line| line.contains(normal_needle)),
+            "{broken_provider}/{kind}: missing normal next step: {recovered_next:?}"
+        );
+        let merged = read_json(&hook_path);
+        if recovery == "replace_key" {
+            assert_eq!(merged["repaired"], true, "{broken_provider}/{kind}");
+        }
+        if recovery == "replace_unrelated_hooks" {
+            assert_eq!(
+                merged["hooks"]["PreToolUse"],
+                json!([{"hooks": [{"type": "command", "command": "mine"}]}]),
+                "{broken_provider}/{kind}: unrelated user hooks should be kept"
+            );
+        }
+        for event in ["Stop", "UserPromptSubmit"] {
+            assert_eq!(
+                merged["hooks"][event], shipped["hooks"][event],
+                "{broken_provider}/{kind}/{recovery}: missing {event} hooks in {merged}"
+            );
+        }
+        let receipt_after = read_json(&home.join(".formation/init.json"));
+        assert_eq!(
+            receipt_after["providers"][broken_provider]["hooks"][physical_hook.to_str().unwrap()],
+            shipped["hooks"],
+            "{broken_provider}/{kind}/{recovery}: receipt should re-record owned hooks"
+        );
+        assert_eq!(
+            std::fs::read(&healthy_hook).unwrap(),
+            healthy_before,
+            "{broken_provider}/{kind}: healthy sibling changed"
+        );
+
+        let idempotent = init(&root, &["--provider", broken_provider]);
+        assert_eq!(
+            idempotent["changed"], false,
+            "{broken_provider}/{kind}/{recovery}: rerun after recovery should be unchanged: {idempotent}"
+        );
+    }
+}
+
+/// Across in-place hook recovery for Claude Code and Codex, `init` retains ownership of healthy
+/// sibling events and preserves prior intentional opt-outs, so `uninstall` still removes every
+/// Formation-owned hook group and never reinstalls an opted-out event.
+#[test]
+fn init_retains_hook_ownership_and_opt_outs_across_in_place_recovery_and_uninstall() {
+    for (target_provider, hook_rel, shipped_rel) in [
+        ("claude", ".claude/settings.json", "hooks/claude.json"),
+        ("codex", ".codex/hooks.json", "hooks/codex.json"),
+    ] {
+        let shipped = read_json(&Path::new(PLUGIN).join(shipped_rel));
+
+        // 1. Mixed-event breakage: `Stop` becomes `{}` while `UserPromptSubmit` stays healthy.
+        // Repairing `Stop` in-place reinstalls `Stop`, keeps `UserPromptSubmit` owned, and
+        // `uninstall --confirm` removes both Formation hook groups.
+        {
+            let root = TempRoot::new("FORMATION").unwrap();
+            let home = root.home();
+            make_dir(&home.join(".claude"), 0o755);
+            make_dir(&home.join(".codex"), 0o755);
+            init(&root, &["--provider", target_provider]);
+            let hook_path = home.join(hook_rel);
+            let physical_hook = physical_path(&hook_path);
+
+            let mut broken = read_json(&hook_path);
+            broken["hooks"]["Stop"] = json!({});
+            std::fs::write(&hook_path, broken.to_string()).unwrap();
+
+            let skipped = init(&root, &["--provider", target_provider]);
+            assert!(
+                skipped["next"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|line| line.as_str().unwrap().contains("hooks were not installed")),
+                "{target_provider} mixed-event skip: {skipped}"
+            );
+            let receipt_while_broken = read_json(&home.join(".formation/init.json"));
+            assert_eq!(
+                receipt_while_broken["providers"][target_provider]["hooks"]
+                    [physical_hook.to_str().unwrap()],
+                shipped["hooks"],
+                "{target_provider}: receipt must retain owned hooks while broken"
+            );
+
+            // Repair `Stop` in-place (empty array for Claude, removed key for Codex) while
+            // keeping the healthy `UserPromptSubmit` group intact.
+            let mut repaired = read_json(&hook_path);
+            if target_provider == "claude" {
+                repaired["hooks"]["Stop"] = json!([]);
+            } else {
+                repaired["hooks"].as_object_mut().unwrap().remove("Stop");
+            }
+            std::fs::write(&hook_path, repaired.to_string()).unwrap();
+
+            let recovered = init(&root, &["--provider", target_provider]);
+            assert!(
+                !recovered["next"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|line| line.as_str().unwrap().contains("hooks were not installed")),
+                "{target_provider} mixed-event recover: {recovered}"
+            );
+            let after_recover = read_json(&hook_path);
+            assert_eq!(after_recover["hooks"]["Stop"], shipped["hooks"]["Stop"]);
+            assert_eq!(
+                after_recover["hooks"]["UserPromptSubmit"],
+                shipped["hooks"]["UserPromptSubmit"]
+            );
+            let receipt_after = read_json(&home.join(".formation/init.json"));
+            assert_eq!(
+                receipt_after["providers"][target_provider]["hooks"]
+                    [physical_hook.to_str().unwrap()],
+                shipped["hooks"],
+                "{target_provider}: receipt must keep both Stop and UserPromptSubmit owned"
+            );
+            assert!(
+                receipt_after["providers"][target_provider]
+                    .get("skipped_hooks")
+                    .is_none(),
+                "{target_provider}: skipped_hooks should clear after recovery: {receipt_after}"
+            );
+
+            let removed = uninstall(&root, &home, &["--confirm"]);
+            assert_eq!(removed["changed"], true, "{target_provider}: {removed}");
+            let after_uninstall = read_json(&hook_path);
+            assert!(
+                after_uninstall["hooks"].get("Stop").is_none(),
+                "{target_provider}: Stop hook leaked after uninstall: {after_uninstall}"
+            );
+            assert!(
+                after_uninstall["hooks"].get("UserPromptSubmit").is_none(),
+                "{target_provider}: UserPromptSubmit hook leaked after uninstall: {after_uninstall}"
+            );
+        }
+
+        // 2. Intentional opt-out on `Stop`, followed by breakage and in-place repair on
+        // `UserPromptSubmit`: `Stop` stays opted out while `UserPromptSubmit` recovers and
+        // stays removable by `uninstall`.
+        {
+            let root = TempRoot::new("FORMATION").unwrap();
+            let home = root.home();
+            make_dir(&home.join(".claude"), 0o755);
+            make_dir(&home.join(".codex"), 0o755);
+            init(&root, &["--provider", target_provider]);
+            let hook_path = home.join(hook_rel);
+
+            let mut opted_out = read_json(&hook_path);
+            opted_out["hooks"]["Stop"] = json!([]);
+            std::fs::write(&hook_path, opted_out.to_string()).unwrap();
+            let preserved_opt_out = init(&root, &["--provider", target_provider]);
+            assert!(
+                preserved_opt_out["providers"][0]["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|item| item["status"] == "preserved"),
+                "{target_provider}: opt-out should be preserved: {preserved_opt_out}"
+            );
+
+            let mut broken_other = read_json(&hook_path);
+            broken_other["hooks"]["UserPromptSubmit"] = json!({});
+            std::fs::write(&hook_path, broken_other.to_string()).unwrap();
+            for attempt in 0..2 {
+                let skipped = init(&root, &["--provider", target_provider]);
+                assert!(
+                    skipped["next"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|line| line.as_str().unwrap().contains("hooks were not installed")),
+                    "{target_provider} opt-out + broken sibling attempt {attempt}: {skipped}"
+                );
+            }
+
+            let mut repaired_other = read_json(&hook_path);
+            repaired_other["hooks"]["UserPromptSubmit"] = json!([]);
+            std::fs::write(&hook_path, repaired_other.to_string()).unwrap();
+            let recovered = init(&root, &["--provider", target_provider]);
+            assert!(
+                !recovered["next"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|line| line.as_str().unwrap().contains("hooks were not installed")),
+                "{target_provider} opt-out recovery: {recovered}"
+            );
+            let after_recover = read_json(&hook_path);
+            assert_eq!(
+                after_recover["hooks"]["Stop"],
+                json!([]),
+                "{target_provider}: intentional Stop opt-out must not be overwritten"
+            );
+            assert_eq!(
+                after_recover["hooks"]["UserPromptSubmit"], shipped["hooks"]["UserPromptSubmit"],
+                "{target_provider}: repaired UserPromptSubmit must be reinstalled"
+            );
+
+            uninstall(&root, &home, &["--confirm"]);
+            let after_uninstall = read_json(&hook_path);
+            assert_eq!(after_uninstall["hooks"]["Stop"], json!([]));
+            assert!(
+                after_uninstall["hooks"].get("UserPromptSubmit").is_none(),
+                "{target_provider}: UserPromptSubmit should be removed on uninstall"
+            );
+        }
+
+        // 3. Whole-file JSON syntax error fixed in-place: keeps both an intentional `Stop`
+        // opt-out and ownership of the intact `UserPromptSubmit` hook.
+        {
+            let root = TempRoot::new("FORMATION").unwrap();
+            let home = root.home();
+            make_dir(&home.join(".claude"), 0o755);
+            make_dir(&home.join(".codex"), 0o755);
+            init(&root, &["--provider", target_provider]);
+            let hook_path = home.join(hook_rel);
+
+            let mut valid_with_opt_out = read_json(&hook_path);
+            valid_with_opt_out["hooks"]["Stop"] = json!([]);
+            let valid_text = serde_json::to_string_pretty(&valid_with_opt_out).unwrap();
+            let malformed_text = format!("{valid_text} trailing");
+            std::fs::write(&hook_path, malformed_text).unwrap();
+
+            let skipped = init(&root, &["--provider", target_provider]);
+            assert!(
+                skipped["next"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|line| line.as_str().unwrap().contains("not valid JSON")),
+                "{target_provider} syntax skip: {skipped}"
+            );
+
+            std::fs::write(&hook_path, format!("{valid_text}\n")).unwrap();
+            let recovered = init(&root, &["--provider", target_provider]);
+            assert!(
+                !recovered["next"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|line| line.as_str().unwrap().contains("hooks were not installed")),
+                "{target_provider} syntax recover: {recovered}"
+            );
+            let after_recover = read_json(&hook_path);
+            assert_eq!(after_recover["hooks"]["Stop"], json!([]));
+            assert_eq!(
+                after_recover["hooks"]["UserPromptSubmit"],
+                shipped["hooks"]["UserPromptSubmit"]
+            );
+
+            uninstall(&root, &home, &["--confirm"]);
+            let after_uninstall = read_json(&hook_path);
+            assert_eq!(after_uninstall["hooks"]["Stop"], json!([]));
+            assert!(
+                after_uninstall["hooks"].get("UserPromptSubmit").is_none(),
+                "{target_provider}: UserPromptSubmit should stay owned and uninstall cleanly"
+            );
+        }
+
+        // 4. Staged in-place repair across repeated skips: both `Stop` and `UserPromptSubmit`
+        // become non-arrays, `init` preserves them, the user fixes `Stop` first and reruns `init`
+        // while `UserPromptSubmit` is still invalid, then fixes `UserPromptSubmit` and reruns
+        // `init`. Unresolved recovery for `Stop` survives the intermediate skip, both hooks
+        // reinstall and re-record ownership, and `uninstall` removes both cleanly.
+        {
+            let root = TempRoot::new("FORMATION").unwrap();
+            let home = root.home();
+            make_dir(&home.join(".claude"), 0o755);
+            make_dir(&home.join(".codex"), 0o755);
+            init(&root, &["--provider", target_provider]);
+            let hook_path = home.join(hook_rel);
+            let physical_hook = physical_path(&hook_path);
+
+            let mut both_broken = read_json(&hook_path);
+            both_broken["hooks"]["Stop"] = json!({});
+            both_broken["hooks"]["UserPromptSubmit"] = json!({});
+            std::fs::write(&hook_path, both_broken.to_string()).unwrap();
+
+            let first_skip = init(&root, &["--provider", target_provider]);
+            assert!(
+                first_skip["next"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|line| line.as_str().unwrap().contains("hooks were not installed")),
+                "{target_provider} staged first skip: {first_skip}"
+            );
+
+            // Repair only `Stop` while `UserPromptSubmit` remains invalid, and rerun `init`.
+            let mut half_fixed = read_json(&hook_path);
+            half_fixed["hooks"]["Stop"] = json!([]);
+            std::fs::write(&hook_path, half_fixed.to_string()).unwrap();
+
+            let second_skip = init(&root, &["--provider", target_provider]);
+            assert!(
+                second_skip["next"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|line| line.as_str().unwrap().contains("hooks were not installed")),
+                "{target_provider} staged second skip: {second_skip}"
+            );
+            let receipt_mid = read_json(&home.join(".formation/init.json"));
+            assert_eq!(
+                receipt_mid["providers"][target_provider]["skipped_hooks"]
+                    [physical_hook.to_str().unwrap()],
+                json!({"events": ["Stop", "UserPromptSubmit"]}),
+                "{target_provider}: pending Stop recovery must survive intermediate skip"
+            );
+
+            // Now repair `UserPromptSubmit` and rerun `init`.
+            let mut fully_fixed = read_json(&hook_path);
+            fully_fixed["hooks"]["UserPromptSubmit"] = json!([]);
+            std::fs::write(&hook_path, fully_fixed.to_string()).unwrap();
+
+            let recovered = init(&root, &["--provider", target_provider]);
+            assert!(
+                !recovered["next"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|line| line.as_str().unwrap().contains("hooks were not installed")),
+                "{target_provider} staged recover: {recovered}"
+            );
+            let after_recover = read_json(&hook_path);
+            assert_eq!(
+                after_recover["hooks"]["Stop"], shipped["hooks"]["Stop"],
+                "{target_provider}: Stop must be reinstalled after staged repair"
+            );
+            assert_eq!(
+                after_recover["hooks"]["UserPromptSubmit"], shipped["hooks"]["UserPromptSubmit"],
+                "{target_provider}: UserPromptSubmit must be reinstalled after staged repair"
+            );
+            let receipt_after = read_json(&home.join(".formation/init.json"));
+            assert_eq!(
+                receipt_after["providers"][target_provider]["hooks"]
+                    [physical_hook.to_str().unwrap()],
+                shipped["hooks"]
+            );
+            assert!(
+                receipt_after["providers"][target_provider]
+                    .get("skipped_hooks")
+                    .is_none(),
+                "{target_provider}: skipped_hooks should clear after staged recovery"
+            );
+
+            uninstall(&root, &home, &["--confirm"]);
+            let after_uninstall = read_json(&hook_path);
+            assert!(after_uninstall["hooks"].get("Stop").is_none());
+            assert!(after_uninstall["hooks"].get("UserPromptSubmit").is_none());
+        }
+
+        // 5. Absent opt-out key (`Stop` deleted, with or without an earlier valid `init`) while
+        // `UserPromptSubmit` is malformed: deleting `UserPromptSubmit` to repair in-place leaves
+        // `{"hooks": {}}`, restores `UserPromptSubmit`, keeps `Stop` absent (never re-registers
+        // the removed command), and `uninstall` removes only `UserPromptSubmit`.
+        for observe_valid_opt_out_first in [false, true] {
+            let root = TempRoot::new("FORMATION").unwrap();
+            let home = root.home();
+            make_dir(&home.join(".claude"), 0o755);
+            make_dir(&home.join(".codex"), 0o755);
+            init(&root, &["--provider", target_provider]);
+            let hook_path = home.join(hook_rel);
+            let physical_hook = physical_path(&hook_path);
+
+            let mut removed_stop = read_json(&hook_path);
+            removed_stop["hooks"]
+                .as_object_mut()
+                .unwrap()
+                .remove("Stop");
+            std::fs::write(&hook_path, removed_stop.to_string()).unwrap();
+
+            if observe_valid_opt_out_first {
+                let preserved = init(&root, &["--provider", target_provider]);
+                assert!(
+                    preserved["providers"][0]["items"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|item| item["status"] == "preserved"),
+                    "{target_provider}: valid absent-key opt-out should preserve: {preserved}"
+                );
+                let after_valid = read_json(&hook_path);
+                assert!(
+                    after_valid["hooks"].get("Stop").is_none(),
+                    "{target_provider}: valid opt-out should keep Stop absent: {after_valid}"
+                );
+            }
+
+            let mut malformed_other = read_json(&hook_path);
+            malformed_other["hooks"]
+                .as_object_mut()
+                .unwrap()
+                .remove("Stop");
+            malformed_other["hooks"]["UserPromptSubmit"] = json!({});
+            std::fs::write(&hook_path, malformed_other.to_string()).unwrap();
+
+            let skipped = init(&root, &["--provider", target_provider]);
+            assert!(
+                skipped["next"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|line| line.as_str().unwrap().contains("hooks were not installed")),
+                "{target_provider} absent opt-out skip ({observe_valid_opt_out_first}): {skipped}"
+            );
+            let receipt_skipped = read_json(&home.join(".formation/init.json"));
+            assert_eq!(
+                receipt_skipped["providers"][target_provider]["skipped_hooks"]
+                    [physical_hook.to_str().unwrap()],
+                json!({"events": ["UserPromptSubmit"], "opted_out": ["Stop"]}),
+                "{target_provider}: receipt should record pending and opted_out"
+            );
+
+            // Repair in-place by deleting the malformed `UserPromptSubmit` key (`{"hooks": {}}`).
+            let mut repaired = read_json(&hook_path);
+            repaired["hooks"]
+                .as_object_mut()
+                .unwrap()
+                .remove("UserPromptSubmit");
+            assert_eq!(repaired["hooks"], json!({}));
+            std::fs::write(&hook_path, repaired.to_string()).unwrap();
+
+            let recovered = init(&root, &["--provider", target_provider]);
+            assert!(
+                !recovered["next"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|line| line.as_str().unwrap().contains("hooks were not installed")),
+                "{target_provider} recover ({observe_valid_opt_out_first}): {recovered}"
+            );
+            let after_recover = read_json(&hook_path);
+            assert!(
+                after_recover["hooks"].get("Stop").is_none(),
+                "{target_provider} ({observe_valid_opt_out_first}): Stop must stay absent: \
+                 {after_recover}"
+            );
+            assert_eq!(
+                after_recover["hooks"]["UserPromptSubmit"], shipped["hooks"]["UserPromptSubmit"],
+                "{target_provider} ({observe_valid_opt_out_first}): \
+                 UserPromptSubmit must be restored"
+            );
+
+            uninstall(&root, &home, &["--confirm"]);
+            let after_uninstall = read_json(&hook_path);
+            assert!(after_uninstall["hooks"].get("Stop").is_none());
+            assert!(after_uninstall["hooks"].get("UserPromptSubmit").is_none());
+        }
+    }
+}
+
 /// When an already-managed Antigravity profile preserves `hooks.json` (edited or malformed
 /// regular file, symlink, or directory), `init` keeps the existing entry, names the file,
 /// reason and `--provider antigravity` rerun command in JSON and human output, leaves healthy

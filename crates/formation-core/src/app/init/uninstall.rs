@@ -214,14 +214,17 @@ fn retire(
                 provider::merge_hooks(root, path, &Groups::new(), &owned.hooks[&key], command)?;
             if remaining.is_empty() {
                 owned.hooks.remove(&key);
+                owned.skipped_hooks.remove(&key);
             }
             if matches!(item.status, Status::WouldUpdate | Status::Updated) && item.detail.is_none()
             {
                 item.detail = Some("remove recorded hook groups".into());
             }
             items.push(item);
+        } else if let Some(key) = &exact_hook {
+            owned.skipped_hooks.remove(key);
         }
-        if owned.files.is_empty() && owned.hooks.is_empty() {
+        if owned.files.is_empty() && owned.hooks.is_empty() && owned.skipped_hooks.is_empty() {
             receipt.providers.remove(name);
         }
     }
