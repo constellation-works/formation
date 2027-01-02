@@ -799,7 +799,9 @@ Each delivery opens with one line saying that a message is a request, never appr
 
 Each delivery carries as many whole messages as fit the client's budget, oldest first. When mail stays pending, the delivery ends with a count such as `2 messages waiting.`; a delivery that carries everything pending has no count.
 
-To read the waiting messages, run `formation mail inbox` in that chat. It lists the 32 oldest unacknowledged envelopes and no more. With more than 32 unacknowledged, later envelopes stay unlisted until earlier ones are acknowledged. Run `formation mail ack <receipt>` after you read an envelope, so later deliveries do not repeat it.
+To read the waiting messages, run `formation mail inbox` in that chat. It lists the 32 oldest unacknowledged envelopes and no more. With more than 32 unacknowledged, later envelopes stay unlisted until earlier ones are acknowledged. Run `formation mail ack <receipt>` after handling an envelope to remove it from the unacknowledged inbox; acknowledging earlier envelopes lets later ones appear in a subsequent listing.
+
+Acknowledge a still-undelivered envelope to keep it out of a hook. Hooks skip envelopes they have already delivered, whether or not those envelopes have been acknowledged.
 
 Reading an envelope does not deliver or acknowledge it, so the next prompt still hands over any envelope no hook has delivered, including those past the first 32. To reach a later envelope that a hook has already delivered, acknowledge the envelopes you have handled, then run `formation mail inbox` again. Each reread lists the oldest 32 that remain unacknowledged.
 
