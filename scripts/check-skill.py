@@ -2,6 +2,7 @@
 """Check the Formation skill budgets and links."""
 
 import argparse
+from bisect import bisect_left
 import re
 import string
 from pathlib import Path
@@ -19,14 +20,20 @@ SKILL_MAX_BYTES = 16_000
 SKILL_MAX_LINES = 500
 REFERENCE_MAX_BYTES = 16_000
 BUNDLED_DIRS = ("references", "scripts", "assets")
-# A blank line, or one holding only blockquote markers, ends a CommonMark paragraph.
-PARAGRAPH_BREAK = re.compile(r"\n(?:[^\S\n]*>)*[^\S\n]*(?=\n|\Z)")
-# A list item, an ATX heading or a pipe-leading line starts a new block, so it also ends an open
-# code span. Ordered markers count too: inside a list they start an item. The checker has no list
-# or table context, so outside one such a line cuts a span short and a broken link in it is reported.
-BLOCK_START = re.compile(
-    r"\n(?:[^\S\n]*>)*[^\S\n]*(?:(?:[-+*]|\d{1,9}[.)]|#{1,6})(?=\s|\Z)|\|)"
-)
+# A code span cannot cross a blank line or a new block. These patterns read a line after its
+# blockquote markers and indentation.
+QUOTE_PREFIX = re.compile(r"(?:[^\S\n]*>[^\S\n]?)*")
+# A bullet item or an ATX heading starts a new block anywhere.
+BLOCK_START = re.compile(r"(?:[-+*]|#{1,6})(?=\s|$)")
+ORDERED_ITEM = re.compile(r"(\d{1,9})[.)](?=\s|$)(.*)")
+# The list markers that open a line, which set the column where its text begins.
+ITEM_MARKERS = re.compile(r"(?:(?:[-+*]|\d{1,9}[.)])\s+)*")
+# The line after an ATX heading, a thematic break or a setext underline starts a new block.
+HEADING = re.compile(r"#{1,6}(?=\s|$)")
+THEMATIC_BREAK = re.compile(r"(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,})$")
+SETEXT_UNDERLINE = re.compile(r"(?:=+|-+)\s*$")
+TABLE_DELIMITER = re.compile(r"(?=.*[|:])\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$")
+CELL_SEPARATOR = re.compile(r"(?<!\\)\|")
 
 
 def same_repo_links(text):
@@ -47,20 +54,88 @@ def same_repo_links(text):
                 break
 
 
-def _paragraph_end(text, index):
-    # The first line that ends the block holding index, whether a blank line or a block start.
-    ends = []
-    for pattern in (PARAGRAPH_BREAK, BLOCK_START):
-        found = pattern.search(text, index)
-        if found:
-            ends.append(found.start())
-    return min(ends, default=len(text))
+def _cell_count(row):
+    return len(CELL_SEPARATOR.split(row.strip().removeprefix("|").removesuffix("|")))
+
+
+def _block_breaks(text):
+    # Offsets of the newlines that no code span can cross. A line starting "2." or "|" may just
+    # continue a paragraph, so both depend on the block that is open above it.
+    lines = []
+    for line in text.split("\n"):
+        expanded = line.expandtabs(4)
+        quote = QUOTE_PREFIX.match(expanded).group()
+        lines.append((len(line), quote.count(">"), expanded[len(quote) :]))
+
+    breaks = []
+    offset = -1
+    block = None  # (quote depth, text column) of the open paragraph, item or table
+    table = False
+    for number, (length, depth, rest) in enumerate(lines):
+        body = rest.lstrip()
+        indent = len(rest) - len(body)
+        if not body:
+            starts, header, table = True, False, False
+        else:
+            ordered = ORDERED_ITEM.match(body)
+            # Neither line can be indented four columns past the text, and no underline is lazy.
+            near = indent < (block[1] if block else 0) + 4
+            underline = (
+                block is not None
+                and depth == block[0]
+                and indent >= block[1]
+                and SETEXT_UNDERLINE.match(body)
+            )
+            ends_block = near and bool(THEMATIC_BREAK.match(body) or underline)
+            # A table exists only when a delimiter row with as many cells follows its header.
+            following = lines[number + 1] if number + 1 < len(lines) else None
+            header = (
+                following is not None
+                and following[1] == depth
+                and TABLE_DELIMITER.match(following[2].lstrip()) is not None
+                and _cell_count(following[2]) == _cell_count(body)
+            )
+            starts = bool(
+                block is None
+                or ends_block
+                or BLOCK_START.match(body)
+                or depth > block[0]
+                or (table and depth < block[0])
+                # Inside a paragraph only an item numbered 1 with text interrupts. Left of the
+                # paragraph's text, or outside its blockquote, any number starts an item.
+                or (
+                    ordered
+                    and (
+                        table
+                        or depth < block[0]
+                        or indent < block[1]
+                        or (int(ordered[1]) == 1 and ordered[2].strip())
+                    )
+                )
+            )
+            table = header or (table and not starts)
+        # Every row of an established table is its own block, with or without a leading pipe.
+        if number and (starts or header or table):
+            breaks.append(offset)
+        if not body or HEADING.match(body) or (starts and ends_block):
+            block = None
+        elif starts or header:
+            block = (depth, indent + ITEM_MARKERS.match(body + " ").end())
+        offset += length + 1
+    return breaks
+
+
+def _paragraph_end(breaks, index, length):
+    # The first block break at or after index, else the end of the text.
+    found = bisect_left(breaks, index)
+    return breaks[found] if found < len(breaks) else length
 
 
 def _without_inline_code(text):
     parts = []
     cursor = 0
     index = 0
+    breaks = _block_breaks(text)
     while index < len(text):
         if text[index] == "\\" and index + 1 < len(text) and text[index + 1] in string.punctuation:
             # A backslash escapes the next ASCII punctuation character, so "\`" is literal text.
@@ -75,7 +150,7 @@ def _without_inline_code(text):
             index += 1
         delimiter = text[start:index]
         # A code span cannot cross a block boundary, so its closing run must sit in this block.
-        limit = _paragraph_end(text, index)
+        limit = _paragraph_end(breaks, index, len(text))
         close = text.find(delimiter, index, limit)
         while close >= 0 and (
             (close > 0 and text[close - 1] == "`")
