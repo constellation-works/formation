@@ -16,9 +16,6 @@ use crate::runtime::Ctx;
 
 static AUTO_OP_SEQ: AtomicU64 = AtomicU64::new(1);
 
-/// How the evidence workflows name themselves when they refuse a group target.
-pub(crate) const HOME_GROUP: &str = "artifact commands";
-
 /// Inputs mixed into the auto-generated idempotency key of file-backed evidence.
 struct OperationSeed<'a> {
     group: &'a str,
