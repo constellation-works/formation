@@ -3052,6 +3052,7 @@ fn init_diagnoses_hook_executable_path_reachability_and_trust() {
     assert!(report.get("hook_executable").is_none(), "{report}");
     assert!(report["next"].as_array().unwrap().is_empty(), "{report}");
 }
+
 /// When a provider's hook file is preserved unmerged (malformed JSON, unsupported shape,
 /// symlink or directory), `init` keeps the existing content, names the provider, path and
 /// repair step in both human and JSON output, leaves healthy sibling providers untouched,
@@ -3247,6 +3248,160 @@ fn init_warns_and_gives_recovery_step_when_hook_merge_is_skipped() {
             std::fs::read(&healthy_hook).unwrap(),
             healthy_before,
             "{broken_provider}/{kind}: healthy sibling changed"
+        );
+    }
+}
+
+/// When an already-managed Antigravity profile preserves `hooks.json` (edited or malformed
+/// regular file, symlink, or directory), `init` keeps the existing entry, names the file,
+/// reason and `--provider antigravity` rerun command in JSON and human output, leaves healthy
+/// sibling providers untouched, and recovers cleanly once the preserved path is removed.
+#[test]
+fn init_warns_and_gives_recovery_step_when_antigravity_hooks_are_preserved() {
+    let cases = [
+        ("malformed_json", "edited since formation init wrote it"),
+        ("edited_json", "edited since formation init wrote it"),
+        ("symlink", "a symbolic link"),
+        ("directory", "not a regular file"),
+    ];
+
+    for (kind, expected_reason) in cases {
+        let root = TempRoot::new("FORMATION").unwrap();
+        let home = root.home();
+        make_dir(&home.join(".claude"), 0o755);
+        make_dir(&home.join(".gemini"), 0o755);
+
+        // Seed a managed Antigravity profile alongside a healthy Claude Code profile.
+        init(&root, &[]);
+        let hook_path = home.join(".gemini/config/plugins/formation/hooks.json");
+        let healthy_hook = home.join(".claude/settings.json");
+        let healthy_before = std::fs::read(&healthy_hook).unwrap();
+
+        let original_bytes: Option<Vec<u8>> = match kind {
+            "malformed_json" => {
+                let bytes = b"{not json\n".to_vec();
+                std::fs::write(&hook_path, &bytes).unwrap();
+                set_mode(&hook_path, 0o600);
+                Some(bytes)
+            }
+            "edited_json" => {
+                let bytes = b"{\"hooks\":{\"custom\":true}}\n".to_vec();
+                std::fs::write(&hook_path, &bytes).unwrap();
+                set_mode(&hook_path, 0o600);
+                Some(bytes)
+            }
+            "symlink" => {
+                std::fs::remove_file(&hook_path).unwrap();
+                let target = root.path().join("external-antigravity-hooks.json");
+                std::fs::write(&target, b"{\"keep\":true}\n").unwrap();
+                set_mode(&target, 0o600);
+                std::os::unix::fs::symlink(&target, &hook_path).unwrap();
+                None
+            }
+            "directory" => {
+                std::fs::remove_file(&hook_path).unwrap();
+                make_dir(&hook_path, 0o700);
+                None
+            }
+            _ => unreachable!("{kind}"),
+        };
+
+        let report = init(&root, &[]);
+        let next: Vec<&str> = report["next"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|line| line.as_str().unwrap())
+            .collect();
+        let step = next
+            .iter()
+            .find(|line| line.starts_with("Antigravity:"))
+            .unwrap_or_else(|| panic!("antigravity/{kind}: missing step in {next:?}"));
+        assert!(
+            step.contains("hooks were not installed or updated")
+                && step.contains("<home>/.gemini/config/plugins/formation/hooks.json")
+                && step.contains(expected_reason)
+                && step.contains("formation init --provider antigravity"),
+            "antigravity/{kind}: {step}"
+        );
+        assert!(
+            !step.contains("open a new conversation so it loads the Formation plugin."),
+            "antigravity/{kind}: misleading step {step}"
+        );
+        assert!(
+            next.iter()
+                .any(|line| line.contains("Claude Code: open a new chat so it loads")),
+            "antigravity/{kind}: healthy sibling missing in {next:?}"
+        );
+
+        let human = SpawnedChild::spawn(
+            root.command(env!("CARGO_BIN_EXE_formation"))
+                .env("HOME", &home)
+                .env("FORMATION_HOME", home.join(".formation"))
+                .arg("init"),
+        )
+        .wait_within(Duration::from_secs(10));
+        assert!(human.status.success(), "antigravity/{kind}: {human:?}");
+        let stdout = std::str::from_utf8(&human.stdout).unwrap();
+        assert!(
+            stdout.contains("hooks were not installed or updated")
+                && stdout.contains(expected_reason)
+                && stdout.contains("formation init --provider antigravity"),
+            "antigravity/{kind}: {stdout}"
+        );
+
+        match (&original_bytes, kind) {
+            (Some(bytes), _) => {
+                assert_eq!(&std::fs::read(&hook_path).unwrap(), bytes);
+            }
+            (None, "symlink") => {
+                assert!(
+                    std::fs::symlink_metadata(&hook_path)
+                        .unwrap()
+                        .file_type()
+                        .is_symlink()
+                );
+            }
+            (None, "directory") => {
+                assert!(hook_path.is_dir());
+            }
+            _ => unreachable!(),
+        }
+
+        if kind == "directory" {
+            std::fs::remove_dir(&hook_path).unwrap();
+        } else {
+            std::fs::remove_file(&hook_path).unwrap();
+        }
+
+        let recovered = init(&root, &["--provider", "antigravity"]);
+        let recovered_next: Vec<&str> = recovered["next"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|line| line.as_str().unwrap())
+            .collect();
+        assert!(
+            !recovered_next
+                .iter()
+                .any(|line| line.contains("hooks were not installed or updated")),
+            "antigravity/{kind}: still warning after repair: {recovered_next:?}"
+        );
+        assert!(
+            recovered_next
+                .iter()
+                .any(|line| line.contains("open a new conversation so it loads")),
+            "antigravity/{kind}: missing normal next step: {recovered_next:?}"
+        );
+        assert_eq!(
+            std::fs::read(&hook_path).unwrap(),
+            std::fs::read(Path::new(PLUGIN).join("hooks.json")).unwrap(),
+            "antigravity/{kind}: shipped hooks.json restored"
+        );
+        assert_eq!(
+            std::fs::read(&healthy_hook).unwrap(),
+            healthy_before,
+            "antigravity/{kind}: healthy sibling changed"
         );
     }
 }

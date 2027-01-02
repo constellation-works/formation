@@ -342,14 +342,14 @@ fn reconcile(
             old_key.and_then(|old| previous.files.get(old)),
             &mut after.files,
         )?;
-        if antigravity_hooks.as_deref() == Some(path.as_path())
-            && item.status == Status::Preserved
-            && let Some(reason) = item.detail.as_deref()
-            && matches!(reason, "a symbolic link" | "not a regular file")
+        if antigravity_hooks.as_deref() == Some(path.as_path()) && item.status == Status::Preserved
         {
             skipped_hooks = Some(SkippedHooks {
                 path: path.clone(),
-                reason: reason.to_owned(),
+                reason: item
+                    .detail
+                    .clone()
+                    .unwrap_or_else(|| String::from("preserved")),
             });
         }
         items.push(item);

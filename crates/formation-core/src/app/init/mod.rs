@@ -598,7 +598,10 @@ fn is_shell_managed_prefix(dir: &Path) -> bool {
     false
 }
 
-fn next_steps(outcomes: &[InstallOutcome], hook_executable: Option<&HookExecutable>) -> Vec<String> {
+fn next_steps(
+    outcomes: &[InstallOutcome],
+    hook_executable: Option<&HookExecutable>,
+) -> Vec<String> {
     let mut next = Vec::new();
     let outcome_for = |provider| {
         outcomes.iter().find(|outcome| {
@@ -635,9 +638,9 @@ fn next_steps(outcomes: &[InstallOutcome], hook_executable: Option<&HookExecutab
     if let Some(outcome) = outcome_for(HookProvider::Antigravity) {
         next.push(match &outcome.skipped_hooks {
             Some(SkippedHooks { path, reason }) => format!(
-                "Antigravity: hooks were not installed because {} was preserved ({reason}). \
-                 Repair or replace that file and rerun `formation init --provider antigravity`, \
-                 then open a new conversation.",
+                "Antigravity: hooks were not installed or updated because {} was preserved \
+                 ({reason}). Verify, repair, or replace that file and rerun `formation init \
+                 --provider antigravity`, then open a new conversation.",
                 path.display()
             ),
             None => String::from(
