@@ -242,12 +242,7 @@ impl GroupRosterSeats<'_> {
         unit: Option<&str>,
         crew: Option<&str>,
     ) -> Result<(), Error> {
-        if self.lifecycle == GroupLifecycleState::Suspended {
-            return Err(Failure::GroupState(
-                "cannot apply new assignments while group is suspended",
-            )
-            .into());
-        }
+        self.refuse_suspended()?;
         self.conn
             .execute(
                 "INSERT INTO group_roster_seat
@@ -282,30 +277,14 @@ impl GroupRosterSeats<'_> {
                 params![self.group_id.as_str(), seat.name],
             )
             .map_err(error::sql)?;
-        for (index, workspace) in seat.assigned_workspaces().iter().enumerate() {
-            let position = i64::try_from(index)
-                .map_err(|_| error::procedure_state("workspace position overflow"))?;
-            self.conn
-                .execute(
-                    "INSERT INTO group_roster_seat_workspace
-                        (group_id, seat, position, workspace)
-                     VALUES (?1, ?2, ?3, ?4)",
-                    params![self.group_id.as_str(), seat.name, position, workspace],
-                )
-                .map_err(error::sql)?;
-        }
+        self.insert_seat_workspaces(seat)?;
         Ok(())
     }
 
     /// Remove one seat and its workspace entries from this group's roster without touching other
     /// seats.
     pub fn remove_seat(&self, seat: &str) -> Result<(), Error> {
-        if self.lifecycle == GroupLifecycleState::Suspended {
-            return Err(Failure::GroupState(
-                "cannot apply new assignments while group is suspended",
-            )
-            .into());
-        }
+        self.refuse_suspended()?;
         self.conn
             .execute(
                 "DELETE FROM group_roster_seat_workspace WHERE group_id = ?1 AND seat = ?2",
@@ -406,109 +385,32 @@ impl GroupRosterSeats<'_> {
     /// resets `crew` and `unit` to NULL; use [`Self::upsert_seat`] and [`Self::remove_seat`] when
     /// preserving roster state outside the supplied slice.
     pub fn replace_seats(&self, seats: &[RosterSeat]) -> Result<(), Error> {
-        if self.lifecycle == GroupLifecycleState::Suspended {
-            return Err(Failure::GroupState(
-                "cannot apply new assignments while group is suspended",
-            )
-            .into());
-        }
-        self.conn
-            .execute(
-                "DELETE FROM group_roster_seat_workspace WHERE group_id = ?1",
-                [self.group_id.as_str()],
-            )
-            .map_err(error::sql)?;
-        self.conn
-            .execute(
-                "DELETE FROM group_roster_seat WHERE group_id = ?1",
-                [self.group_id.as_str()],
-            )
-            .map_err(error::sql)?;
+        self.refuse_suspended()?;
+        self.clear_seats()?;
         for seat in seats {
-            self.conn
-                .execute(
-                    "INSERT INTO group_roster_seat
-                        (group_id, name, role, workspace, reports_to, model, effort, record, crew)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL)",
-                    params![
-                        self.group_id.as_str(),
-                        seat.name,
-                        seat.role,
-                        seat.workspace,
-                        seat.reports_to,
-                        seat.model,
-                        seat.effort,
-                        seat.record,
-                    ],
-                )
-                .map_err(error::sql)?;
-            for (index, workspace) in seat.assigned_workspaces().iter().enumerate() {
-                let position = i64::try_from(index)
-                    .map_err(|_| error::procedure_state("workspace position overflow"))?;
-                self.conn
-                    .execute(
-                        "INSERT INTO group_roster_seat_workspace
-                            (group_id, seat, position, workspace)
-                         VALUES (?1, ?2, ?3, ?4)",
-                        params![self.group_id.as_str(), seat.name, position, workspace],
-                    )
-                    .map_err(error::sql)?;
-            }
+            self.insert_seat(seat, None)?;
+            self.insert_seat_workspaces(seat)?;
         }
         Ok(())
     }
 
     /// Replace this group's seats, routes and workspaces atomically without touching other groups.
     pub fn replace(&self, roster: &crate::Roster) -> Result<(), Error> {
-        if self.lifecycle == GroupLifecycleState::Suspended {
-            return Err(Failure::GroupState(
-                "cannot apply new assignments while group is suspended",
-            )
-            .into());
-        }
-        self.conn
-            .execute(
-                "DELETE FROM group_roster_seat_workspace WHERE group_id = ?1",
-                [self.group_id.as_str()],
-            )
-            .map_err(error::sql)?;
-        self.conn
-            .execute(
-                "DELETE FROM group_roster_seat WHERE group_id = ?1",
-                [self.group_id.as_str()],
-            )
-            .map_err(error::sql)?;
+        self.refuse_suspended()?;
+        self.clear_seats()?;
         for seat in &roster.seats {
-            self.conn
-                .execute(
-                    "INSERT INTO group_roster_seat
-                        (group_id, name, role, workspace, reports_to, model, effort, record, crew)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                    params![
-                        self.group_id.as_str(),
-                        seat.name,
-                        seat.role.as_str(),
-                        seat.workspace,
-                        seat.reports_to,
-                        seat.model,
-                        seat.effort,
-                        seat.record,
-                        seat.crew,
-                    ],
-                )
-                .map_err(error::sql)?;
-            for (index, workspace) in seat.assigned_workspaces().iter().enumerate() {
-                let position = i64::try_from(index)
-                    .map_err(|_| error::procedure_state("workspace position overflow"))?;
-                self.conn
-                    .execute(
-                        "INSERT INTO group_roster_seat_workspace
-                            (group_id, seat, position, workspace)
-                         VALUES (?1, ?2, ?3, ?4)",
-                        params![self.group_id.as_str(), seat.name, position, workspace],
-                    )
-                    .map_err(error::sql)?;
-            }
+            let row = RosterSeat {
+                name: seat.name.clone(),
+                role: seat.role.as_str().to_owned(),
+                workspace: seat.workspace.clone(),
+                workspaces: seat.workspaces.clone().unwrap_or_default(),
+                model: seat.model.clone(),
+                effort: seat.effort.clone(),
+                record: seat.record.clone(),
+                reports_to: seat.reports_to.clone(),
+            };
+            self.insert_seat(&row, seat.crew.as_deref())?;
+            self.insert_seat_workspaces(&row)?;
         }
         self.conn
             .execute(
@@ -543,6 +445,73 @@ impl GroupRosterSeats<'_> {
                         workspace.repo,
                         workspace.base,
                     ],
+                )
+                .map_err(error::sql)?;
+        }
+        Ok(())
+    }
+
+    fn refuse_suspended(&self) -> Result<(), Error> {
+        if self.lifecycle == GroupLifecycleState::Suspended {
+            return Err(Failure::GroupState(
+                "cannot apply new assignments while group is suspended",
+            )
+            .into());
+        }
+        Ok(())
+    }
+
+    /// Delete every workspace row, then every seat row, in this group.
+    fn clear_seats(&self) -> Result<(), Error> {
+        self.conn
+            .execute(
+                "DELETE FROM group_roster_seat_workspace WHERE group_id = ?1",
+                [self.group_id.as_str()],
+            )
+            .map_err(error::sql)?;
+        self.conn
+            .execute(
+                "DELETE FROM group_roster_seat WHERE group_id = ?1",
+                [self.group_id.as_str()],
+            )
+            .map_err(error::sql)?;
+        Ok(())
+    }
+
+    /// Plain insert, so a name already in the group fails; `unit` is left NULL.
+    fn insert_seat(&self, seat: &RosterSeat, crew: Option<&str>) -> Result<(), Error> {
+        self.conn
+            .execute(
+                "INSERT INTO group_roster_seat
+                    (group_id, name, role, workspace, reports_to, model, effort, record, crew)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    self.group_id.as_str(),
+                    seat.name,
+                    seat.role,
+                    seat.workspace,
+                    seat.reports_to,
+                    seat.model,
+                    seat.effort,
+                    seat.record,
+                    crew,
+                ],
+            )
+            .map_err(error::sql)?;
+        Ok(())
+    }
+
+    /// Insert the seat's assigned workspaces in order, numbered from zero.
+    fn insert_seat_workspaces(&self, seat: &RosterSeat) -> Result<(), Error> {
+        for (index, workspace) in seat.assigned_workspaces().iter().enumerate() {
+            let position = i64::try_from(index)
+                .map_err(|_| error::procedure_state("workspace position overflow"))?;
+            self.conn
+                .execute(
+                    "INSERT INTO group_roster_seat_workspace
+                        (group_id, seat, position, workspace)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![self.group_id.as_str(), seat.name, position, workspace],
                 )
                 .map_err(error::sql)?;
         }
