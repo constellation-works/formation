@@ -222,6 +222,32 @@ class CheckSkillSameRepoTests(unittest.TestCase):
             "table after paragraph text": (
                 f"A ` mark.\n| Term |\n| --- |\n| [missing]({url}) |\n| `cmd` |\n"
             ),
+            "bullet list table": (
+                "- | Term | Note |\n  | --- | --- |\n"
+                f"  | ` mark | x |\n  | [missing]({url}) | y |\n  | `cmd` | z |\n"
+            ),
+            "ordered list table": (
+                "1. | Term | Note |\n   | --- | --- |\n"
+                f"   | ` mark | x |\n   | [missing]({url}) | y |\n   | `cmd` | z |\n"
+            ),
+            "ordered list table past column four": (
+                "100. | Term | Note |\n     | --- | --- |\n"
+                f"     | ` mark | x |\n     | [missing]({url}) | y |\n     | `cmd` | z |\n"
+            ),
+            "table with single-dash delimiter": (
+                "Term | Note\n- | -\n"
+                f"` mark | x\n[missing]({url}) | y\n`cmd` | z\n"
+            ),
+            "bullet list table with single-dash delimiter": (
+                "- Term | Note\n  - | -\n"
+                f"  ` mark | x\n  [missing]({url}) | y\n  `cmd` | z\n"
+            ),
+            "bullet list table after paragraph text": (
+                f"A ` mark.\n- | Term | Note |\n  | --- | --- |\n  | [missing]({url}) | y |\n  | `cmd` | z |\n"
+            ),
+            "three-space blockquote after paragraph text": (
+                f"A ` mark.\n   > See [missing]({url}).\n   > Run `cmd`.\n"
+            ),
             "ordered item one after paragraph text": (
                 f"A ` mark.\n1. See [missing]({url}).\nRun `cmd`.\n"
             ),
@@ -262,6 +288,26 @@ class CheckSkillSameRepoTests(unittest.TestCase):
             "blockquote wrap before ordered marker": f"> Use `See\n> 2. [missing]({url})` here.\n",
             "blockquote wrap before pipe": f"> Use `See\n| [missing]({url})` here.\n",
             "wrap before indented dashes": f"Use `See\n    ---\n[missing]({url})` here.\n",
+            "wrap before four-space blockquote": f"Use `See\n    > [missing]({url})` here.\n",
+            "wrap before tab-indented blockquote": f"Use `See\n\t> [missing]({url})` here.\n",
+            "wrap before nested four-space blockquote": (
+                f"> Use `See\n>     > [missing]({url})` here.\n"
+            ),
+            "wrap before four-space table": (
+                f"Use `See\n    Term | Note\n    --- | ---\n[missing]({url})` here.\n"
+            ),
+            "wrap before four-space pipe table": (
+                f"Use `See\n    | Term | Note |\n    | --- | --- |\n[missing]({url})` here.\n"
+            ),
+            "wrap before four-space single-dash table": (
+                f"Use `See\n    Term | Note\n    - | -\n[missing]({url})` here.\n"
+            ),
+            "wrap before four-space delimiter only": (
+                f"Use `See\nTerm | Note\n    --- | ---\n[missing]({url})` here.\n"
+            ),
+            "wrap before ordered marker with pipe table": (
+                f"Use `See\n2. | Term | Note |\n   | --- | --- |\n[missing]({url})` here.\n"
+            ),
             "list item wrap": f"- Use `See\n  [missing]({url})` here.\n",
             "blockquoted list item wrap": f"> - Use `See\n>   [missing]({url})` here.\n",
             "table cell": f"| Term | Note |\n| --- | --- |\n| `See [missing]({url})` | y |\n",
