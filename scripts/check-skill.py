@@ -3,6 +3,7 @@
 
 import argparse
 from bisect import bisect_left
+from dataclasses import dataclass
 import re
 import string
 from pathlib import Path
@@ -36,6 +37,16 @@ TABLE_DELIMITER = re.compile(r"(?=.*[|:])\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s
 CELL_SEPARATOR = re.compile(r"(?<!\\)\|")
 
 
+@dataclass(frozen=True)
+class ParsedLine:
+    """A line after stripping open list-item indentation and blockquote markers."""
+
+    quote_depth: int
+    content_col: int
+    rest: str
+    matched: list[tuple[int, int]]
+
+
 def same_repo_links(text):
     cleaned = _without_inline_code(without_code(text))
     inline = re.findall(r"\]\(\s*(<[^>]+>|[^\s)]+)", cleaned)
@@ -58,6 +69,105 @@ def _cell_count(row):
     return len(CELL_SEPARATOR.split(row.strip().removeprefix("|").removesuffix("|")))
 
 
+def _block_breaks(text):
+    # Offsets of the newlines that no code span can cross. A line starting "2." or "|" may just
+    # continue a paragraph, so both depend on the block that is open above it.
+    lines = [(len(line), line.expandtabs(4)) for line in text.split("\n")]
+
+    breaks = []
+    offset = -1
+    block = None  # (quote depth, text column) of the open paragraph, item or table
+    items = []  # (quote depth, text column) stack of open list items
+    table = False
+    header = False
+    for number, (length, expanded) in enumerate(lines):
+        parsed = _parse_line(expanded, items)
+        body = parsed.rest.lstrip()
+        indent = len(parsed.rest) - len(body)
+        if not body:
+            starts, header, table = True, False, False
+        else:
+            is_delimiter = header
+            ordered = ORDERED_ITEM.match(body)
+            # Neither line can be indented four columns past the text, and no underline is lazy.
+            near = indent < (block[1] if block else parsed.content_col) + 4
+            underline = (
+                block is not None
+                and parsed.quote_depth == block[0]
+                and indent >= block[1]
+                and SETEXT_UNDERLINE.match(body)
+            )
+            ends_block = near and bool(THEMATIC_BREAK.match(body) or underline)
+            starts = not is_delimiter and bool(
+                block is None
+                or ends_block
+                or (near and BLOCK_START.match(body))
+                or parsed.quote_depth > block[0]
+                or (table and parsed.quote_depth < block[0])
+                # Inside a paragraph only an item numbered 1 with text interrupts. Left of the
+                # paragraph's text, or outside its blockquote, any number starts an item.
+                or (
+                    ordered
+                    and (
+                        table
+                        or parsed.quote_depth < block[0]
+                        or indent < block[1]
+                        or (int(ordered[1]) == 1 and ordered[2].strip())
+                    )
+                )
+            )
+            marker_len = ITEM_MARKERS.match(body + " ").end() if starts else 0
+            header_body = body[marker_len:]
+            base_col = (
+                indent + marker_len
+                if marker_len
+                else (
+                    block[1]
+                    if block is not None and parsed.quote_depth == block[0]
+                    else parsed.content_col
+                )
+            )
+            # A table exists only when a delimiter row with as many cells follows its header.
+            following = (
+                _parse_line(lines[number + 1][1], parsed.matched)
+                if number + 1 < len(lines)
+                else None
+            )
+            header = False
+            if (
+                not is_delimiter
+                and not ends_block
+                and near
+                and header_body
+                and following is not None
+                and following.quote_depth == parsed.quote_depth
+            ):
+                following_body = following.rest.lstrip()
+                following_indent = len(following.rest) - len(following_body)
+                header = (
+                    following_indent < base_col + 4
+                    and TABLE_DELIMITER.match(following_body) is not None
+                    and _cell_count(following_body) == _cell_count(header_body)
+                )
+            table = header or (table and not starts)
+        # Every row of an established table is its own block, with or without a leading pipe.
+        if number and (starts or header or table):
+            breaks.append(offset)
+        if not body:
+            items = [item for item in items if item[0] <= parsed.quote_depth]
+            block = None
+        else:
+            items = parsed.matched
+            if starts and marker_len:
+                items.append((parsed.quote_depth, indent + marker_len))
+            if starts and (HEADING.match(body) or ends_block):
+                block = None
+            elif starts or header:
+                block = (parsed.quote_depth, indent + marker_len)
+        offset += length + 1
+    return breaks
+
+
 def _parse_line(expanded, items):
     # Strip open list-item indentation and blockquote markers in nesting order, returning the
     # quote depth, the deepest matched list-item column at that depth, the remainder of that
@@ -78,108 +188,14 @@ def _parse_line(expanded, items):
             idx += 1
         quote = QUOTE_STEP.match(expanded, pos)
         if quote is None:
-            return depth, item_col, expanded[pos - item_col :], matched
+            return ParsedLine(
+                quote_depth=depth,
+                content_col=item_col,
+                rest=expanded[pos - item_col :],
+                matched=matched,
+            )
         pos = quote.end()
         depth += 1
-
-
-def _block_breaks(text):
-    # Offsets of the newlines that no code span can cross. A line starting "2." or "|" may just
-    # continue a paragraph, so both depend on the block that is open above it.
-    lines = [(len(line), line.expandtabs(4)) for line in text.split("\n")]
-
-    breaks = []
-    offset = -1
-    block = None  # (quote depth, text column) of the open paragraph, item or table
-    items = []  # (quote depth, text column) stack of open list items
-    table = False
-    header = False
-    for number, (length, expanded) in enumerate(lines):
-        depth, container_col, rest, matched = _parse_line(expanded, items)
-        body = rest.lstrip()
-        indent = len(rest) - len(body)
-        if not body:
-            starts, header, table = True, False, False
-        else:
-            is_delimiter = header
-            ordered = ORDERED_ITEM.match(body)
-            # Neither line can be indented four columns past the text, and no underline is lazy.
-            near = indent < (block[1] if block else container_col) + 4
-            underline = (
-                block is not None
-                and depth == block[0]
-                and indent >= block[1]
-                and SETEXT_UNDERLINE.match(body)
-            )
-            ends_block = near and bool(THEMATIC_BREAK.match(body) or underline)
-            starts = not is_delimiter and bool(
-                block is None
-                or ends_block
-                or (near and BLOCK_START.match(body))
-                or depth > block[0]
-                or (table and depth < block[0])
-                # Inside a paragraph only an item numbered 1 with text interrupts. Left of the
-                # paragraph's text, or outside its blockquote, any number starts an item.
-                or (
-                    ordered
-                    and (
-                        table
-                        or depth < block[0]
-                        or indent < block[1]
-                        or (int(ordered[1]) == 1 and ordered[2].strip())
-                    )
-                )
-            )
-            marker_len = ITEM_MARKERS.match(body + " ").end() if starts else 0
-            header_body = body[marker_len:]
-            base_col = (
-                indent + marker_len
-                if marker_len
-                else (
-                    block[1]
-                    if block is not None and depth == block[0]
-                    else container_col
-                )
-            )
-            # A table exists only when a delimiter row with as many cells follows its header.
-            following = (
-                _parse_line(lines[number + 1][1], matched)
-                if number + 1 < len(lines)
-                else None
-            )
-            header = False
-            if (
-                not is_delimiter
-                and not ends_block
-                and near
-                and header_body
-                and following is not None
-                and following[0] == depth
-            ):
-                following_body = following[2].lstrip()
-                following_indent = len(following[2]) - len(following_body)
-                header = (
-                    following_indent < base_col + 4
-                    and TABLE_DELIMITER.match(following_body) is not None
-                    and _cell_count(following_body) == _cell_count(header_body)
-                )
-            table = header or (table and not starts)
-        # Every row of an established table is its own block, with or without a leading pipe.
-        if number and (starts or header or table):
-            breaks.append(offset)
-        if not body:
-            items = [item for item in items if item[0] <= depth]
-            block = None
-        else:
-            items = matched
-            if starts and marker_len:
-                items.append((depth, indent + marker_len))
-            if starts and (HEADING.match(body) or ends_block):
-                block = None
-            elif starts or header:
-                block = (depth, indent + marker_len)
-        offset += length + 1
-    return breaks
 
 
 def _paragraph_end(breaks, index, length):
