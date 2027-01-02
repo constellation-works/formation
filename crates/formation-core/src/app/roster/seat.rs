@@ -1224,7 +1224,6 @@ pub(in crate::app) fn build_seat_detail(
         settles,
         rule_count,
     } = authority?;
-    let rule_noun = if rule_count == 1 { "rule" } else { "rules" };
 
     let title = resolve_live_title(
         record.id.as_str(),
@@ -1258,39 +1257,12 @@ pub(in crate::app) fn build_seat_detail(
     let repo_text = details
         .workspace
         .as_ref()
-        .map(|ws| {
-            [
-                ws.repo.clone().filter(|value| !value.trim().is_empty()),
-                ws.base
-                    .as_deref()
-                    .filter(|value| !value.trim().is_empty())
-                    .map(|value| format!("base {value}")),
-                ws.selector
-                    .as_deref()
-                    .filter(|value| !value.trim().is_empty())
-                    .map(|value| format!("selector {value}")),
-            ]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(", ")
-        })
-        .filter(|value| !value.is_empty())
+        .and_then(brief::repo_text)
         .or_else(|| plan_seat.and_then(|entry| entry.repo.clone()));
     push_live(&mut lines, "repo", repo_text);
     let provider = plan_seat.and_then(|entry| entry.provider.clone());
     push_live(&mut lines, "provider", provider.clone());
-    let model_text = [seat.model.as_deref(), seat.effort.as_deref()]
-        .into_iter()
-        .flatten()
-        .filter(|value| !value.trim().is_empty())
-        .collect::<Vec<_>>()
-        .join(", ");
-    push_live(
-        &mut lines,
-        "model",
-        (!model_text.is_empty()).then_some(model_text),
-    );
+    push_live(&mut lines, "model", brief::model_text(seat));
     push_live(&mut lines, "record", seat.record.clone());
     push_live(&mut lines, "crew", details.crew.clone());
     let reports_to = seat
@@ -1309,10 +1281,7 @@ pub(in crate::app) fn build_seat_detail(
     push_live(
         &mut lines,
         "rules",
-        Some(format!(
-            "`formation rule list --seat {}` ({rule_count} {rule_noun})",
-            seat.name
-        )),
+        Some(brief::rules_text(&seat.name, rule_count)),
     );
     if let Some(ref pin) = duty {
         push_live(

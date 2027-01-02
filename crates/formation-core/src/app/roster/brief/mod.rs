@@ -1,10 +1,12 @@
-//! Rules for the lines filed on a seat's brief, and the brief a legacy room holds for a seat.
+//! Rules for the lines filed on a seat's brief, the line text legacy and group briefs share, and
+//! the brief a legacy room holds for a seat.
 
 pub(super) mod rule;
 mod show;
 
 use cw_base::{Error, Kind};
 use formation_store::RosterSeat;
+use formation_store::contract::roster::Workspace;
 
 pub(super) use show::{Source, compose};
 
@@ -39,6 +41,38 @@ impl From<Failure> for Error {
         };
         Self::new(Kind::Refused, code, error)
     }
+}
+
+/// The text of a seat's model line: its model and effort, or `None` when both are blank.
+pub(super) fn model_text(seat: &RosterSeat) -> Option<String> {
+    joined([seat.model.clone(), seat.effort.clone()])
+}
+
+/// The text of a seat's repo line from its workspace, or `None` when every part is blank.
+pub(super) fn repo_text(workspace: &Workspace) -> Option<String> {
+    let base = filled(workspace.base.clone()).map(|value| format!("base {value}"));
+    let selector = filled(workspace.selector.clone()).map(|value| format!("selector {value}"));
+    joined([workspace.repo.clone(), base, selector])
+}
+
+/// The text of a seat's rules line: the command that lists its rules, and their count.
+pub(super) fn rules_text(seat: &str, rule_count: usize) -> String {
+    let noun = if rule_count == 1 { "rule" } else { "rules" };
+    format!("`formation rule list --seat {seat}` ({rule_count} {noun})")
+}
+
+fn filled(value: Option<String>) -> Option<String> {
+    value.filter(|value| !value.trim().is_empty())
+}
+
+/// The non-blank parts joined with `, `.
+fn joined<const N: usize>(parts: [Option<String>; N]) -> Option<String> {
+    let text = parts
+        .into_iter()
+        .filter_map(filled)
+        .collect::<Vec<_>>()
+        .join(", ");
+    (!text.is_empty()).then_some(text)
 }
 
 fn find<'a>(roster: &'a [RosterSeat], seat: &str) -> Result<&'a RosterSeat, Failure> {
