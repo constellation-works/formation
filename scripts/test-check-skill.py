@@ -215,6 +215,33 @@ class CheckSkillSameRepoTests(unittest.TestCase):
                 "| Term | Note |\n| --- | --- |\n"
                 f"| ` mark | x |\n| [missing]({url}) | y |\n| `cmd` | z |\n"
             ),
+            "table row without leading pipe": (
+                "Term | Note\n--- | ---\n"
+                f"` mark | x\n[missing]({url}) | y\n`cmd` | z\n"
+            ),
+            "table after paragraph text": (
+                f"A ` mark.\n| Term |\n| --- |\n| [missing]({url}) |\n| `cmd` |\n"
+            ),
+            "ordered item one after paragraph text": (
+                f"A ` mark.\n1. See [missing]({url}).\nRun `cmd`.\n"
+            ),
+            "ordered list starting past one": (
+                f"2. A ` mark.\n3. See [missing]({url}).\n4. Run `cmd`.\n"
+            ),
+            "ordered item after bullet item": f"- A ` mark.\n2. See [missing]({url}) `cmd`.\n",
+            "ordered item after later list paragraph": (
+                f"- Item.\n\n  A ` mark.\n2. See [missing]({url}) `cmd`.\n"
+            ),
+            "ordered item after blockquote": f"> A ` mark.\n2. See [missing]({url}) `cmd`.\n",
+            "ordered list after ATX heading": (
+                f"## Steps\n2. A ` mark.\n3. See [missing]({url}).\n4. Run `cmd`.\n"
+            ),
+            "ordered list after setext heading": (
+                f"Steps\n---\n2. A ` mark.\n3. See [missing]({url}).\n4. Run `cmd`.\n"
+            ),
+            "blockquote after paragraph text": (
+                f"A ` mark.\n> See [missing]({url}).\n> Run `cmd`.\n"
+            ),
         }
         for name, body in cases.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
@@ -228,6 +255,13 @@ class CheckSkillSameRepoTests(unittest.TestCase):
         url = "https://github.com/constellation-works/formation/blob/HEAD/docs/missing.md#x"
         cases = {
             "paragraph wrap": f"Use `See\n[missing]({url})` here.\n",
+            "wrap before ordered marker": f"Use `See\n2. [missing]({url})` here.\n",
+            "wrap before empty ordered marker": f"Use `See\n1.\n[missing]({url})` here.\n",
+            "wrap before standalone pipe": f"Use `See\n| [missing]({url})` here.\n",
+            "list item wrap before ordered marker": f"1. Use `See\n   2) [missing]({url})` here.\n",
+            "blockquote wrap before ordered marker": f"> Use `See\n> 2. [missing]({url})` here.\n",
+            "blockquote wrap before pipe": f"> Use `See\n| [missing]({url})` here.\n",
+            "wrap before indented dashes": f"Use `See\n    ---\n[missing]({url})` here.\n",
             "list item wrap": f"- Use `See\n  [missing]({url})` here.\n",
             "blockquoted list item wrap": f"> - Use `See\n>   [missing]({url})` here.\n",
             "table cell": f"| Term | Note |\n| --- | --- |\n| `See [missing]({url})` | y |\n",
