@@ -28,7 +28,7 @@ use crate::runtime;
 use crate::runtime::AuditAction;
 use crate::runtime::Ctx;
 use crate::runtime::RoomAccess;
-use crate::runtime::presence::{SeatStatus, mailbox_statuses};
+use crate::runtime::presence::SeatStatus;
 
 pub use brief::MAX_INPUT_BYTES;
 pub use catalog::{RankDefinition, UnitDefinition};
@@ -253,7 +253,7 @@ pub(in crate::app) fn plan_error(error: PlanError) -> cw_base::Error {
     cw_base::Error::new(Kind::Usage, error.code(), error)
 }
 
-pub(crate) fn view_snapshot(
+pub(in crate::app) fn view_snapshot(
     snapshot: &formation_store::Snapshot,
     room: &str,
     now: i64,
@@ -262,22 +262,14 @@ pub(crate) fn view_snapshot(
     let stamp = snapshot.roster().application()?;
     let closure = snapshot.closure()?;
     let status = Status::from_closed(closure.is_some());
-    let mut live = mailbox_statuses(snapshot.seats().mailboxes()?, now);
-    live.retain(|seat| seat.name != formation_store::contract::ADMIRAL);
-    if status == Status::Closed {
-        for seat in &mut live {
-            seat.held = Some(false);
-        }
-    }
+    let mut live =
+        snapshot::live_seats(snapshot.seats().mailboxes()?, status == Status::Closed, now);
     let roster_applied = !roster.is_empty() || stamp.is_some();
     let seats = roster
         .into_iter()
         .map(|seat| {
             let workspaces = seat.assigned_workspaces();
-            let state = live
-                .iter()
-                .position(|item| item.name == seat.name)
-                .map(|index| live.remove(index));
+            let state = snapshot::take_live_seat(&mut live, &seat.name);
             ViewSeat {
                 name: seat.name,
                 role: seat.role,
