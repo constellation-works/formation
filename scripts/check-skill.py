@@ -21,6 +21,12 @@ REFERENCE_MAX_BYTES = 16_000
 BUNDLED_DIRS = ("references", "scripts", "assets")
 # A blank line, or one holding only blockquote markers, ends a CommonMark paragraph.
 PARAGRAPH_BREAK = re.compile(r"\n(?:[^\S\n]*>)*[^\S\n]*(?=\n|\Z)")
+# A list item, an ATX heading or a pipe-leading line starts a new block, so it also ends an open
+# code span. Ordered markers count too: inside a list they start an item. The checker has no list
+# or table context, so outside one such a line cuts a span short and a broken link in it is reported.
+BLOCK_START = re.compile(
+    r"\n(?:[^\S\n]*>)*[^\S\n]*(?:(?:[-+*]|\d{1,9}[.)]|#{1,6})(?=\s|\Z)|\|)"
+)
 
 
 def same_repo_links(text):
@@ -42,8 +48,13 @@ def same_repo_links(text):
 
 
 def _paragraph_end(text, index):
-    found = PARAGRAPH_BREAK.search(text, index)
-    return found.start() if found else len(text)
+    # The first line that ends the block holding index, whether a blank line or a block start.
+    ends = []
+    for pattern in (PARAGRAPH_BREAK, BLOCK_START):
+        found = pattern.search(text, index)
+        if found:
+            ends.append(found.start())
+    return min(ends, default=len(text))
 
 
 def _without_inline_code(text):
@@ -63,7 +74,7 @@ def _without_inline_code(text):
         while index < len(text) and text[index] == "`":
             index += 1
         delimiter = text[start:index]
-        # A code span cannot cross a blank line, so its closing run must sit in this paragraph.
+        # A code span cannot cross a block boundary, so its closing run must sit in this block.
         limit = _paragraph_end(text, index)
         close = text.find(delimiter, index, limit)
         while close >= 0 and (

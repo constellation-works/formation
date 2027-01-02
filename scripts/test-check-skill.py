@@ -204,6 +204,45 @@ class CheckSkillSameRepoTests(unittest.TestCase):
             errors, _ = CHECK_SKILL.check_skill(skill, repo_root=root)
             self.assertEqual(errors, [])
 
+    def test_unpaired_backtick_does_not_hide_link_past_block_start(self):
+        url = "https://github.com/constellation-works/formation/blob/HEAD/docs/missing.md#x"
+        cases = {
+            "bullet list item": f"- A ` mark.\n- See [missing]({url}).\n- Run `cmd`.\n",
+            "ordered list item": f"1. A ` mark.\n2. See [missing]({url}).\n3. Run `cmd`.\n",
+            "blockquoted list item": f"> - A ` mark.\n> - See [missing]({url}).\n> - Run `cmd`.\n",
+            "ATX heading": f"A ` mark.\n## See [missing]({url})\nRun `cmd`.\n",
+            "table row": (
+                "| Term | Note |\n| --- | --- |\n"
+                f"| ` mark | x |\n| [missing]({url}) | y |\n| `cmd` | z |\n"
+            ),
+        }
+        for name, body in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                skill = make_fixture(root, body)
+                errors, _ = CHECK_SKILL.check_skill(skill, repo_root=root)
+                self.assertEqual(len(errors), 1, name)
+                self.assertIn("broken same-repo link", errors[0])
+
+    def test_code_span_within_one_block_still_hides_link(self):
+        url = "https://github.com/constellation-works/formation/blob/HEAD/docs/missing.md#x"
+        cases = {
+            "paragraph wrap": f"Use `See\n[missing]({url})` here.\n",
+            "list item wrap": f"- Use `See\n  [missing]({url})` here.\n",
+            "blockquoted list item wrap": f"> - Use `See\n>   [missing]({url})` here.\n",
+            "table cell": f"| Term | Note |\n| --- | --- |\n| `See [missing]({url})` | y |\n",
+            "ATX heading": f"## Use `See [missing]({url})` here\n",
+            "list item after stray backtick": (
+                f"- A ` mark.\n- Use `See [missing]({url})` here.\n"
+            ),
+        }
+        for name, body in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                skill = make_fixture(root, body)
+                errors, _ = CHECK_SKILL.check_skill(skill, repo_root=root)
+                self.assertEqual(errors, [], name)
+
 
 if __name__ == "__main__":
     unittest.main()
