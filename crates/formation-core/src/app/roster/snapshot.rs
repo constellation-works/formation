@@ -257,9 +257,8 @@ fn load_home_snapshot(
         .map(|state| (state.name.clone(), state))
         .collect();
     let status = GroupStatus::from_lifecycle(&record.lifecycle);
-    let is_closed = status == GroupStatus::Closed;
     let (seats, not_on_roster) =
-        build_group_seats(roster, mailboxes, Some(&state_by_name), is_closed, now);
+        build_group_seats(roster, mailboxes, Some(&state_by_name), status, now);
     let roster_applied = !seats.is_empty() || stamp.is_some();
     let (applied_at, applied_by) = match stamp {
         Some((at, by)) => (rfc3339(at), by),
@@ -330,13 +329,12 @@ fn load_legacy_snapshot(
     let stamp = snapshot.roster().application()?;
     let workspaces = snapshot.roster().workspaces()?;
     let mailboxes = snapshot.seats().mailboxes()?;
-    let is_closed = closed.is_some();
-    let status = if is_closed {
+    let status = if closed.is_some() {
         GroupStatus::Closed
     } else {
         GroupStatus::Active
     };
-    let (seats, not_on_roster) = build_group_seats(roster, mailboxes, None, is_closed, now);
+    let (seats, not_on_roster) = build_group_seats(roster, mailboxes, None, status, now);
     let roster_applied = !seats.is_empty() || stamp.is_some();
     let opened_at = match stamp {
         Some((at, _)) => rfc3339(at),
@@ -383,12 +381,19 @@ fn load_legacy_snapshot(
 
 /// Live mailbox statuses for a roster view: excludes `admiral` and marks every seat unheld once
 /// the group or room is closed.
-pub(super) fn live_seats(mailboxes: Vec<Mailbox>, is_closed: bool, now: i64) -> Vec<SeatStatus> {
+pub(super) fn live_seats(
+    mailboxes: Vec<Mailbox>,
+    status: GroupStatus,
+    now: i64,
+) -> Vec<SeatStatus> {
     let mut live = mailbox_statuses(mailboxes, now);
     live.retain(|seat| seat.name != ADMIRAL);
-    if is_closed {
-        for seat in &mut live {
-            seat.held = Some(false);
+    match status {
+        GroupStatus::Active | GroupStatus::Suspended => {}
+        GroupStatus::Closed => {
+            for seat in &mut live {
+                seat.held = Some(false);
+            }
         }
     }
     live
@@ -405,10 +410,10 @@ fn build_group_seats(
     roster: Vec<RosterSeat>,
     mailboxes: Vec<Mailbox>,
     seat_states: Option<&BTreeMap<String, GroupSeatState>>,
-    is_closed: bool,
+    status: GroupStatus,
     now: i64,
 ) -> (Vec<GroupViewSeat>, Vec<GroupUnlistedSeat>) {
-    let mut live = live_seats(mailboxes, is_closed, now);
+    let mut live = live_seats(mailboxes, status, now);
 
     let seats = roster
         .into_iter()
