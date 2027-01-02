@@ -76,16 +76,7 @@ impl Room {
                 .filter(|_| filter.active != Some(false))
                 .map(|seat| self.entry(seat))
                 .collect();
-        Ok(SeatListing {
-            group: Some(self.name.clone()),
-            all_groups: false,
-            rank_filter: filter.rank,
-            unit_filter: filter.unit,
-            active_filter: filter.active,
-            seats,
-            grants_authority: false,
-            grants_routes: false,
-        })
+        Ok(SeatListing::new(Some(self.name.clone()), filter, seats))
     }
 
     pub(in crate::app) fn lookup(&self, name: &str, now: i64) -> Result<Seat, Error> {

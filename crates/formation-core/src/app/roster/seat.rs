@@ -238,6 +238,27 @@ pub struct SeatListing {
     pub grants_routes: bool,
 }
 
+impl SeatListing {
+    /// The listing of `seats` from one group, or from all groups when `group` is `None`.
+    pub(super) fn new(
+        group: Option<String>,
+        filter: SeatListFilter,
+        seats: Vec<SeatListEntry>,
+    ) -> Self {
+        let all_groups = group.is_none();
+        Self {
+            group,
+            all_groups,
+            rank_filter: filter.rank,
+            unit_filter: filter.unit,
+            active_filter: filter.active,
+            seats,
+            grants_authority: false,
+            grants_routes: false,
+        }
+    }
+}
+
 /// Origin of one line in a live brief.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -637,12 +658,13 @@ pub(super) fn list(ctx: &Ctx<'_>, filter: SeatListFilter) -> Result<SeatListing,
     {
         return room.list(filter, (ctx.clock)().unix_timestamp());
     }
-    let rank_filter = filter
+    let rank = filter
         .rank
         .as_deref()
         .map(validate_seated_rank)
         .transpose()?
         .map(|rank| rank.as_str().to_owned());
+    let filter = SeatListFilter { rank, ..filter };
     if let Some(unit) = filter.unit.as_deref() {
         validate_identifier(unit, "unit filter")?;
     }
@@ -664,16 +686,7 @@ pub(super) fn list(ctx: &Ctx<'_>, filter: SeatListFilter) -> Result<SeatListing,
     }
     if all_groups {
         let Some(store) = composition::open_existing_home_store(ctx.env)? else {
-            return Ok(SeatListing {
-                group: None,
-                all_groups: true,
-                rank_filter,
-                unit_filter: filter.unit,
-                active_filter: filter.active,
-                seats: Vec::new(),
-                grants_authority: false,
-                grants_routes: false,
-            });
+            return Ok(SeatListing::new(None, filter, Vec::new()));
         };
         let snapshot = store.read_compat()?;
         let mut records = snapshot.groups().list()?;
@@ -683,23 +696,14 @@ pub(super) fn list(ctx: &Ctx<'_>, filter: SeatListFilter) -> Result<SeatListing,
             let group = snapshot.group(&record.id)?;
             collect_group_seats(
                 &group,
-                rank_filter.as_deref(),
+                filter.rank.as_deref(),
                 filter.unit.as_deref(),
                 filter.active,
                 now,
                 &mut seats,
             )?;
         }
-        return Ok(SeatListing {
-            group: None,
-            all_groups: true,
-            rank_filter,
-            unit_filter: filter.unit,
-            active_filter: filter.active,
-            seats,
-            grants_authority: false,
-            grants_routes: false,
-        });
+        return Ok(SeatListing::new(None, filter, seats));
     }
 
     let (store, group_id) = composition::resolve_home_group(ctx.env, HOME_GROUP)?;
@@ -708,22 +712,13 @@ pub(super) fn list(ctx: &Ctx<'_>, filter: SeatListFilter) -> Result<SeatListing,
     let mut seats = Vec::new();
     collect_group_seats(
         &group,
-        rank_filter.as_deref(),
+        filter.rank.as_deref(),
         filter.unit.as_deref(),
         filter.active,
         now,
         &mut seats,
     )?;
-    Ok(SeatListing {
-        group: Some(group_id.to_string()),
-        all_groups: false,
-        rank_filter,
-        unit_filter: filter.unit,
-        active_filter: filter.active,
-        seats,
-        grants_authority: false,
-        grants_routes: false,
-    })
+    Ok(SeatListing::new(Some(group_id.to_string()), filter, seats))
 }
 
 /// Partially update one active seat's assignment fields and/or filed brief.
@@ -796,61 +791,15 @@ pub(super) fn update(ctx: &Ctx<'_>, request: UpdateSeatRequest) -> Result<Change
         let old_unit = current_units.get(&target.name).cloned();
         let old_crew = current_crews.get(&target.name).cloned();
 
-        let next_unit = request.unit.apply(old_unit.as_ref());
-        let next_workspaces = match &request.workspaces {
-            FieldChange::Keep => target.assigned_workspaces(),
-            FieldChange::Set(_) => new_workspaces.clone().unwrap_or_default(),
-            FieldChange::Clear => Vec::new(),
-        };
-        let next_model = request.model.apply(target.model.as_ref());
-        let next_effort = request.effort.apply(target.effort.as_ref());
-        let next_record = request.record.apply(target.record.as_ref());
-        let next_crew = request.crew.apply(old_crew.as_ref());
-
-        let retired = retired_set_tx(&group)?;
-        let next_reports_to = match &request.reports_to {
-            FieldChange::Keep => target.reports_to.clone(),
-            FieldChange::Set(parent) => {
-                let rank = Rank::from_wire(&target.role).ok_or_else(|| {
-                    Failure::Refused(
-                        "invalid_rank",
-                        format!(
-                            "seat `{}` has non-platoon rank `{}`",
-                            target.name, target.role
-                        ),
-                    )
-                })?;
-                let resolved =
-                    resolve_parent(rank, &target.name, Some(parent.as_str()), &roster, &retired)?;
-                ensure_no_cycle(&roster, &target.name, resolved.as_deref())?;
-                resolved
-            }
-            FieldChange::Clear => {
-                if target.role != Rank::Colonel.as_str() {
-                    return Err(Failure::Refused(
-                        "invalid_parent",
-                        format!(
-                            "only a colonel reports directly to `{GENERAL}`; \
-                             seat `{}` ({}) requires a reporting parent",
-                            target.name, target.role
-                        ),
-                    )
-                    .into());
-                }
-                None
-            }
-        };
-
-        let next_seat = RosterSeat {
-            name: target.name.clone(),
-            role: target.role.clone(),
-            workspace: next_workspaces.first().cloned(),
-            workspaces: next_workspaces,
-            model: next_model,
-            effort: next_effort,
-            record: next_record,
-            reports_to: next_reports_to,
-        };
+        let (next_seat, next_unit, next_crew) = next_assignment(
+            &group,
+            &request,
+            new_workspaces.as_deref(),
+            &roster,
+            target,
+            old_unit.as_ref(),
+            old_crew.as_ref(),
+        )?;
         let metadata_changed =
             next_seat != *target || next_unit != old_unit || next_crew != old_crew;
         if metadata_changed && matches!(record.lifecycle, GroupLifecycle::Suspended(_)) {
@@ -1512,6 +1461,74 @@ fn rank_lookup_alias(raw: &str) -> Option<&'static str> {
     }
 }
 
+/// The roster seat, unit and crew that `request` would leave `target` with.
+fn next_assignment(
+    group: &GroupTx<'_>,
+    request: &UpdateSeatRequest,
+    new_workspaces: Option<&[String]>,
+    roster: &[RosterSeat],
+    target: &RosterSeat,
+    old_unit: Option<&String>,
+    old_crew: Option<&String>,
+) -> Result<(RosterSeat, Option<String>, Option<String>), Error> {
+    let next_unit = request.unit.apply(old_unit);
+    let next_workspaces = match &request.workspaces {
+        FieldChange::Keep => target.assigned_workspaces(),
+        FieldChange::Set(_) => new_workspaces.map_or_else(Vec::new, <[String]>::to_vec),
+        FieldChange::Clear => Vec::new(),
+    };
+    let next_model = request.model.apply(target.model.as_ref());
+    let next_effort = request.effort.apply(target.effort.as_ref());
+    let next_record = request.record.apply(target.record.as_ref());
+    let next_crew = request.crew.apply(old_crew);
+
+    let retired = retired_set_tx(group)?;
+    let next_reports_to = match &request.reports_to {
+        FieldChange::Keep => target.reports_to.clone(),
+        FieldChange::Set(parent) => {
+            let rank = Rank::from_wire(&target.role).ok_or_else(|| {
+                Failure::Refused(
+                    "invalid_rank",
+                    format!(
+                        "seat `{}` has non-platoon rank `{}`",
+                        target.name, target.role
+                    ),
+                )
+            })?;
+            let resolved =
+                resolve_parent(rank, &target.name, Some(parent.as_str()), roster, &retired)?;
+            ensure_no_cycle(roster, &target.name, resolved.as_deref())?;
+            resolved
+        }
+        FieldChange::Clear => {
+            if target.role != Rank::Colonel.as_str() {
+                return Err(Failure::Refused(
+                    "invalid_parent",
+                    format!(
+                        "only a colonel reports directly to `{GENERAL}`; \
+                         seat `{}` ({}) requires a reporting parent",
+                        target.name, target.role
+                    ),
+                )
+                .into());
+            }
+            None
+        }
+    };
+
+    let next_seat = RosterSeat {
+        name: target.name.clone(),
+        role: target.role.clone(),
+        workspace: next_workspaces.first().cloned(),
+        workspaces: next_workspaces,
+        model: next_model,
+        effort: next_effort,
+        record: next_record,
+        reports_to: next_reports_to,
+    };
+    Ok((next_seat, next_unit, next_crew))
+}
+
 fn resolve_parent(
     rank: Rank,
     seat: &str,
@@ -1533,28 +1550,18 @@ fn resolve_parent(
     let parent_name = match requested {
         Some(name) => name.to_owned(),
         None => {
-            if allowed.contains(&Rank::Colonel.as_str()) {
-                let colonels: Vec<&str> = roster
+            let colonels: Vec<&str> = if allowed.contains(&Rank::Colonel.as_str()) {
+                roster
                     .iter()
                     .filter(|entry| {
                         entry.role == Rank::Colonel.as_str() && !retired.contains(&entry.name)
                     })
                     .map(|entry| entry.name.as_str())
-                    .collect();
-                if colonels.len() == 1 {
-                    colonels[0].to_owned()
-                } else {
-                    return Err(Failure::Refused(
-                        "invalid_parent",
-                        format!(
-                            "seat `{seat}` ({}) requires `--reports-to <seat>` naming an active {}",
-                            rank.as_str(),
-                            allowed.join(" or ")
-                        ),
-                    )
-                    .into());
-                }
+                    .collect()
             } else {
+                Vec::new()
+            };
+            let [colonel] = colonels.as_slice() else {
                 return Err(Failure::Refused(
                     "invalid_parent",
                     format!(
@@ -1564,7 +1571,8 @@ fn resolve_parent(
                     ),
                 )
                 .into());
-            }
+            };
+            (*colonel).to_owned()
         }
     };
     if parent_name == seat {
