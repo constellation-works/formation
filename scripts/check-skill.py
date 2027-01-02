@@ -22,7 +22,7 @@ REFERENCE_MAX_BYTES = 16_000
 BUNDLED_DIRS = ("references", "scripts", "assets")
 # A code span cannot cross a blank line or a new block. These patterns read a line after its
 # blockquote markers and indentation.
-QUOTE_PREFIX = re.compile(r"(?:[^\S\n]*>[^\S\n]?)*")
+QUOTE_PREFIX = re.compile(r"(?: {0,3}> ?)*")
 # A bullet item or an ATX heading starts a new block anywhere.
 BLOCK_START = re.compile(r"(?:[-+*]|#{1,6})(?=\s|$)")
 ORDERED_ITEM = re.compile(r"(\d{1,9})[.)](?=\s|$)(.*)")
@@ -71,12 +71,14 @@ def _block_breaks(text):
     offset = -1
     block = None  # (quote depth, text column) of the open paragraph, item or table
     table = False
+    header = False
     for number, (length, depth, rest) in enumerate(lines):
         body = rest.lstrip()
         indent = len(rest) - len(body)
         if not body:
             starts, header, table = True, False, False
         else:
+            is_delimiter = header
             ordered = ORDERED_ITEM.match(body)
             # Neither line can be indented four columns past the text, and no underline is lazy.
             near = indent < (block[1] if block else 0) + 4
@@ -87,18 +89,10 @@ def _block_breaks(text):
                 and SETEXT_UNDERLINE.match(body)
             )
             ends_block = near and bool(THEMATIC_BREAK.match(body) or underline)
-            # A table exists only when a delimiter row with as many cells follows its header.
-            following = lines[number + 1] if number + 1 < len(lines) else None
-            header = (
-                following is not None
-                and following[1] == depth
-                and TABLE_DELIMITER.match(following[2].lstrip()) is not None
-                and _cell_count(following[2]) == _cell_count(body)
-            )
-            starts = bool(
+            starts = not is_delimiter and bool(
                 block is None
                 or ends_block
-                or BLOCK_START.match(body)
+                or (near and BLOCK_START.match(body))
                 or depth > block[0]
                 or (table and depth < block[0])
                 # Inside a paragraph only an item numbered 1 with text interrupts. Left of the
@@ -113,14 +107,39 @@ def _block_breaks(text):
                     )
                 )
             )
+            marker_len = ITEM_MARKERS.match(body + " ").end() if starts else 0
+            header_body = body[marker_len:]
+            base_col = (
+                indent + marker_len
+                if marker_len
+                else (block[1] if block is not None and depth == block[0] else 0)
+            )
+            # A table exists only when a delimiter row with as many cells follows its header.
+            following = lines[number + 1] if number + 1 < len(lines) else None
+            header = False
+            if (
+                not is_delimiter
+                and not ends_block
+                and near
+                and header_body
+                and following is not None
+                and following[1] == depth
+            ):
+                following_body = following[2].lstrip()
+                following_indent = len(following[2]) - len(following_body)
+                header = (
+                    following_indent < base_col + 4
+                    and TABLE_DELIMITER.match(following_body) is not None
+                    and _cell_count(following_body) == _cell_count(header_body)
+                )
             table = header or (table and not starts)
         # Every row of an established table is its own block, with or without a leading pipe.
         if number and (starts or header or table):
             breaks.append(offset)
-        if not body or HEADING.match(body) or (starts and ends_block):
+        if not body or (starts and (HEADING.match(body) or ends_block)):
             block = None
         elif starts or header:
-            block = (depth, indent + ITEM_MARKERS.match(body + " ").end())
+            block = (depth, indent + marker_len)
         offset += length + 1
     return breaks
 
