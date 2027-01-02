@@ -20,6 +20,10 @@ use super::common::text::{display, wrap};
 use super::common::time::{short_time, today};
 use envelope::Envelope;
 
+const SESSIONLESS_JOIN_NOTICE: &str = "note: joined without a host session (no \
+    CLAUDE_CODE_SESSION_ID, CODEX_THREAD_ID, or ANTIGRAVITY_CONVERSATION_ID); hooks will not \
+    auto-deliver mail — join from a host chat or read mail with `formation mail inbox`.";
+
 #[derive(Serialize)]
 struct ThreadView<'a> {
     latest: Option<&'a str>,
@@ -56,6 +60,14 @@ pub(crate) fn unnamed_join(
 
 /// Render one mail result in the resolved mode.
 pub(crate) fn result(result: Result<Outcome, formation_core::Error>, mode: Mode) -> ExitCode {
+    if mode == Mode::Human
+        && let Ok(Outcome::Joined {
+            session_bound: false,
+            ..
+        }) = &result
+    {
+        let _ = writeln!(io::stderr().lock(), "{SESSIONLESS_JOIN_NOTICE}");
+    }
     match result {
         Ok(Outcome::SentHistory { messages, total }) => sent_history(&messages, total, mode),
         Ok(Outcome::Threads {
@@ -94,6 +106,7 @@ fn payload(out: &Outcome) -> Value {
             generation,
             replaced_session,
             scribe,
+            ..
         } => json!({
             "group": group,
             "seat": seat,

@@ -111,6 +111,8 @@ pub enum Outcome {
         replaced_session: Option<String>,
         /// Outcome of the optional Scribe membership.
         scribe: ScribeStatus,
+        /// Whether the join bound a host session ID for hook mail delivery.
+        session_bound: bool,
     },
     /// The session gave up its seat.
     Left {

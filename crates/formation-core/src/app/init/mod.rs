@@ -46,6 +46,8 @@ pub struct Payload<'a> {
     pub antigravity_hooks: &'a [u8],
     /// The Antigravity plugin manifest (`plugin/plugin.json`).
     pub antigravity_manifest: &'a [u8],
+    /// The Antigravity plugin logo asset (`plugin/assets/logo.svg`).
+    pub antigravity_logo: &'a [u8],
 }
 
 /// An `init` command.

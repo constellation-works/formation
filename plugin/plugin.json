@@ -2,6 +2,7 @@
   "name": "formation",
   "version": "0.8.0",
   "description": "Exchange local Formation seat mail with Antigravity conversations staffed as supported Formation roster seats, alongside Claude and Codex sessions. Antigravity seats read their mail on the next turn.",
+  "logo": "assets/logo.svg",
   "author": {
     "name": "Constellation Works"
   },

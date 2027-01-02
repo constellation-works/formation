@@ -112,6 +112,7 @@ pub(crate) fn run(env: &Env, args: Init) -> ExitCode {
             codex_hooks: include_str!("../../../../plugin/hooks/codex.json"),
             antigravity_hooks: include_bytes!("../../../../plugin/hooks.json"),
             antigravity_manifest: include_bytes!("../../../../plugin/plugin.json"),
+            antigravity_logo: include_bytes!("../../../../plugin/assets/logo.svg"),
         },
         version: env!("CARGO_PKG_VERSION"),
         duty_example: include_bytes!("../../../../examples/duty.toml"),

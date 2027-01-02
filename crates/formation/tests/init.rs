@@ -3444,3 +3444,28 @@ fn init_counts_first_receipt_creation_as_changed_and_rerun_as_unchanged() {
     assert_eq!(second_receipt["status"], "unchanged", "{second}");
     assert_eq!(second["changed"], json!(false), "{second}");
 }
+
+/// `formation init --provider antigravity` installs `assets/logo.svg` alongside the manifest
+/// that references `"logo": "assets/logo.svg"`, and `formation uninstall --confirm` removes it.
+#[test]
+fn init_installs_and_uninstalls_antigravity_plugin_logo_asset() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home();
+    make_dir(&home.join(".gemini"), 0o755);
+
+    let report = init(&root, &["--provider", "antigravity"]);
+    assert_eq!(provider(&report, "antigravity")["status"], "installed");
+    let plugin_dir = home.join(".gemini/config/plugins/formation");
+    let manifest: Value = read_json(&plugin_dir.join("plugin.json"));
+    assert_eq!(manifest["logo"], "assets/logo.svg", "{manifest}");
+    let logo_path = plugin_dir.join("assets/logo.svg");
+    assert_eq!(
+        std::fs::read(&logo_path).unwrap(),
+        std::fs::read(Path::new(PLUGIN).join("assets/logo.svg")).unwrap()
+    );
+
+    let removed = uninstall(&root, &home, &["--confirm"]);
+    assert_eq!(removed["changed"], true, "{removed}");
+    assert!(!logo_path.exists());
+    assert!(!plugin_dir.join("assets").exists());
+}

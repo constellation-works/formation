@@ -55,6 +55,7 @@ impl Layout {
     fn extra<'a>(&self, payload: &Payload<'a>) -> Vec<(PathBuf, &'a [u8])> {
         match &self.plugin_root {
             Some(plugin) => vec![
+                (plugin.join("assets/logo.svg"), payload.antigravity_logo),
                 (plugin.join("plugin.json"), payload.antigravity_manifest),
                 (plugin.join("hooks.json"), payload.antigravity_hooks),
             ],
