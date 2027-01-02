@@ -91,6 +91,14 @@ const NAMED: &str = "Group, as an alternative to GROUP [no default]";
 /// `--group` on a command that needs a seat, so never takes the only group that is not closed.
 const SEATED: &str = "Group [default: $FORMATION_GROUP or session's]";
 
+/// `--group` on a duty read. With `--assigned` it names a stored group; offline it is refused.
+const DUTY_READ: &str =
+    "Stored group name [default: $FORMATION_GROUP, session's, or sole not closed]";
+
+/// The command paths in [`GROUP_HELP`] whose `--group` takes a stored group name and never a
+/// path. Their value is `NAME`, not the root's `NAME|PATH`, because the command refuses a path.
+const STORED_NAME: &[&[&str]] = &[&["duty", "list"], &["duty", "show"]];
+
 /// The command paths where the root `--group` text does not hold, each with its own text, or
 /// `None` for the root text under a command that has its own. A command passes its text to the
 /// commands under it that are not listed.
@@ -102,14 +110,8 @@ const GROUP_HELP: &[(&[&str], Option<&str>)] = &[
     (&["hook"], Some(REFUSED)),
     (&["rank"], Some(REFUSED)),
     (&["duty", "check"], Some(REFUSED)),
-    (
-        &["duty", "list"],
-        Some("Group (needs --assigned; $FORMATION_GROUP, session's, or sole not closed)"),
-    ),
-    (
-        &["duty", "show"],
-        Some("Group (needs --assigned; $FORMATION_GROUP, session's, or sole not closed)"),
-    ),
+    (&["duty", "list"], Some(DUTY_READ)),
+    (&["duty", "show"], Some(DUTY_READ)),
     (&["house", "check"], Some(REFUSED)),
     (
         &["group"],
@@ -205,6 +207,11 @@ fn scope_group_help(command: clap::Command) -> clap::Command {
         let arg = match help {
             Some(help) => group.clone().help(*help).long_help(None),
             None => group.clone(),
+        };
+        let arg = if STORED_NAME.contains(path) {
+            arg.value_name("NAME")
+        } else {
+            arg
         };
         add_at(command, path, arg, Vec::new())
     })
