@@ -13,8 +13,9 @@ use super::seat::{
     BriefSource, SeatBrief, SeatBriefLine, SeatDetail, SeatListEntry, SeatListFilter, SeatListing,
     render_brief_text,
 };
+use super::snapshot;
 use crate::composition::{self, ReadTarget};
-use crate::runtime::presence::{SeatStatus, mailbox_statuses};
+use crate::runtime::presence::SeatStatus;
 
 /// The rank shown for a seat that joined the room but was never on a roster.
 const UNLISTED: &str = "unlisted";
@@ -176,13 +177,11 @@ impl Room {
                 },
             );
         }
-        for mut live in mailbox_statuses(self.snapshot.seats().mailboxes()?, now) {
-            if live.name == ADMIRAL {
-                continue;
-            }
-            if self.status == GroupStatus::Closed {
-                live.held = Some(false);
-            }
+        for live in snapshot::live_seats(
+            self.snapshot.seats().mailboxes()?,
+            self.status == GroupStatus::Closed,
+            now,
+        ) {
             let name = live.name.clone();
             let seat = seats.entry(name.clone()).or_insert(Seat {
                 name,
