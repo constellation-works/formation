@@ -77,6 +77,7 @@ def _block_breaks(text):
     breaks = []
     offset = -1
     block = None  # (quote depth, text column) of the open paragraph, item or table
+    block_quotes = ()  # list items enclosing the open block's blockquote markers
     items = []  # (quote depth, text column) stack of open list items
     table = False
     header = False
@@ -89,10 +90,18 @@ def _block_breaks(text):
         else:
             is_delimiter = header
             ordered = ORDERED_ITEM.match(body)
+            quote_changed = False
+            if block is not None:
+                shared_quotes = min(block[0], parsed.quote_depth)
+                quote_changed = (
+                    tuple(item for item in block_quotes if item[0] < shared_quotes)
+                    != _quote_items(parsed, shared_quotes)
+                )
+            same_container = block is not None and not quote_changed
             # Neither line can be indented four columns past the text, and no underline is lazy.
-            near = indent < (block[1] if block else parsed.content_col) + 4
+            near = indent < (block[1] if same_container else parsed.content_col) + 4
             underline = (
-                block is not None
+                same_container
                 and parsed.quote_depth == block[0]
                 and indent >= block[1]
                 and SETEXT_UNDERLINE.match(body)
@@ -102,6 +111,7 @@ def _block_breaks(text):
                 block is None
                 or ends_block
                 or (near and BLOCK_START.match(body))
+                or quote_changed
                 or parsed.quote_depth > block[0]
                 or (table and parsed.quote_depth < block[0])
                 # Inside a paragraph only an item numbered 1 with text interrupts. Left of the
@@ -123,7 +133,7 @@ def _block_breaks(text):
                 if marker_len
                 else (
                     block[1]
-                    if block is not None and parsed.quote_depth == block[0]
+                    if same_container and parsed.quote_depth == block[0]
                     else parsed.content_col
                 )
             )
@@ -141,6 +151,7 @@ def _block_breaks(text):
                 and header_body
                 and following is not None
                 and following.quote_depth == parsed.quote_depth
+                and _quote_items(following) == _quote_items(parsed)
             ):
                 following_body = following.rest.lstrip()
                 following_indent = len(following.rest) - len(following_body)
@@ -156,16 +167,24 @@ def _block_breaks(text):
         if not body:
             items = [item for item in items if item[0] <= parsed.quote_depth]
             block = None
+            block_quotes = ()
         else:
             items = parsed.matched
             if starts and marker_len:
                 items.append((parsed.quote_depth, indent + marker_len))
             if starts and (HEADING.match(body) or ends_block):
                 block = None
+                block_quotes = ()
             elif starts or header:
                 block = (parsed.quote_depth, indent + marker_len)
+                block_quotes = _quote_items(parsed)
         offset += length + 1
     return breaks
+
+
+def _quote_items(parsed, limit=None):
+    depth = parsed.quote_depth if limit is None else min(parsed.quote_depth, limit)
+    return tuple(item for item in parsed.matched if item[0] < depth)
 
 
 def _parse_line(expanded, items):

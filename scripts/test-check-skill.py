@@ -290,6 +290,18 @@ class CheckSkillSameRepoTests(unittest.TestCase):
                 "- Outer\n  1. Item\n\n     | Term | Note |\n     | --- | --- |\n"
                 f"     | ` mark | x |\n     | [missing]({url}) | y |\n     | `cmd` | z |\n"
             ),
+            "outer quote after list-contained quote": (
+                f"10. Item\n\n    > A ` mark.\n> See [missing]({url}). Run `cmd`.\n"
+            ),
+            "enclosing quote outer quote after list-contained quote": (
+                f"> 10. Item\n>\n>     > A ` mark.\n> > See [missing]({url}). Run `cmd`.\n"
+            ),
+            "outer quote after list-contained nested quote": (
+                f"10. Item\n\n    > > A ` mark.\n> See [missing]({url}). Run `cmd`.\n"
+            ),
+            "parent list quote after nested list-contained quote": (
+                f"10. Item\n\n    - Sub\n\n      > A ` mark.\n    > See [missing]({url}). Run `cmd`.\n"
+            ),
         }
         for name, body in cases.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
@@ -342,6 +354,18 @@ class CheckSkillSameRepoTests(unittest.TestCase):
             "ATX heading": f"## Use `See [missing]({url})` here\n",
             "list item after stray backtick": (
                 f"- A ` mark.\n- Use `See [missing]({url})` here.\n"
+            ),
+            "list-contained blockquote wrap": (
+                f"10. Item\n\n    > Use `See\n    > [missing]({url})` here.\n"
+            ),
+            "enclosing quote list-contained blockquote wrap": (
+                f"> 10. Item\n>\n>     > Use `See\n>     > [missing]({url})` here.\n"
+            ),
+            "list-contained blockquote list item wrap": (
+                f"10. Item\n\n    > - Use `See\n    >   [missing]({url})` here.\n"
+            ),
+            "outer quote after list-contained header-like line": (
+                f"10. Item\n\n    > A | B\n> --- | ---\n> Use `See\n> [missing]({url})` here.\n"
             ),
         }
         for name, body in cases.items():
