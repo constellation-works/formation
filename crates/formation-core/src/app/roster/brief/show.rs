@@ -5,7 +5,7 @@ use formation_store::contract::{ADMIRAL, rfc3339};
 use formation_store::{RosterSeat, Snapshot};
 use std::collections::BTreeSet;
 
-use super::{find, rule};
+use super::{find, model_text, repo_text, rule, rules_text};
 use crate::app::roster::Authority;
 
 // Stable line order, including the optional labels of the existing seat-card template.
@@ -101,30 +101,10 @@ pub(in crate::app) fn compose(
     lines.room("group / room", Some(room.to_owned()));
     lines.room("record", seat.record.clone());
     lines.room("crew", details.crew);
-    let model = [seat.model.as_deref(), seat.effort.as_deref()]
-        .into_iter()
-        .flatten()
-        .filter(|value| !value.trim().is_empty())
-        .collect::<Vec<_>>()
-        .join(", ");
-    lines.room("model", Some(model));
+    lines.room("model", model_text(seat));
     let assigned = seat.assigned_workspaces();
     lines.room("workspace", Some(assigned.join(", ")));
-    if let Some(workspace) = details.workspace {
-        let repo = workspace.repo.filter(|value| !value.trim().is_empty());
-        let base = workspace.base.filter(|value| !value.trim().is_empty());
-        let selector = workspace.selector.filter(|value| !value.trim().is_empty());
-        let repo = [
-            repo,
-            base.map(|value| format!("base {value}")),
-            selector.map(|value| format!("selector {value}")),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(", ");
-        lines.room("repo", Some(repo));
-    }
+    lines.room("repo", details.workspace.as_ref().and_then(repo_text));
     lines.room(
         "reports to",
         Some(seat.reports_to.as_deref().unwrap_or(ADMIRAL).to_owned()),
@@ -143,13 +123,7 @@ pub(in crate::app) fn compose(
         rule_count,
     } = authority?;
     lines.room("settles", Some(settles));
-    let noun = if rule_count == 1 { "rule" } else { "rules" };
-    lines.room(
-        "rules",
-        Some(format!(
-            "`formation rule list --seat {name}` ({rule_count} {noun})"
-        )),
-    );
+    lines.room("rules", Some(rules_text(name, rule_count)));
 
     let card = snapshot
         .cards()
