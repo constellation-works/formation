@@ -1890,8 +1890,9 @@ fn init_skips_codex_and_antigravity_plugins_in_group_writable_paths() {
     assert_eq!(codex["status"], "skipped", "{report}");
     assert_eq!(
         codex["reason"],
-        "the formation@local plugin entry makes this provider plugin-managed; `formation init` does \
-         not verify that the client has loaded its hooks or skill. Uninstall it (`codex plugin \
+        "the formation@local plugin entry makes this provider plugin-managed; `formation init` \
+         does not verify that the client has loaded its hooks or skill. \
+         Uninstall it (`codex plugin \
          remove formation@local`) to let formation init manage this provider"
     );
     let antigravity = provider(&report, "antigravity");

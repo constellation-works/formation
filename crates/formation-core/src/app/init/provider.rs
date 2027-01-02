@@ -822,9 +822,9 @@ fn plugin_reason(id: &str, remove: &str, registry: &Path) -> String {
         );
     }
     format!(
-        "the {id} plugin entry makes this provider plugin-managed; `formation init` does not verify \
-         that the client has loaded its hooks or skill. Uninstall it (`{remove} {id}`) to let \
-         formation init manage this provider"
+        "the {id} plugin entry makes this provider plugin-managed; `formation init` does not \
+         verify that the client has loaded its hooks or skill. Uninstall it (`{remove} {id}`) to \
+         let formation init manage this provider"
     )
 }
 
