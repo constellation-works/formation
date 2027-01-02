@@ -352,18 +352,7 @@ pub(crate) fn verify(
     artifact_id: &ArtifactId,
     access: ArtifactAccess<'_>,
 ) -> Result<ArtifactVerification, Error> {
-    let snapshot = home_db.read()?;
-    verify_read_scope(&snapshot, group_id, access)?;
-    let record = snapshot
-        .group(group_id)?
-        .artifacts()
-        .get(artifact_id)?
-        .ok_or_else(|| Failure::ArtifactNotFound {
-            group_id: group_id.to_string(),
-            artifact_id: artifact_id.to_string(),
-        })?;
-    enforce_visibility_for_access(group_id, record.visibility, access)?;
-    drop(snapshot);
+    let record = read_authorized_record(home_db, group_id, artifact_id, access)?;
 
     verify_record_integrity(home_db.root(), &record, DEFAULT_MAX_ARTIFACT_BYTES)
 }
@@ -376,24 +365,32 @@ pub(crate) fn read_bytes(
     artifact_id: &ArtifactId,
     access: ArtifactAccess<'_>,
 ) -> Result<(ArtifactRecord, Vec<u8>), Error> {
-    let snapshot = home_db.read()?;
-    verify_read_scope(&snapshot, group_id, access)?;
-    let record = snapshot
-        .group(group_id)?
-        .artifacts()
-        .get(artifact_id)?
-        .ok_or_else(|| Failure::ArtifactNotFound {
-            group_id: group_id.to_string(),
-            artifact_id: artifact_id.to_string(),
-        })?;
-    enforce_visibility_for_access(group_id, record.visibility, access)?;
-    drop(snapshot);
+    let record = read_authorized_record(home_db, group_id, artifact_id, access)?;
 
     if !record.visibility.stores_local_bytes() {
         return Err(Failure::ArtifactRestrictedContent(record.artifact_id.to_string()).into());
     }
     let bytes = verify_and_read_local_bytes(home_db.root(), &record, DEFAULT_MAX_ARTIFACT_BYTES)?;
     Ok((record, bytes))
+}
+
+fn read_authorized_record(
+    home_db: &HomeDb,
+    group_id: &GroupId,
+    artifact_id: &ArtifactId,
+    access: ArtifactAccess<'_>,
+) -> Result<ArtifactRecord, Error> {
+    let snapshot = home_db.read()?;
+    snapshot
+        .artifacts()
+        .get(group_id, artifact_id, access)?
+        .ok_or_else(|| {
+            Failure::ArtifactNotFound {
+                group_id: group_id.to_string(),
+                artifact_id: artifact_id.to_string(),
+            }
+            .into()
+        })
 }
 
 /// Back up `formation.sqlite3` and every ready durable artifact file together against one
