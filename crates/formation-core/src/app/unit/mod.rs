@@ -2352,6 +2352,7 @@ fn handoff_command(ctx: &Ctx<'_>, request: CommandHandoffRequest) -> Result<Comm
                     format!("seat `{}` does not exist in group `{group_id}`", request.to),
                 )
             })?;
+        let to_old_superior = to_seat.reports_to.clone();
         if to_seat.role != Rank::Lieutenant.as_str() {
             return Err(Failure::Refused(
                 "invalid_receiver",
@@ -2538,13 +2539,16 @@ fn handoff_command(ctx: &Ctx<'_>, request: CommandHandoffRequest) -> Result<Comm
         let old_active =
             !old_retired && updated_roster.iter().any(|seat| seat.name == old_commander);
         for mut req in group.requests().list()? {
-            if let RequestState::Open {
+            let RequestState::Open {
                 holder: Some(holder),
             } = &req.state
-                && holder == &old_commander
-            {
-                let asker = updated_roster.iter().find(|seat| seat.name == req.asker);
-                let next = if asker
+            else {
+                continue;
+            };
+            let holder = holder.clone();
+            let asker = updated_roster.iter().find(|seat| seat.name == req.asker);
+            let next = if holder == old_commander {
+                if asker
                     .is_some_and(|seat| chain(&updated_roster, seat).any(|name| name == request.to))
                 {
                     &request.to
@@ -2558,15 +2562,27 @@ fn handoff_command(ctx: &Ctx<'_>, request: CommandHandoffRequest) -> Result<Comm
                     &actor
                 } else {
                     continue;
-                };
-                affected.push(format!("{}:{old_commander}->{next}", req.id));
-                req.state = RequestState::Open {
-                    holder: Some(next.clone()),
-                };
-                req.updated_at = now;
-                group.requests().update(&req)?;
-                group.messages().ack_request(&old_commander, &req.id)?;
-            }
+                }
+            } else if to_old_superior.as_deref() == Some(holder.as_str())
+                && holder != parent_commander
+                && holder != actor
+                && asker.is_some_and(|seat| {
+                    (seat.name == request.to
+                        || chain(&updated_roster, seat).any(|name| name == request.to))
+                        && !chain(&updated_roster, seat).any(|name| name == holder)
+                })
+            {
+                parent_commander
+            } else {
+                continue;
+            };
+            affected.push(format!("{}:{holder}->{next}", req.id));
+            req.state = RequestState::Open {
+                holder: Some(next.to_owned()),
+            };
+            req.updated_at = now;
+            group.requests().update(&req)?;
+            group.messages().ack_request(&holder, &req.id)?;
         }
         let updated = tx.groups().update(
             &group_id,

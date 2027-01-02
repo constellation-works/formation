@@ -2493,6 +2493,35 @@ fn unit_handoff_aligns_company_platoon_replacement_to_company_captain() {
     assert_eq!(added["reports_to"], "0-colonel", "{added}");
     home.join("orbit-lt-2", "orbit-lt-2-session");
 
+    // Pre-handoff request held by `0-colonel` must stay with `0-colonel` after handoff
+    // because `0-colonel` remains in `orbit-lt-2`'s updated chain (`tools-capt -> 0-colonel`).
+    let pre_colonel_req = home.ok_as(
+        Some("orbit-lt-2-session"),
+        &[
+            "request",
+            "open",
+            "--class",
+            "design",
+            "--record",
+            "task-pre-handoff-colonel",
+            "--ask",
+            "Pre-handoff colonel request?",
+            "--option",
+            "a: Keep",
+            "--option",
+            "b: Drop",
+            "--recommend",
+            "a",
+            "--blocking",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    let pre_colonel_id = pre_colonel_req["id"].as_str().unwrap().to_owned();
+    assert_eq!(pre_colonel_req["holder"], "0-colonel", "{pre_colonel_req}");
+
     let rev = home.show("g-23")["revision"].as_u64().unwrap().to_string();
     let handoff = home.ok_as(
         Some(OPENING),
@@ -2521,6 +2550,37 @@ fn unit_handoff_aligns_company_platoon_replacement_to_company_captain() {
         b"",
     );
     assert_eq!(seat["reports_to"], "tools-capt", "{seat}");
+
+    // Eligible higher-echelon holder (`0-colonel`) is preserved rather than demoted.
+    let pre_colonel_after = home.ok_as(
+        Some(OPENING),
+        &[
+            "request",
+            "show",
+            &pre_colonel_id,
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    assert_eq!(
+        pre_colonel_after["holder"], "0-colonel",
+        "{pre_colonel_after}"
+    );
+    let passed_colonel = home.ok_as(
+        Some(OPENING),
+        &[
+            "request",
+            "pass",
+            &pre_colonel_id,
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    assert_eq!(passed_colonel["holder"], "general", "{passed_colonel}");
 
     // `tools-capt` retains handoff read access for `orbit`.
     let slate = home.ok_as(
@@ -2730,6 +2790,79 @@ fn unit_handoff_aligns_battalion_platoon_replacement_to_battalion_colonel() {
     assert_eq!(added["reports_to"], "tools-capt", "{added}");
     home.join("orbit-lt-2", "orbit-lt-2-session");
 
+    // Pre-handoff request held by `tools-capt` must not stay stranded on the former superior.
+    let pre_req = home.ok_as(
+        Some("orbit-lt-2-session"),
+        &[
+            "request",
+            "open",
+            "--class",
+            "design",
+            "--record",
+            "task-pre-handoff-capt",
+            "--ask",
+            "Pre-handoff captain request?",
+            "--option",
+            "a: Proceed",
+            "--option",
+            "b: Hold",
+            "--recommend",
+            "a",
+            "--blocking",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    let pre_req_id = pre_req["id"].as_str().unwrap().to_owned();
+    assert_eq!(pre_req["holder"], "tools-capt", "{pre_req}");
+    let capt_inbox_before = home.ok_as(
+        Some("tools-capt-session"),
+        &["mail", "inbox", "--group", "g-23", "--json"],
+        b"",
+    );
+    assert!(
+        capt_inbox_before["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|msg| msg["body"].as_str().unwrap_or("").contains(&pre_req_id)),
+        "{capt_inbox_before}"
+    );
+
+    // Second pre-handoff request already passed up to `0-colonel` stays with `0-colonel`.
+    let pre_esc = home.ok_as(
+        Some("orbit-lt-2-session"),
+        &[
+            "request",
+            "open",
+            "--class",
+            "design",
+            "--record",
+            "task-pre-handoff-escalated",
+            "--ask",
+            "Pre-handoff escalated request?",
+            "--option",
+            "a: Keep",
+            "--option",
+            "b: Drop",
+            "--recommend",
+            "a",
+            "--blocking",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    let pre_esc_id = pre_esc["id"].as_str().unwrap().to_owned();
+    home.ok_as(
+        Some("tools-capt-session"),
+        &["request", "pass", &pre_esc_id, "--group", "g-23", "--json"],
+        b"",
+    );
+
     let rev = home.show("g-23")["revision"].as_u64().unwrap().to_string();
     let handoff = home.ok_as(
         Some(OPENING),
@@ -2758,6 +2891,41 @@ fn unit_handoff_aligns_battalion_platoon_replacement_to_battalion_colonel() {
         b"",
     );
     assert_eq!(seat["reports_to"], "0-colonel", "{seat}");
+
+    // Pre-handoff request held by former captain `tools-capt` was rerouted to `0-colonel`,
+    // `tools-capt`'s request mail was acknowledged, and `0-colonel` can settle it.
+    let pre_req_after = home.ok_as(
+        Some(OPENING),
+        &["request", "show", &pre_req_id, "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(pre_req_after["holder"], "0-colonel", "{pre_req_after}");
+    let capt_inbox_after = home.ok_as(
+        Some("tools-capt-session"),
+        &["mail", "inbox", "--group", "g-23", "--json"],
+        b"",
+    );
+    assert!(
+        !capt_inbox_after["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|msg| msg["body"].as_str().unwrap_or("").contains(&pre_req_id)),
+        "{capt_inbox_after}"
+    );
+    let passed_pre = home.ok_as(
+        Some(OPENING),
+        &["request", "pass", &pre_req_id, "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(passed_pre["holder"], "general", "{passed_pre}");
+
+    let pre_esc_after = home.ok_as(
+        Some(OPENING),
+        &["request", "show", &pre_esc_id, "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(pre_esc_after["holder"], "0-colonel", "{pre_esc_after}");
 
     // Unrelated company captain `tools-capt` cannot read `orbit`'s handoff.
     home.refused_as(
@@ -2793,4 +2961,149 @@ fn unit_handoff_aligns_battalion_platoon_replacement_to_battalion_colonel() {
         b"",
     );
     assert_eq!(req["holder"], "0-colonel", "{req}");
+}
+
+#[test]
+fn unit_handoff_reroutes_cross_company_replacement_open_requests_to_new_captain() {
+    let cross_plan = serde_json::to_vec(&json!({
+        "version": 1,
+        "units": [
+            {"id": "hq", "kind": "battalion"},
+            {"id": "alpha", "kind": "company", "parent": "hq"},
+            {"id": "beta", "kind": "company", "parent": "hq"},
+            {
+                "id": "formation",
+                "kind": "platoon",
+                "parent": "alpha",
+                "repo": "formation",
+                "provider": "claude",
+                "mode": "defend"
+            },
+            {
+                "id": "orbit",
+                "kind": "platoon",
+                "parent": "beta",
+                "repo": "orbit",
+                "provider": "claude",
+                "mode": "defend"
+            }
+        ]
+    }))
+    .unwrap();
+    let home = Home::new();
+    home.open("unit-handoff-cross-company", &cross_plan);
+    home.join("0-colonel", OPENING);
+    home.join("alpha-capt", "alpha-capt-session");
+    home.join("beta-capt", "beta-capt-session");
+    home.join("orbit-lt", "orbit-lt-1-session");
+
+    // Replacement lieutenant starts reporting to `alpha-capt` and opens a request there.
+    home.ok_as(
+        Some(OPENING),
+        &[
+            "roster",
+            "add",
+            "orbit-lt-2",
+            "--rank",
+            "lieutenant",
+            "--workspace",
+            "orbit",
+            "--reports-to",
+            "alpha-capt",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    home.join("orbit-lt-2", "orbit-lt-2-session");
+    let cross_req = home.ok_as(
+        Some("orbit-lt-2-session"),
+        &[
+            "request",
+            "open",
+            "--class",
+            "design",
+            "--record",
+            "task-cross-company",
+            "--ask",
+            "Cross-company pre-handoff request?",
+            "--option",
+            "a: Keep",
+            "--option",
+            "b: Move",
+            "--recommend",
+            "a",
+            "--blocking",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    let cross_req_id = cross_req["id"].as_str().unwrap().to_owned();
+    assert_eq!(cross_req["holder"], "alpha-capt", "{cross_req}");
+
+    // Hand off `orbit` (under `beta`) to `orbit-lt-2`.
+    let rev = home.show("g-23")["revision"].as_u64().unwrap().to_string();
+    home.ok_as(
+        Some(OPENING),
+        &[
+            "unit",
+            "handoff",
+            "orbit",
+            "--to",
+            "orbit-lt-2",
+            "--revision",
+            &rev,
+            "--reason",
+            "move replacement into beta platoon",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+
+    // Open request moved atomically from `alpha-capt` to `beta-capt`, `alpha-capt`'s mail
+    // was acknowledged, and `beta-capt` can act on it.
+    let rerouted = home.ok_as(
+        Some(OPENING),
+        &[
+            "request",
+            "show",
+            &cross_req_id,
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    assert_eq!(rerouted["holder"], "beta-capt", "{rerouted}");
+    let alpha_inbox = home.ok_as(
+        Some("alpha-capt-session"),
+        &["mail", "inbox", "--group", "g-23", "--json"],
+        b"",
+    );
+    assert!(
+        !alpha_inbox["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|msg| msg["body"].as_str().unwrap_or("").contains(&cross_req_id)),
+        "{alpha_inbox}"
+    );
+    let passed = home.ok_as(
+        Some("beta-capt-session"),
+        &[
+            "request",
+            "pass",
+            &cross_req_id,
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    assert_eq!(passed["holder"], "0-colonel", "{passed}");
 }
