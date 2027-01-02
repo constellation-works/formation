@@ -2,7 +2,7 @@
 title: Formation — Project decisions
 owner: codex
 created_date: 2026-12-19
-updated_date: 2026-12-31
+updated_date: 2027-01-02
 status: Draft
 feature: 0-formation
 doc_role: decisions
@@ -210,11 +210,14 @@ session ID, before launching; an unrecognized hand-joined session reports
 while the separate staffing view stays `joined`. An interrupted hand-joined
 check leaves the seat `starting` without replacement intent: when the host
 reports no session for its token, check the joined session ID again and launch
-nothing. A missing adapter on a
-planned (non-`starting`) seat leaves a pending manual start, whereas a
-missing adapter while a `starting` request is pending leaves the seat
-`uncertain` (`reason: host_adapter_missing`) with its pending token intact
-and names the reconciliation command rather than `mail join`. A replacement
+nothing. With no adapter,
+a seat that is not `starting` and that nobody holds stays a pending manual
+start. A held seat that is not online is `joined` with no join command, unless
+a host request failed against that occupant: it stays `failed` and its action
+names the authenticated handoff, which needs no adapter. A missing adapter while a
+`starting` request is pending leaves the seat `uncertain`
+(`reason: host_adapter_missing`) with its pending token intact and names the
+reconciliation command rather than `mail join`. A replacement
 is an authenticated handoff by the seat's
 own session, the colonel or the general at the observed generation; a joined
 or stale session cannot take an online seat back. Rename online chats to the

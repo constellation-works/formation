@@ -23,9 +23,11 @@ planned provider, model and effort binds the seat; the binding, session route, o
 and verified identity commit together, and Formation never substitutes a provider or model. With
 no adapter on PATH, a seat that no session holds stays a pending `manual` start with its join
 command. A seat a session already joined by hand is `joined`: no adapter verified it, so it needs
-no join command. A seat left `starting` is `uncertain` until its adapter is restored and rerunning
-the start for that seat reconciles it. Online seats get one chat title with a single [<group>]
-prefix; a host that cannot rename is reported once, and headless sessions need no title.
+no join command. If a host request for that session already failed, the seat stays `failed` and its
+action names the --replace handoff. A seat left `starting` is `uncertain` until its adapter is
+restored and rerunning the start for that seat reconciles it. Online seats get one chat title with
+a single [<group>] prefix; a host that cannot rename is reported once, and headless sessions need
+no title.
 
 --replace hands one seat to a new session at the occupant generation you read. Only the seat's
 own session, the colonel or the general may hand it off. The seat, its history and its workspace

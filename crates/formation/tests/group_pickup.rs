@@ -1372,6 +1372,11 @@ fn failed_host_handoff_keeps_verified_occupant_fenced_against_other_joins() {
 
     // An explicit authenticated manual handoff still releases the seat for a replacement join.
     std::fs::remove_file(home.root.bin().join("formation-host-codex")).unwrap();
+    // Until then the refused handoff over the verified occupant is still reported as failed.
+    let absent = home.start_as(None, &["--seat", "orbit-lt"]);
+    let still_failed = pickup(&absent, "orbit-lt");
+    assert_eq!(still_failed["outcome"], "failed", "{still_failed}");
+    assert_eq!(still_failed["reason"], "capacity", "{still_failed}");
     let manual = home.start_as(
         Some(OPENING),
         &["--seat", "orbit-lt", "--replace", "--generation", "1"],
@@ -1714,6 +1719,65 @@ fn a_hand_joined_seat_with_an_unknown_adapter_reply_stays_planned_and_matches_th
             "docs/usage.md must preserve the hand-joined adapter contract: {claim}"
         );
     }
+}
+
+#[test]
+fn a_failed_check_of_a_hand_joined_seat_stays_failed_without_its_adapter() {
+    let home = Home::new();
+    home.open_staffed();
+    home.join("orbit-lt", "hand-joined");
+    let args = ["--seat", "orbit-lt"];
+    let checked = home.start_as(None, &args);
+    assert_eq!(pickup(&checked, "orbit-lt")["outcome"], "failed");
+
+    std::fs::remove_file(home.root.bin().join("formation-host-codex")).unwrap();
+    let report = home.start_as(None, &args);
+    let entry = pickup(&report, "orbit-lt");
+    assert_eq!(entry["outcome"], "failed", "{entry}");
+    assert_eq!(entry["start"], "failed", "{entry}");
+    assert_eq!(entry["reason"], "unverified_session", "{entry}");
+    assert_eq!(report["failed"], 1, "{report}");
+    assert_eq!(report["pending_manual"], 0, "{report}");
+    let action = entry["action"].as_str().unwrap();
+    assert!(!action.contains("no join command needed"), "{action}");
+    for part in [
+        "failed (unverified_session)",
+        "`formation-host-codex` was not found on PATH",
+        "`formation group start g-23 --seat orbit-lt --replace --generation 1`",
+    ] {
+        assert!(action.contains(part), "{action}");
+    }
+
+    // The named handoff completes with no adapter.
+    let handoff = home.start_as(
+        None,
+        &["--seat", "orbit-lt", "--replace", "--generation", "1"],
+    );
+    assert_eq!(pickup(&handoff, "orbit-lt")["outcome"], "manual");
+    let successor = home.ok_as(
+        Some("successor"),
+        &["mail", "join", "orbit-lt", "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(successor["generation"], 2);
+    assert_eq!(successor["replaced_session"], "hand-joined");
+}
+
+#[test]
+fn a_failure_from_before_a_hand_join_does_not_fail_the_joined_session() {
+    let home = Home::new();
+    home.open_staffed();
+    home.steer(
+        "orbit-lt.reply",
+        r#"{"refused":"capacity","message":"full"}"#,
+    );
+    let refused = home.start_as(None, &["--seat", "orbit-lt"]);
+    assert_eq!(pickup(&refused, "orbit-lt")["outcome"], "failed");
+    home.join("orbit-lt", "hand-joined");
+
+    std::fs::remove_file(home.root.bin().join("formation-host-codex")).unwrap();
+    let report = home.start_as(None, &["--seat", "orbit-lt"]);
+    assert_eq!(pickup(&report, "orbit-lt")["outcome"], "joined", "{report}");
 }
 
 #[test]

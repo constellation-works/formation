@@ -557,6 +557,32 @@ impl Run<'_> {
         report
     }
 
+    /// Report a failed host request over the current occupant when no adapter can recheck it,
+    /// with the handoff that needs none.
+    fn failed_without_adapter(
+        &self,
+        seat: &ExpandedSeat,
+        start: &SeatStart,
+        occupant: &GroupSeatState,
+    ) -> SeatPickup {
+        let mut report = self.report(seat, PickupOutcome::Failed, Some(start), Some(occupant));
+        let reason = start
+            .reason
+            .as_deref()
+            .map_or_else(String::new, |reason| format!(" ({reason})"));
+        let rerun = format!("formation group start {} --seat {}", self.id, seat.name);
+        report.action = Some(format!(
+            "the last host request for seat {} failed{reason} and host adapter \
+             `{HOST_PROGRAM_PREFIX}{}` was not found on PATH; hand the seat off with `{rerun} \
+             --replace --generation {}` and run the join command it prints from the replacement \
+             session, or restore the adapter and rerun `{rerun}`",
+            seat.name,
+            provider_name(seat),
+            occupant.generation
+        ));
+        report
+    }
+
     /// Start or reconcile one seat while holding its start lock, so an overlapping run never
     /// launches it a second time.
     fn pick_up(&mut self, seat: &ExpandedSeat) -> Result<SeatPickup, Error> {
@@ -691,10 +717,17 @@ impl Run<'_> {
             }
         } else {
             let Some(program) = self.program(seat) else {
-                let outcome = if bound.is_some() {
-                    PickupOutcome::Joined
-                } else {
-                    PickupOutcome::Manual
+                let outcome = match bound {
+                    // A failure recorded against this occupant stands until an adapter rechecks
+                    // it; one from before the session joined says nothing about the session.
+                    Some(occupant)
+                        if start.state == SeatStartState::Failed
+                            && start.expected_generation == Some(occupant.generation) =>
+                    {
+                        return Ok(self.failed_without_adapter(seat, &start, occupant));
+                    }
+                    Some(_) => PickupOutcome::Joined,
+                    None => PickupOutcome::Manual,
                 };
                 return Ok(self.report(seat, outcome, Some(&start), bound));
             };
