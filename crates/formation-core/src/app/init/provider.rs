@@ -608,7 +608,8 @@ fn claude_disabled_plugins(path: &Path) -> Result<BTreeSet<String>, Error> {
 /// First enabled `formation@…` plugin table in Codex's `config.toml`.
 ///
 /// Parses the file as TOML so equivalent key spellings (`"..."`, `'...'`, inline tables) match
-/// uniformly, while an entry with `enabled = false` does not block `init`.
+/// uniformly. An omitted `enabled` key or `enabled = true` counts as enabled, while
+/// `enabled = false` or an invalid non-boolean `enabled` value does not block `init`.
 fn codex_enabled_plugin(bytes: &[u8]) -> Option<String> {
     let text = std::str::from_utf8(bytes).ok()?;
     let value: toml::Value = toml::from_str(text).ok()?;
@@ -618,8 +619,11 @@ fn codex_enabled_plugin(bytes: &[u8]) -> Option<String> {
             return None;
         }
         let table = entry.as_table()?;
-        let disabled = table.get("enabled").and_then(toml::Value::as_bool) == Some(false);
-        (!disabled).then(|| key.clone())
+        let active = match table.get("enabled") {
+            None => true,
+            Some(flag) => flag.as_bool() == Some(true),
+        };
+        active.then(|| key.clone())
     })
 }
 

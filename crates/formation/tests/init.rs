@@ -2125,6 +2125,27 @@ fn init_parses_codex_toml_plugin_spellings_and_enabled_state() {
             expect_invalid_id: false,
         },
         CodexCase {
+            name: "string true enabled is not boolean true and lets init install Codex",
+            config: "[plugins.\"formation@formation-local\"]\nenabled = \"true\"\n",
+            expect_skipped: false,
+            expect_command: None,
+            expect_invalid_id: false,
+        },
+        CodexCase {
+            name: "string false enabled is not boolean true and lets init install Codex",
+            config: "[plugins.\"formation@formation-local\"]\nenabled = \"false\"\n",
+            expect_skipped: false,
+            expect_command: None,
+            expect_invalid_id: false,
+        },
+        CodexCase {
+            name: "integer enabled is not boolean true and lets init install Codex",
+            config: "[plugins.'formation@formation-local']\nenabled = 1\n",
+            expect_skipped: false,
+            expect_command: None,
+            expect_invalid_id: false,
+        },
+        CodexCase {
             name: "disabled entry beside enabled entry still skips Codex with enabled ID",
             config: "[plugins.\"formation@a-disabled\"]\nenabled = false\n\n\
                      [plugins.'formation@b-enabled']\nenabled = true\n",
