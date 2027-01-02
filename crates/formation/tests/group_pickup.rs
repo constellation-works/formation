@@ -1631,6 +1631,40 @@ fn joined_seat_reconciliation_accepts_its_current_session() {
 }
 
 #[test]
+fn a_hand_joined_seat_with_an_unknown_adapter_reply_stays_planned_and_matches_the_guide() {
+    let home = Home::new();
+    home.open_staffed();
+    home.join("orbit-lt", "joined-orbit-lt");
+    home.steer("orbit-lt.status-reply", r#"{"status":"unknown"}"#);
+
+    let report = home.start_as(None, &["--seat", "orbit-lt"]);
+    let joined = pickup(&report, "orbit-lt");
+    assert_eq!(joined["outcome"], "joined", "{joined}");
+    assert_eq!(joined["start"], "planned", "{joined}");
+    assert_eq!(
+        joined["action"], "already joined (unverified by a host adapter); no join command needed",
+        "{joined}"
+    );
+    let starts = stored_starts(&home.path());
+    let start = stored_start(&starts, "orbit-lt");
+    assert_eq!(start.state, SeatStartState::Planned);
+    assert!(home.requests("start", "orbit-lt").is_empty());
+
+    let usage = include_str!("../../../docs/usage.md");
+    for claim in [
+        "an installed adapter that refuses the status request, does not support it, or returns an unreadable or unrecognized reply leaves the start `planned`.",
+        "`outcome: joined` with the action `already joined (unverified by a host adapter); no join command needed`.",
+        "A definitive no-session reply or a different session ID fails with `reason: unverified_session`",
+        "When an interrupted check has left the seat `starting`, a missing adapter or one that cannot answer instead leaves the outcome `uncertain` and keeps the pending token",
+    ] {
+        assert!(
+            usage.contains(claim),
+            "docs/usage.md must preserve the hand-joined adapter contract: {claim}"
+        );
+    }
+}
+
+#[test]
 fn an_interrupted_check_of_a_hand_joined_seat_never_starts_a_second_session() {
     for recognized in [true, false] {
         let home = Home::new();

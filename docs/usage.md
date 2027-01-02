@@ -342,7 +342,9 @@ One run at a time sends a seat's adapter requests. It holds the advisory lock `s
 
 A seat a session joined by hand is checked with the adapter by its session ID. An unrecognized session, or a different session ID, causes `group start` to return `outcome: failed` (`reason: unverified_session`) and persist a `failed` start, never `online`; the separate staffing view (`group add` / `group apply`) still shows that bound seat as `joined`.
 
-With no adapter to check a hand-joined seat, `group start` returns `outcome: joined` with the action `already joined (unverified by a host adapter); no join command needed`.
+For a hand-joined seat that is not reconciling an interrupted `starting` check, a missing adapter or an installed adapter that refuses the status request, does not support it, or returns an unreadable or unrecognized reply leaves the start `planned`. `group start` returns `outcome: joined` with the action `already joined (unverified by a host adapter); no join command needed`.
+
+A definitive no-session reply or a different session ID fails with `reason: unverified_session`, as above. When an interrupted check has left the seat `starting`, a missing adapter or one that cannot answer instead leaves the outcome `uncertain` and keeps the pending token; with a missing adapter, the action names the reconciliation command (`reason: host_adapter_missing`) rather than `mail join`.
 
 If a run is interrupted during the check, the next `group start` finds the seat `starting`. When the adapter reports no session for the stored token, it checks the joined session ID again and launches nothing, so only `--replace` changes the occupant. A planned (non-`starting`) seat with no adapter, or an adapter that cannot start sessions, stays a pending manual start whose action names its `mail join`.
 
