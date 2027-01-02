@@ -2583,6 +2583,14 @@ fn handoff_command(ctx: &Ctx<'_>, request: CommandHandoffRequest) -> Result<Comm
             req.updated_at = now;
             group.requests().update(&req)?;
             group.messages().ack_request(&holder, &req.id)?;
+            let mut sequence = group.messages().next_receipt()?;
+            let id = runtime::reserve_envelope_id(&group, &actor, &mut sequence, "request")?;
+            let body = format!(
+                "Request {} reassigned. Run `formation request show {}` for details.",
+                req.id, req.id,
+            );
+            let receipt = group.messages().insert(&actor, next, &id, &body, at)?;
+            group.messages().mark_request(receipt, &req.id)?;
         }
         let updated = tx.groups().update(
             &group_id,

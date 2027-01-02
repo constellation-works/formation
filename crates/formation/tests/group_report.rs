@@ -2913,6 +2913,19 @@ fn unit_handoff_aligns_battalion_platoon_replacement_to_battalion_colonel() {
             .any(|msg| msg["body"].as_str().unwrap_or("").contains(&pre_req_id)),
         "{capt_inbox_after}"
     );
+    let colonel_inbox_after = home.ok_as(
+        Some(OPENING),
+        &["mail", "inbox", "--group", "g-23", "--json"],
+        b"",
+    );
+    assert!(
+        colonel_inbox_after["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|msg| msg["body"].as_str().unwrap_or("").contains(&pre_req_id)),
+        "{colonel_inbox_after}"
+    );
     let passed_pre = home.ok_as(
         Some(OPENING),
         &["request", "pass", &pre_req_id, "--group", "g-23", "--json"],
@@ -3092,6 +3105,19 @@ fn unit_handoff_reroutes_cross_company_replacement_open_requests_to_new_captain(
             .iter()
             .any(|msg| msg["body"].as_str().unwrap_or("").contains(&cross_req_id)),
         "{alpha_inbox}"
+    );
+    let beta_inbox = home.ok_as(
+        Some("beta-capt-session"),
+        &["mail", "inbox", "--group", "g-23", "--json"],
+        b"",
+    );
+    assert!(
+        beta_inbox["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|msg| msg["body"].as_str().unwrap_or("").contains(&cross_req_id)),
+        "{beta_inbox}"
     );
     let passed = home.ok_as(
         Some("beta-capt-session"),
