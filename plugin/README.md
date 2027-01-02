@@ -36,17 +36,29 @@ Choose a checkout install route:
   the plugin to write the embedded skill and hooks directly into each detected
   client's user configuration.
 
-If you run `formation init` after installing the plugin, it **skips** provider
-hook installation only when the plugin supplies that provider's skill and hooks
-at user scope. Codex needs a `[plugins."formation@…"]` entry in `$CODEX_HOME/config.toml`
-(default `~/.codex/config.toml`)
-with `enabled` omitted or boolean `true`; Claude Code needs a `formation@…` entry with
-a `"scope": "user"` record in `plugins/installed_plugins.json` that is not
-explicitly disabled in `settings.json`'s `enabledPlugins`. Disabled Codex
-entries, empty Claude entries, and Claude `project` or `local`-only entries
-leave the provider eligible for `init`. For Antigravity, the plugin directory
-counts only while the `init.json` receipt has no Antigravity entry. See the
-[scope and enabled-state rules](../docs/usage.md#plugin-package).
+When `formation init` runs after a plugin install, it skips a provider when it
+detects at least one qualifying plugin entry for that provider. It checks
+registry/configuration state; it does not inspect the plugin payload or verify
+that the client loaded the plugin's hooks and skill. It evaluates entries
+individually, so an ignored or disabled entry does not cancel a qualifying
+sibling:
+
+- **Codex:** A `[plugins."formation@…"]` table in `$CODEX_HOME/config.toml`
+  (default `~/.codex/config.toml`) qualifies when `enabled` is omitted or is
+  boolean `true`. A table with `enabled = false` or a non-boolean value does
+  not qualify; another qualifying table still makes Codex plugin-managed.
+- **Claude Code:** A `formation@…` entry in
+  `plugins/installed_plugins.json` qualifies when its array contains a
+  `"scope": "user"` record and that ID is not explicitly `false` in
+  `settings.json`'s `enabledPlugins`. Explicit `false` disables only that ID.
+  Empty arrays, non-array or malformed entries, and `project`/`local`-only
+  records do not qualify, but another qualifying user-scope ID still makes
+  Claude plugin-managed. In `enabledPlugins`, only boolean `false` disables an
+  ID.
+- **Antigravity:** The plugin directory counts as a marker only while the
+  `init.json` receipt has no Antigravity entry.
+
+See the [scope and enabled-state rules](../docs/usage.md#plugin-package).
 
 When every detected client is plugin-managed, `init` still ensures the Formation
 home exists, creates the example `duty.toml` only when the Formation home has no

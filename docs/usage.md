@@ -839,14 +839,18 @@ Without `--provider`, `init` inspects every client whose directory exists (omitt
 | Outcome | Meaning |
 | --- | --- |
 | Installed | The skill and hooks were written or updated from an earlier `init`. If a hook file was preserved instead of merged or overwritten, `init` leaves it untouched and names the file and recovery command in its next steps |
-| Skipped: plugin-managed | An active user-scope plugin supplies this provider's skill and hooks; see the [detection rules](https://github.com/constellation-works/formation/blob/agent-main/docs/design/setup/2_design.md#4-coexisting-with-the-plugins) |
+| Skipped: plugin-managed | `init` detected at least one qualifying plugin entry for this provider (or Antigravity's plugin-directory marker). This reports registry/configuration state; it does not verify that the client has loaded the plugin's hooks or skill. See the [detection rules](https://github.com/constellation-works/formation/blob/agent-main/docs/design/setup/2_design.md#4-coexisting-with-the-plugins) |
 | Skipped: refused | A provider directory or install target is group/other-writable, `~/.agents` is a symbolic link for Codex, or a file read for plugin detection exceeds 4 MiB; other clients still install, or `init` fails if none can |
 
 A valid Codex or Claude plugin ID gets an uninstall command; an invalid ID names the registry file and prints no command. Antigravity names `agy plugin uninstall formation`.
 
-Codex qualifies when `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`) has a `[plugins."formation@…"]` table whose `enabled` key is omitted or boolean `true`. A false or non-boolean value leaves Codex installable.
+The registry checks evaluate entries independently: `init` skips a provider when at least one entry qualifies, and an entry that does not qualify does not cancel a qualifying sibling.
 
-Claude Code qualifies when `plugins/installed_plugins.json` has a `formation@…` entry with a `"scope": "user"` record and that ID is not explicitly `false` in `settings.json`'s `enabledPlugins`. Empty entries and `project`/`local`-only records leave Claude installable.
+Codex qualifies when `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`) has at least one `[plugins."formation@…"]` table whose `enabled` key is omitted or boolean `true`. Each table is checked separately; `enabled = false` and non-boolean values such as strings or numbers do not qualify. A disabled or invalid table does not prevent another qualifying table from making Codex plugin-managed.
+
+Claude Code qualifies when `plugins/installed_plugins.json` has at least one `formation@…` entry with an array containing a `"scope": "user"` record, and that ID is not explicitly `false` in `settings.json`'s `enabledPlugins`. An explicit `false` disables only that ID; another user-scope ID that is not explicitly disabled still makes Claude plugin-managed. Empty arrays, non-array or malformed entries, and `project`/`local`-only records do not qualify. In `enabledPlugins`, only boolean `false` disables an ID; absent or non-boolean values do not.
+
+These checks do not inspect the plugin payload or ask the client whether it loaded the plugin's hooks and skill. A plugin-managed skip therefore reports the detected registry/configuration state, not successful hook or skill loading.
 
 After it finds a user-scope Claude candidate, `init` reads `settings.json` to check whether that plugin is explicitly disabled. These plugin-detection reads ignore group- or other-write mode bits, so a `0664` registry or settings file can still identify an active plugin.
 
