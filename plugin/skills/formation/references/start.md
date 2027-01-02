@@ -95,7 +95,7 @@ formation mail join <your seat> --group <group>
 - Choose any `--attempt` key and write it on your record. To retry, repeat the same key, plan, title and ID. You get the same group back.
 - `<your seat>` is the seat with rank `colonel` in the table that `group add` prints. It is `0-colonel` unless the plan set another.
 - Join before anything else that changes the group. An unjoined session is refused with `unauthorized_session`.
-- Read what binds you, as every seat does: `duty show <your seat> --assigned` and `rule list --seat <your seat>`.
+- Read what binds you, as every seat does: run the `duties` command printed by `formation roster show --group=<group> -- <your seat>`. The printed command uses `--group=<group>` for a leading-hyphen group and `-- <your seat>` for a leading-hyphen seat; the always-safe equivalent is `formation duty show --assigned --group=<group> -- <your seat>`.
 - Retitle this chat `[<group>] <your seat>: <repos>` and write the group ID on your record.
 - Set each seat's record and crew: `formation roster update <seat> --record <task> --crew <crew> --title "<scope>" --group <group>`.
 

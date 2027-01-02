@@ -17,15 +17,16 @@ Your first message was `formation seat <seat> <group>`.
 
    ```sh
    formation mail join <seat> --group <group>
-   formation roster show <seat> --group <group>
+   formation roster show --group=<group> -- <seat>
    ```
 
    If a host adapter already bound you, the join keeps that binding. `seat_occupied` means another session holds the seat: stop and tell your superior. Never take another name.
 2. Retitle this chat with the `title` that `roster show` prints, using your host's tool: [Claude](provider-claude.md), [Codex](provider-codex.md) or [Antigravity](provider-antigravity.md). It has one `[<group>]` prefix already. If the host cannot rename a chat, say so once.
 3. Read what binds you:
 
+   Run the `duties` command printed by `roster show` to read your assigned duty text. The printed command uses `--group=<group>` for a leading-hyphen group and `-- <seat>` for a leading-hyphen seat; the always-safe equivalent is `formation duty show --assigned --group=<group> -- <seat>`.
+
    ```sh
-   formation duty show <seat> --assigned --group <group>
    formation rule list --seat <seat> --group <group>
    ```
 
