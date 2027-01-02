@@ -100,6 +100,15 @@ pub(super) fn merge(
     let mut preserved = Vec::new();
     for (event, groups) in wanted {
         let before = previous.get(event).map_or(&[][..], Vec::as_slice);
+        let intact = hooks
+            .get(event)
+            .and_then(Value::as_array)
+            .is_some_and(|list| before.iter().all(|group| list.contains(group)));
+        if !recover.contains(event) && !before.is_empty() && !intact {
+            preserved.push(event.clone());
+            owned.insert(event.clone(), before.to_vec());
+            continue;
+        }
         let list = hooks
             .entry(event.clone())
             .or_insert_with(|| Value::Array(Vec::new()))
@@ -111,11 +120,6 @@ pub(super) fn merge(
             if !before.is_empty() {
                 owned.insert(event.clone(), before.to_vec());
             }
-            continue;
-        }
-        if !recover.contains(event) && !before.iter().all(|group| list.contains(group)) {
-            preserved.push(event.clone());
-            owned.insert(event.clone(), before.to_vec());
             continue;
         }
         let at = before

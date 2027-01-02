@@ -10,7 +10,7 @@ use std::path::{Component, Path, PathBuf};
 
 use super::file::{self, FILE_MODE, SCRIPT_MODE};
 use super::hook::{self, Groups};
-use super::receipt::{Owned, Receipt};
+use super::receipt::{Owned, Receipt, SkippedHook};
 use super::uninstall::Command;
 use super::{Item, Payload, ProviderReport, ProviderStatus, Status};
 use crate::composition::ProviderRoots;
@@ -41,7 +41,7 @@ struct HookMergeOutcome {
     item: Item,
     owned: Groups,
     skipped: Option<SkippedHooks>,
-    recovery: Option<Vec<String>>,
+    recovery: Option<SkippedHook>,
 }
 
 /// One provider's verified targets.
@@ -407,15 +407,14 @@ fn reconcile(
             .cloned()
             .unwrap_or_default();
         let prior_skip = previous_key(&previous.skipped_hooks, path, &key)
-            .and_then(|old| previous.skipped_hooks.get(old))
-            .map(Vec::as_slice);
+            .and_then(|old| previous.skipped_hooks.get(old));
         let merged =
             merge_hooks_with_status(root, path, wanted, &before, prior_skip, Command::Confirm)?;
         if !merged.owned.is_empty() {
             after.hooks.insert(key.clone(), merged.owned);
         }
-        if let Some(events) = merged.recovery {
-            after.skipped_hooks.insert(key, events);
+        if let Some(state) = merged.recovery {
+            after.skipped_hooks.insert(key, state);
         }
         if merged.skipped.is_some() {
             skipped_hooks = merged.skipped;
@@ -532,7 +531,7 @@ fn merge_hooks_with_status(
     path: &Path,
     wanted: &Groups,
     before: &Groups,
-    prior_skip: Option<&[String]>,
+    prior_skip: Option<&SkippedHook>,
     command: Command,
 ) -> Result<HookMergeOutcome, Error> {
     let preserved = |detail: &str| Item {
@@ -540,16 +539,19 @@ fn merge_hooks_with_status(
         status: Status::Preserved,
         detail: Some(detail.to_owned()),
     };
-    let skipped = |detail: &str, events: Vec<String>| HookMergeOutcome {
-        item: preserved(detail),
-        owned: before.clone(),
-        skipped: Some(SkippedHooks {
-            path: path.to_path_buf(),
-            reason: detail.to_owned(),
-        }),
-        recovery: (!wanted.is_empty() && command != Command::Preview)
-            .then(|| merge_skipped(prior_skip, events)),
-    };
+    let skipped =
+        |detail: &str, events: Vec<String>, hooks: Option<&serde_json::Map<String, Value>>| {
+            HookMergeOutcome {
+                item: preserved(detail),
+                owned: before.clone(),
+                skipped: Some(SkippedHooks {
+                    path: path.to_path_buf(),
+                    reason: detail.to_owned(),
+                }),
+                recovery: (!wanted.is_empty() && command != Command::Preview)
+                    .then(|| merge_skipped(prior_skip, events, hooks, before)),
+            }
+        };
     let (current, mode) = match scaffold::inspect(path)? {
         Entry::Missing if wanted.is_empty() => {
             return Ok(HookMergeOutcome {
@@ -561,14 +563,14 @@ fn merge_hooks_with_status(
         }
         Entry::Missing => (None, CONFIG_MODE),
         Entry::File { bytes, mode } => (Some(bytes), mode),
-        Entry::Link => return Ok(skipped("a symbolic link", Vec::new())),
-        Entry::Dir | Entry::Other => return Ok(skipped("not a regular file", Vec::new())),
+        Entry::Link => return Ok(skipped("a symbolic link", Vec::new(), None)),
+        Entry::Dir | Entry::Other => return Ok(skipped("not a regular file", Vec::new(), None)),
     };
     let document = match &current {
         None => Value::Object(serde_json::Map::new()),
         Some(bytes) => match serde_json::from_slice(bytes) {
             Ok(value) => value,
-            Err(_) => return Ok(skipped("not valid JSON", Vec::new())),
+            Err(_) => return Ok(skipped("not valid JSON", Vec::new(), None)),
         },
     };
     let original = document.clone();
@@ -579,7 +581,8 @@ fn merge_hooks_with_status(
         Ok(merged) => merged,
         Err(error) => {
             let reason = error.reason();
-            return Ok(skipped(reason, error.recovery_events()));
+            let hooks = original.get("hooks").and_then(Value::as_object);
+            return Ok(skipped(reason, error.recovery_events(), hooks));
         }
     };
     let detail = (!merged.preserved.is_empty()).then(|| {
@@ -622,14 +625,46 @@ fn merge_hooks_with_status(
     })
 }
 
-/// Keep every unresolved skipped event across repeated unmergeable runs until a merge succeeds.
-fn merge_skipped(prior_skip: Option<&[String]>, current_skip: Vec<String>) -> Vec<String> {
+/// Keep every unresolved skipped event and every observed opt-out across repeated unmergeable
+/// runs until a merge succeeds.
+fn merge_skipped(
+    prior_skip: Option<&SkippedHook>,
+    current_events: Vec<String>,
+    hooks: Option<&serde_json::Map<String, Value>>,
+    before: &Groups,
+) -> SkippedHook {
+    let mut opted_out: BTreeSet<String> = prior_skip
+        .into_iter()
+        .flat_map(|prior| prior.opted_out.iter().cloned())
+        .collect();
     let mut events: BTreeSet<String> = prior_skip
         .into_iter()
-        .flat_map(|prior| prior.iter().cloned())
+        .flat_map(|prior| prior.events.iter().cloned())
+        .filter(|event| !opted_out.contains(event))
         .collect();
-    events.extend(current_skip);
-    events.into_iter().collect()
+    for event in current_events {
+        if !opted_out.contains(&event) {
+            events.insert(event);
+        }
+    }
+    if let Some(hooks) = hooks {
+        for (event, groups) in before {
+            if events.contains(event) || opted_out.contains(event) {
+                continue;
+            }
+            let intact = hooks
+                .get(event)
+                .and_then(Value::as_array)
+                .is_some_and(|list| groups.iter().all(|group| list.contains(group)));
+            if !intact {
+                opted_out.insert(event.clone());
+            }
+        }
+    }
+    SkippedHook {
+        events: events.into_iter().collect(),
+        opted_out: opted_out.into_iter().collect(),
+    }
 }
 
 /// Which events may be reinstalled after an earlier `init` preserved an unmergeable hook file.
@@ -637,14 +672,14 @@ fn merge_skipped(prior_skip: Option<&[String]>, current_skip: Vec<String>) -> Ve
 /// Retaining `before` in `init.json` keeps ownership of healthy sibling events and preserves
 /// intentional opt-outs across in-place repairs, while still letting a repaired event or a clean
 /// replacement file without Formation's hook keys (including `{}`, `{"hooks": {}}`, or a document
-/// containing only unrelated user hook events) reinstall every missing hook.
+/// containing only unrelated user hook events) reinstall every non-opted-out hook.
 fn recovery_events(
     document: &Value,
     wanted: &Groups,
     before: &Groups,
-    prior_skip: Option<&[String]>,
+    prior_skip: Option<&SkippedHook>,
 ) -> BTreeSet<String> {
-    let Some(skipped_events) = prior_skip else {
+    let Some(skipped) = prior_skip else {
         return BTreeSet::new();
     };
     if wanted.is_empty() {
@@ -653,11 +688,15 @@ fn recovery_events(
     let hooks = document.get("hooks").and_then(Value::as_object);
     let whole_file_replacement =
         hooks.is_none_or(|map| before.keys().all(|event| !map.contains_key(event)));
-    if whole_file_replacement {
+    let mut recover: BTreeSet<String> = if whole_file_replacement {
         wanted.keys().cloned().collect()
     } else {
-        skipped_events.iter().cloned().collect()
+        skipped.events.iter().cloned().collect()
+    };
+    for event in &skipped.opted_out {
+        recover.remove(event);
     }
+    recover
 }
 
 /// Why a provider's Formation plugin makes `init` skip it, if it does.
