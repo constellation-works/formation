@@ -3,6 +3,7 @@
 
 import importlib.util
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -43,6 +44,16 @@ class CheckSkillSameRepoTests(unittest.TestCase):
             errors, _ = CHECK_SKILL.check_skill(skill, repo_root=root)
             self.assertEqual(errors, [])
 
+    def test_valid_same_repo_autolink_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            skill = make_fixture(
+                root,
+                "See <https://github.com/constellation-works/formation/blob/HEAD/docs/usage.md#closing-a-group>.\n",
+            )
+            errors, _ = CHECK_SKILL.check_skill(skill, repo_root=root)
+            self.assertEqual(errors, [])
+
     def test_broken_same_repo_anchor_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -66,6 +77,49 @@ class CheckSkillSameRepoTests(unittest.TestCase):
             self.assertEqual(len(errors), 1)
             self.assertIn("broken same-repo link", errors[0])
 
+    def test_missing_same_repo_autolink_fails_like_inline_link(self):
+        url = "https://github.com/constellation-works/formation/blob/HEAD/docs/missing.md#x"
+        diagnostics = []
+        for body in (f"See [missing]({url}).\n", f"See <{url}>.\n"):
+            with tempfile.TemporaryDirectory() as tmp:
+                skill = make_fixture(Path(tmp), body)
+                errors, _ = CHECK_SKILL.check_skill(skill, repo_root=Path(tmp))
+                self.assertEqual(len(errors), 1)
+                self.assertIn("broken same-repo link", errors[0])
+                diagnostics.append(errors[0].split(": broken same-repo link:", 1)[0])
+        self.assertEqual(diagnostics[0], diagnostics[1])
+
+    def test_invalid_same_repo_autolink_anchor_fails_like_inline_link(self):
+        url = "https://github.com/constellation-works/formation/blob/agent-main/docs/usage.md#closing-a-version-2-group"
+        diagnostics = []
+        for body in (f"See [usage]({url}).\n", f"See <{url}>.\n"):
+            with tempfile.TemporaryDirectory() as tmp:
+                skill = make_fixture(Path(tmp), body)
+                errors, _ = CHECK_SKILL.check_skill(skill, repo_root=Path(tmp))
+                self.assertEqual(len(errors), 1)
+                self.assertIn("same-repo link has no heading or anchor", errors[0])
+                diagnostics.append(
+                    errors[0].split(": same-repo link has no heading or anchor:", 1)[0]
+                )
+        self.assertEqual(diagnostics[0], diagnostics[1])
+
+    def test_cli_rejects_missing_same_repo_autolink(self):
+        url = "https://github.com/constellation-works/formation/blob/agent-main/docs/__missing_autolink_fixture__.md#x"
+        results = []
+        for body in (f"See [missing]({url}).\n", f"See <{url}>.\n"):
+            with tempfile.TemporaryDirectory() as tmp:
+                skill = make_fixture(Path(tmp), body)
+                result = subprocess.run(
+                    [sys.executable, str(SCRIPTS_DIR / "check-skill.py"), str(skill)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("broken same-repo link", result.stderr)
+                results.append(result.stderr.split(": broken same-repo link:", 1)[0])
+        self.assertEqual(results[0], results[1])
+
     def test_same_repo_path_escape_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -84,6 +138,21 @@ class CheckSkillSameRepoTests(unittest.TestCase):
                 root,
                 "See [external](https://example.invalid/docs/page.md#missing-anchor).\n",
             )
+            errors, _ = CHECK_SKILL.check_skill(skill, repo_root=root)
+            self.assertEqual(errors, [])
+
+    def test_external_and_code_autolinks_are_ignored(self):
+        same_repo_url = "https://github.com/constellation-works/formation/blob/HEAD/docs/missing.md#x"
+        body = (
+            "External <https://example.invalid/docs/missing.md#x>.\n\n"
+            f"Inline code `<{same_repo_url}>`.\n\n"
+            "```markdown\n"
+            f"<{same_repo_url}>\n"
+            "```\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            skill = make_fixture(root, body)
             errors, _ = CHECK_SKILL.check_skill(skill, repo_root=root)
             self.assertEqual(errors, [])
 

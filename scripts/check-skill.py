@@ -21,11 +21,12 @@ BUNDLED_DIRS = ("references", "scripts", "assets")
 
 
 def same_repo_links(text):
-    cleaned = without_code(text)
+    cleaned = _without_inline_code(without_code(text))
     inline = re.findall(r"\]\(\s*(<[^>]+>|[^\s)]+)", cleaned)
     references = re.findall(r"^ {0,3}\[[^\]]+\]:\s*(<[^>]+>|\S+)", cleaned, re.M)
+    autolinks = re.findall(r"<https?://[^<>\s]+>", cleaned)
     seen = set()
-    for link in inline + references:
+    for link in inline + references + autolinks:
         if link in seen:
             continue
         seen.add(link)
@@ -35,6 +36,38 @@ def same_repo_links(text):
                 parsed = urlsplit(bare[len(prefix) :])
                 yield link, unquote(parsed.path), unquote(parsed.fragment)
                 break
+
+
+def _without_inline_code(text):
+    parts = []
+    cursor = 0
+    index = 0
+    while index < len(text):
+        if text[index] != "`":
+            index += 1
+            continue
+
+        start = index
+        while index < len(text) and text[index] == "`":
+            index += 1
+        delimiter = text[start:index]
+        close = text.find(delimiter, index)
+        while close >= 0 and (
+            (close > 0 and text[close - 1] == "`")
+            or (close + len(delimiter) < len(text) and text[close + len(delimiter)] == "`")
+        ):
+            close = text.find(delimiter, close + 1)
+        if close < 0:
+            continue
+
+        end = close + len(delimiter)
+        parts.append(text[cursor:start])
+        parts.append("\n" * text[start:end].count("\n"))
+        cursor = end
+        index = end
+
+    parts.append(text[cursor:])
+    return "".join(parts)
 
 
 def check_same_repo_links(label, text, repo_root, errors):
