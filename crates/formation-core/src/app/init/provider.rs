@@ -516,9 +516,14 @@ fn merge_hooks_with_status(
         detail: Some(detail.to_owned()),
     };
     let skipped = |detail: &str| {
+        let owned = if wanted.is_empty() || command == Command::Preview {
+            before.clone()
+        } else {
+            Groups::new()
+        };
         (
             preserved(detail),
-            before.clone(),
+            owned,
             Some(SkippedHooks {
                 path: path.to_path_buf(),
                 reason: detail.to_owned(),
@@ -542,7 +547,9 @@ fn merge_hooks_with_status(
         },
     };
     let original = document.clone();
-    let merged = match hook::merge(document, wanted, before) {
+    let empty = Groups::new();
+    let previous = if current.is_some() { before } else { &empty };
+    let merged = match hook::merge(document, wanted, previous) {
         Ok(merged) => merged,
         Err(why) => return Ok(skipped(why)),
     };

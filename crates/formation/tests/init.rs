@@ -3252,6 +3252,231 @@ fn init_warns_and_gives_recovery_step_when_hook_merge_is_skipped() {
     }
 }
 
+/// On an already-managed Claude Code or Codex profile (whose `init.json` already records
+/// `Stop` and `UserPromptSubmit`), preserving a broken hook file clears stale hook ownership
+/// so removing the broken entry or replacing it with valid JSON without Formation's hooks
+/// reinstalls Formation's hook groups and restores the normal next step on rerun.
+#[test]
+fn init_recovers_managed_claude_and_codex_hooks_after_broken_file_preservation() {
+    let cases = [
+        ("claude", "malformed_json", "not valid JSON", "replace_key"),
+        (
+            "claude",
+            "root_array",
+            "the hook configuration is not a JSON object",
+            "replace_empty",
+        ),
+        (
+            "claude",
+            "hooks_array",
+            "its \"hooks\" value is not an object",
+            "remove",
+        ),
+        (
+            "claude",
+            "event_object",
+            "a hook event is not an array",
+            "replace_key",
+        ),
+        ("claude", "symlink", "a symbolic link", "remove"),
+        ("claude", "directory", "not a regular file", "remove"),
+        ("codex", "malformed_json", "not valid JSON", "replace_key"),
+        (
+            "codex",
+            "hooks_array",
+            "its \"hooks\" value is not an object",
+            "replace_empty",
+        ),
+        ("codex", "symlink", "a symbolic link", "remove"),
+        ("codex", "directory", "not a regular file", "remove"),
+    ];
+
+    for (broken_provider, kind, expected_reason, recovery) in cases {
+        let root = TempRoot::new("FORMATION").unwrap();
+        let home = root.home();
+        make_dir(&home.join(".claude"), 0o755);
+        make_dir(&home.join(".codex"), 0o755);
+
+        // Seed an already-managed profile with hooks recorded in init.json.
+        let initial = init(&root, &[]);
+        assert_eq!(initial["changed"], true, "{broken_provider}/{kind}");
+        let (hook_rel, broken_label, shipped_rel, normal_needle, healthy_rel) =
+            match broken_provider {
+                "claude" => (
+                    ".claude/settings.json",
+                    "Claude Code",
+                    "hooks/claude.json",
+                    "Claude Code: open a new chat so it loads the Formation hooks",
+                    ".codex/hooks.json",
+                ),
+                "codex" => (
+                    ".codex/hooks.json",
+                    "Codex",
+                    "hooks/codex.json",
+                    "Codex: open a new chat, then review and trust",
+                    ".claude/settings.json",
+                ),
+                _ => unreachable!("{broken_provider}"),
+            };
+        let hook_path = home.join(hook_rel);
+        let healthy_hook = home.join(healthy_rel);
+        let healthy_before = std::fs::read(&healthy_hook).unwrap();
+        let shipped = read_json(&Path::new(PLUGIN).join(shipped_rel));
+        let receipt_before = read_json(&home.join(".formation/init.json"));
+        let physical_hook = physical_path(&hook_path);
+        assert!(
+            receipt_before["providers"][broken_provider]["hooks"]
+                .get(physical_hook.to_str().unwrap())
+                .is_some(),
+            "{broken_provider}/{kind}: initial receipt should record hooks: {receipt_before}"
+        );
+
+        // Corrupt the managed hook file in each unsupported shape.
+        let original_bytes: Option<Vec<u8>> = match kind {
+            "malformed_json" => {
+                let bytes = b"{not json\n".to_vec();
+                std::fs::write(&hook_path, &bytes).unwrap();
+                set_mode(&hook_path, 0o600);
+                Some(bytes)
+            }
+            "root_array" => {
+                let bytes = b"[]\n".to_vec();
+                std::fs::write(&hook_path, &bytes).unwrap();
+                set_mode(&hook_path, 0o600);
+                Some(bytes)
+            }
+            "hooks_array" => {
+                let bytes = b"{\"hooks\":[]}\n".to_vec();
+                std::fs::write(&hook_path, &bytes).unwrap();
+                set_mode(&hook_path, 0o600);
+                Some(bytes)
+            }
+            "event_object" => {
+                let bytes = b"{\"hooks\":{\"Stop\":{}}}\n".to_vec();
+                std::fs::write(&hook_path, &bytes).unwrap();
+                set_mode(&hook_path, 0o600);
+                Some(bytes)
+            }
+            "symlink" => {
+                std::fs::remove_file(&hook_path).unwrap();
+                let target = root.path().join("external-hooks.json");
+                std::fs::write(&target, b"{\"keep\":true}\n").unwrap();
+                set_mode(&target, 0o600);
+                std::os::unix::fs::symlink(&target, &hook_path).unwrap();
+                None
+            }
+            "directory" => {
+                std::fs::remove_file(&hook_path).unwrap();
+                make_dir(&hook_path, 0o700);
+                None
+            }
+            _ => unreachable!("{kind}"),
+        };
+
+        let broken = init(&root, &["--provider", broken_provider]);
+        let broken_next: Vec<&str> = broken["next"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|line| line.as_str().unwrap())
+            .collect();
+        let broken_step = broken_next
+            .iter()
+            .find(|line| line.starts_with(&format!("{broken_label}:")))
+            .unwrap_or_else(|| panic!("{broken_provider}/{kind}: missing step in {broken_next:?}"));
+        assert!(
+            broken_step.contains("hooks were not installed")
+                && broken_step.contains(&format!("<home>/{hook_rel}"))
+                && broken_step.contains(expected_reason)
+                && broken_step.contains(&format!("formation init --provider {broken_provider}")),
+            "{broken_provider}/{kind}: {broken_step}"
+        );
+        match (&original_bytes, kind) {
+            (Some(bytes), _) => {
+                assert_eq!(&std::fs::read(&hook_path).unwrap(), bytes);
+            }
+            (None, "symlink") => {
+                assert!(
+                    std::fs::symlink_metadata(&hook_path)
+                        .unwrap()
+                        .file_type()
+                        .is_symlink()
+                );
+            }
+            (None, "directory") => {
+                assert!(hook_path.is_dir());
+            }
+            _ => unreachable!(),
+        }
+
+        // Follow the recovery instruction by removing or replacing the broken entry.
+        if kind == "directory" {
+            std::fs::remove_dir(&hook_path).unwrap();
+        } else {
+            std::fs::remove_file(&hook_path).unwrap();
+        }
+        match recovery {
+            "remove" => {}
+            "replace_empty" => {
+                std::fs::write(&hook_path, b"{}\n").unwrap();
+                set_mode(&hook_path, 0o600);
+            }
+            "replace_key" => {
+                std::fs::write(&hook_path, b"{\"repaired\":true}\n").unwrap();
+                set_mode(&hook_path, 0o600);
+            }
+            _ => unreachable!("{recovery}"),
+        }
+
+        let recovered = init(&root, &["--provider", broken_provider]);
+        let recovered_next: Vec<&str> = recovered["next"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|line| line.as_str().unwrap())
+            .collect();
+        assert!(
+            !recovered_next
+                .iter()
+                .any(|line| line.contains("hooks were not installed")),
+            "{broken_provider}/{kind}: still warning after repair: {recovered_next:?}"
+        );
+        assert!(
+            recovered_next
+                .iter()
+                .any(|line| line.contains(normal_needle)),
+            "{broken_provider}/{kind}: missing normal next step: {recovered_next:?}"
+        );
+        let merged = read_json(&hook_path);
+        if recovery == "replace_key" {
+            assert_eq!(merged["repaired"], true, "{broken_provider}/{kind}");
+        }
+        for event in ["Stop", "UserPromptSubmit"] {
+            assert_eq!(
+                merged["hooks"][event], shipped["hooks"][event],
+                "{broken_provider}/{kind}/{recovery}: missing {event} hooks in {merged}"
+            );
+        }
+        let receipt_after = read_json(&home.join(".formation/init.json"));
+        assert_eq!(
+            receipt_after["providers"][broken_provider]["hooks"][physical_hook.to_str().unwrap()],
+            shipped["hooks"],
+            "{broken_provider}/{kind}/{recovery}: receipt should re-record owned hooks"
+        );
+        assert_eq!(
+            std::fs::read(&healthy_hook).unwrap(),
+            healthy_before,
+            "{broken_provider}/{kind}: healthy sibling changed"
+        );
+
+        let idempotent = init(&root, &["--provider", broken_provider]);
+        assert_eq!(
+            idempotent["changed"], false,
+            "{broken_provider}/{kind}/{recovery}: rerun after recovery should be unchanged: {idempotent}"
+        );
+    }
+}
+
 /// When an already-managed Antigravity profile preserves `hooks.json` (edited or malformed
 /// regular file, symlink, or directory), `init` keeps the existing entry, names the file,
 /// reason and `--provider antigravity` rerun command in JSON and human output, leaves healthy
