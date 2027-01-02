@@ -2034,7 +2034,8 @@ fn roster_show_duty_hint_runs_for_leading_hyphen_ids() {
 fn opening_and_first_turn_examples_run_for_leading_hyphen_ids() {
     const START: &str = include_str!("../../../plugin/skills/formation/references/start.md");
     const SEAT: &str = include_str!("../../../plugin/skills/formation/references/seat.md");
-    const RULE: &str = "Keep evidence with the work.";
+    // Differs from the duty text, which the opening colonel reads before the load.
+    const RULE: &str = "Record why before restarting a drain.";
     let home = Home::new();
     let plan = edited_plan(|plan| {
         plan["group"] = json!("-shift");
@@ -2093,15 +2094,31 @@ fn opening_and_first_turn_examples_run_for_leading_hyphen_ids() {
     let seat_rules = examples(SEAT, "formation rule list ", "-reviewer");
     assert_eq!(opening_rules.len(), 2);
     assert_eq!(seat_rules.len(), 1);
-    for command in opening_rules.iter().chain(&seat_rules) {
-        run(None, command, b"");
-    }
+    run(Some("sess-reviewer"), &seat_rules[0], b"");
+
+    // The opening colonel reads from its joined session (STD-04 §R1). Before the load, that
+    // is `roster show`, the duties command it prints, then the first rule list, which prints
+    // nothing on stdout while no rule binds the seat.
+    let colonel = |command: &str| run(Some("sess-colonel"), command, b"");
+    let shows = examples(START, "formation roster show ", "-colonel");
+    assert_eq!(shows.len(), 1);
+    let shown = colonel(&shows[0]);
+    let duties = shown
+        .lines()
+        .find_map(|line| line.strip_prefix("duties:"))
+        .and_then(|rest| rest.split('`').nth(1))
+        .unwrap();
+    let read = colonel(duties);
+    let listed = colonel(&opening_rules[0]);
+    let before = format!("{shown}{read}{listed}");
+    assert!(before.contains("-shift -colonel (colonel)"), "{before}");
+    assert!(!before.contains(RULE), "{before}");
 
     let catalog = json!({
         "version": 2,
         "subjects": [{"name": "drain", "covers": "Starting and restarting drains"}],
         "rules": [{
-            "id": "sgt-keep-evidence", "to": ["sergeant"], "about": ["drain"],
+            "id": "drain-reason", "to": ["colonel", "sergeant"], "about": ["drain"],
             "rule": RULE, "source": "chat 2026-12-07"
         }]
     });
@@ -2113,10 +2130,9 @@ fn opening_and_first_turn_examples_run_for_leading_hyphen_ids() {
         command,
         &serde_json::to_vec(&catalog).unwrap(),
     );
+    let after = colonel(&opening_rules[1]);
+    assert!(after.contains(RULE), "{after}");
     assert!(run(Some("sess-reviewer"), &seat_rules[0], b"").contains(RULE));
-    for command in &opening_rules {
-        run(Some("sess-colonel"), command, b"");
-    }
 
     let detail = home.ok(
         Some("sess-reviewer"),
