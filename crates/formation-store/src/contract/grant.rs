@@ -66,7 +66,7 @@ impl GrantTargetKind {
 pub enum GrantLifetime {
     /// Ends with the room.
     Day,
-    /// Loaded from the operator's standing grants file.
+    /// Loaded from the operator's house grants file.
     Standing,
 }
 
