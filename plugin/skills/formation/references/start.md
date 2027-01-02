@@ -89,7 +89,7 @@ Where Scribe is configured, open its group first with the general's typed line. 
 ```sh
 scribe group open --kind formation --project "$project" --title "$title" --quote "$typed_line"
 formation group add --attempt <key> --scribe-id <id> --title "<repos>" < plan.json
-formation mail join <your seat> --group <group>
+formation mail join --group=<group> -- <your seat>
 ```
 
 - Choose any `--attempt` key and write it on your record. To retry, repeat the same key, plan, title and ID. You get the same group back.
@@ -102,7 +102,7 @@ formation mail join <your seat> --group <group>
 ## 6. Load authority and rules
 
 ```sh
-formation house load --group <group> < <house catalog>
+formation house load --group=<group> < <house catalog>
 formation rule list --seat=<your seat> --group=<group>
 formation grant add --to <seat> --class <class> --workspace <repo> --limit "<limit>" --source "<chat and time>" --group <group>
 formation grant list --group <group>

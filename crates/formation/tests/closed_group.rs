@@ -360,7 +360,7 @@ fn assert_reads_and_refusals(home: &Home) {
             line(
                 "rules",
                 "group",
-                "`formation rule list --seat demo-capt` (0 rules)"
+                "`formation rule list --seat=demo-capt` (0 rules)"
             ),
             line("handoff", "filed", "see\u{202e} log"),
         ]
