@@ -994,3 +994,77 @@ fn house_commands_accept_a_catalog_at_the_stdin_limit() {
         assert!(out.status.success(), "{args:?}: {out:?}");
     }
 }
+
+#[test]
+fn house_load_renders_human_summary_and_preserves_json_and_piped_modes() {
+    let (root, group) = setup_group();
+    let args = load_args(&group);
+    let first_bytes = serde_json::to_vec(&file()).unwrap();
+
+    // Human mode renders a concise summary instead of raw JSON.
+    let human = run_with_format(&root, &args, &first_bytes, "human");
+    assert!(human.status.success(), "{human:?}");
+    let text = String::from_utf8(human.stdout).unwrap();
+    assert!(
+        text.contains("house catalog version 1 loaded: 0 classes, 0 subjects, 2 grants, 0 rules"),
+        "{text}"
+    );
+    assert!(text.contains("notified: 0-colonel, site-lt"), "{text}");
+    assert!(!text.trim_start().starts_with('{'), "{text}");
+
+    // Idempotent rerun reports unchanged in human mode.
+    let unchanged = run_with_format(&root, &args, &first_bytes, "human");
+    assert!(unchanged.status.success(), "{unchanged:?}");
+    let unchanged_text = String::from_utf8(unchanged.stdout).unwrap();
+    assert!(
+        unchanged_text.contains(
+            "house catalog version 1 unchanged: 0 classes, 0 subjects, 2 grants, 0 rules"
+        ),
+        "{unchanged_text}"
+    );
+    assert!(!unchanged_text.contains("notified:"), "{unchanged_text}");
+
+    // Explicit `--json` overrides `FORMATION_FORMAT=human`.
+    let mut json_args = load_args(&group);
+    json_args.push("--json");
+    let explicit = run_with_format(&root, &json_args, &first_bytes, "human");
+    assert!(explicit.status.success(), "{explicit:?}");
+    let explicit_doc: Value = serde_json::from_slice(&explicit.stdout).unwrap();
+    assert_eq!(explicit_doc["loaded"], true);
+    assert_eq!(explicit_doc["unchanged"], true);
+
+    // Replacing with a v2 catalog naming an unstaffed workspace reports replaced + unstaffed
+    // workspace names in human mode, while piped stdout without `--json` preserves JSON.
+    let v2 = json!({
+        "version": 2,
+        "subjects": [{"name": "land", "covers": "Landing changes"}],
+        "rules": [
+            {
+                "id": "r-ghost",
+                "to": ["lieutenant"],
+                "workspace": ["ghost-ws"],
+                "about": ["land"],
+                "rule": "Keep changes small.",
+                "source": "house test"
+            }
+        ]
+    });
+    let v2_bytes = serde_json::to_vec(&v2).unwrap();
+    let replaced_human = run_with_format(&root, &args, &v2_bytes, "human");
+    assert!(replaced_human.status.success(), "{replaced_human:?}");
+    let replaced_text = String::from_utf8(replaced_human.stdout).unwrap();
+    assert!(
+        replaced_text.contains("replaced 2 grants, 0 rules"),
+        "{replaced_text}"
+    );
+    assert!(
+        replaced_text.contains("unstaffed workspaces: ghost-ws"),
+        "{replaced_text}"
+    );
+
+    let piped = run(&root, &args, Some(&v2_bytes));
+    assert!(piped.status.success(), "{piped:?}");
+    let piped_doc: Value = serde_json::from_slice(&piped.stdout).unwrap();
+    assert_eq!(piped_doc["loaded"], true);
+    assert_eq!(piped_doc["unchanged"], true);
+}

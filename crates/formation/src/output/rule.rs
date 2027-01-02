@@ -33,8 +33,9 @@ pub(crate) fn house_check(checked: &CheckedHouse, mode: Mode) -> ExitCode {
     ))
 }
 
-/// Render `formation house load` JSON output and any seat-list size warnings.
-pub(crate) fn house_load(loaded: &Loaded) -> ExitCode {
+/// Render `formation house load` output (human summary on a terminal or `FORMATION_FORMAT=human`,
+/// JSON with `--json`, `FORMATION_FORMAT=json`, or piped stdout) and any seat-list size warnings.
+pub(crate) fn house_load(loaded: &Loaded, mode: Mode) -> ExitCode {
     if !loaded.warnings.is_empty() {
         let mut err = io::stderr().lock();
         for warning in &loaded.warnings {
@@ -47,6 +48,9 @@ pub(crate) fn house_load(loaded: &Loaded) -> ExitCode {
                 warning.bytes
             );
         }
+    }
+    if mode == Mode::Human {
+        return super::common::stdout_result(write_loaded(&mut io::stdout().lock(), loaded));
     }
     super::common::json::write_json(&loaded_payload(loaded))
 }
@@ -229,6 +233,38 @@ fn format_room_line(rule: &RuleView) -> String {
         Some((id, rest)) => format!("{id}  to: {to}  {rest}"),
         None => base,
     }
+}
+
+fn write_loaded(out: &mut impl Write, loaded: &Loaded) -> io::Result<()> {
+    let state = if loaded.unchanged {
+        "unchanged"
+    } else {
+        "loaded"
+    };
+    writeln!(
+        out,
+        "house catalog version {} {state}: {} classes, {} subjects, {} grants, {} rules",
+        loaded.version, loaded.classes, loaded.subjects, loaded.grants, loaded.rules
+    )?;
+    if !loaded.unchanged && (loaded.replaced > 0 || loaded.rules_replaced > 0) {
+        writeln!(
+            out,
+            "replaced {} grants, {} rules",
+            loaded.replaced, loaded.rules_replaced
+        )?;
+    }
+    if !loaded.notified.is_empty() {
+        writeln!(out, "notified: {}", loaded.notified.join(", "))?;
+    }
+    if !loaded.unstaffed_workspaces.is_empty() {
+        let escaped: Vec<String> = loaded
+            .unstaffed_workspaces
+            .iter()
+            .map(|workspace| display_line(workspace).into_owned())
+            .collect();
+        writeln!(out, "unstaffed workspaces: {}", escaped.join(", "))?;
+    }
+    Ok(())
 }
 
 fn write_detail(out: &mut impl Write, rule: &RuleView) -> io::Result<()> {

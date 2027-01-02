@@ -115,7 +115,7 @@ impl Field {
 
 pub(crate) fn write(out: &Outcome, mode: Mode) -> ExitCode {
     if let Outcome::Loaded(loaded) = out {
-        return super::rule::house_load(loaded);
+        return super::rule::house_load(loaded, mode);
     }
     if let Outcome::History(rows) = out {
         if rows.is_empty() {

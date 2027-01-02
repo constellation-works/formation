@@ -117,6 +117,19 @@ pub(in crate::app) fn start_view(
     (label, action)
 }
 
+/// English indefinite article (`a` or `an`) for a provider or noun phrase.
+pub(in crate::app) fn indefinite_article(word: &str) -> &'static str {
+    if word
+        .as_bytes()
+        .first()
+        .is_some_and(|byte| matches!(byte.to_ascii_lowercase(), b'a' | b'e' | b'i' | b'o' | b'u'))
+    {
+        "an"
+    } else {
+        "a"
+    }
+}
+
 /// How a seat that has no session yet is told to join.
 pub(in crate::app) fn start_action(
     group: &GroupId,
@@ -127,8 +140,10 @@ pub(in crate::app) fn start_action(
     let opener = if rank == Rank::Colonel {
         "from the opening chat".to_owned()
     } else {
-        let host =
-            provider.map_or_else(|| "an agent".to_owned(), |provider| format!("a {provider}"));
+        let host = provider.map_or_else(
+            || "an agent".to_owned(),
+            |provider| format!("{} {provider}", indefinite_article(provider)),
+        );
         format!("in {host} session")
     };
     format!("join {opener}: formation mail join {seat} --group {group}")

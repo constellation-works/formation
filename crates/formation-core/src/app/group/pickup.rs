@@ -28,7 +28,7 @@ use std::time::Duration;
 use super::staffing;
 use crate::app::platoon::plan::ExpandedSeat;
 use crate::app::roster::seat;
-use crate::app::roster::start::{Checked, start_action, start_holds_seat};
+use crate::app::roster::start::{Checked, indefinite_article, start_action, start_holds_seat};
 use crate::app::roster::{AssignableKind, Failure, check_assignable};
 use crate::composition;
 use crate::runtime::{Ctx, holds_session};
@@ -463,9 +463,17 @@ impl Run<'_> {
             model: seat.model.clone(),
             effort: seat.effort.clone(),
             outcome,
-            start: start.map_or("planned", |start| start.state.as_str()),
+            start: if outcome == PickupOutcome::Joined {
+                "joined"
+            } else {
+                start.map_or("planned", |start| start.state.as_str())
+            },
             action: if online {
                 None
+            } else if outcome == PickupOutcome::Joined {
+                Some(String::from(
+                    "already joined (unverified by a host adapter); no join command needed",
+                ))
             } else {
                 Some(start.map_or_else(
                     || start_action(self.id, &seat.name, seat.rank, seat.provider.as_deref()),
@@ -1674,11 +1682,12 @@ fn verify(id: &GroupId, seat: &ExpandedSeat, identity: &Identity) -> Result<Sess
     })?;
     let planned = provider_name(seat);
     if identity.provider.as_deref() != Some(planned) {
+        let article = indefinite_article(planned);
         return Err(Rejection {
             reason: "provider_mismatch".to_owned(),
             action: format!(
-                "seat {} needs a {planned} session but the host reported {}; Formation never \
-                 substitutes a provider; {retry} on a {planned} host",
+                "seat {} needs {article} {planned} session but the host reported {}; Formation \
+                 never substitutes a provider; {retry} on {article} {planned} host",
                 seat.name,
                 identity.provider.as_deref().unwrap_or("no provider")
             ),
