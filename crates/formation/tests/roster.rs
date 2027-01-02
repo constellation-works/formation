@@ -2029,3 +2029,100 @@ fn roster_show_duty_hint_runs_for_leading_hyphen_ids() {
         );
     }
 }
+
+#[test]
+fn opening_rule_list_examples_run_for_leading_hyphen_ids() {
+    // The opening colonel's two rule-list examples in start.md, run as written (STD-04 §R14):
+    // the read before the house load, then the refresh after it.
+    const START: &str = include_str!("../../../plugin/skills/formation/references/start.md");
+    const RULE: &str = "Keep evidence with the work.";
+    let home = Home::new();
+    let plan = edited_plan(|plan| {
+        plan["group"] = json!("-shift");
+    });
+    let _ = home.ok(
+        None,
+        &["group", "add", "--attempt", "att-rule", "--json"],
+        &plan,
+    );
+    let _ = home.ok(
+        None,
+        &[
+            "roster",
+            "add",
+            "--rank",
+            "sergeant",
+            "--reports-to",
+            "orbit-lt",
+            "--group=-shift",
+            "--json",
+            "--",
+            "-reviewer",
+        ],
+        b"",
+    );
+
+    let _ = home.ok(
+        Some("sess-colonel"),
+        &["mail", "join", "0-colonel", "--group=-shift", "--json"],
+        b"",
+    );
+
+    let examples: Vec<String> = START
+        .lines()
+        .filter_map(|line| {
+            let rest = &line[line.find("formation rule list ")?..];
+            Some(rest[..rest.find('`').unwrap_or(rest.len())].trim_end())
+        })
+        .map(|example| {
+            example
+                .replace("<your seat>", "-reviewer")
+                .replace("<group>", "-shift")
+        })
+        .collect();
+    assert_eq!(
+        examples.len(),
+        2,
+        "start.md rule-list examples: {examples:?}"
+    );
+
+    let read_rules = |marker: &str| {
+        for command in &examples {
+            let tokens: Vec<&str> = command.split_ascii_whitespace().collect();
+            assert_eq!(tokens.first().copied(), Some("formation"), "{command}");
+            let out = home.run(None, &tokens[1..], b"");
+            assert!(out.status.success(), "`{command}` failed: {out:?}");
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert!(
+                text.contains(marker),
+                "`{command}` missing {marker:?}: {text}"
+            );
+        }
+    };
+
+    read_rules("-reviewer");
+
+    let catalog = json!({
+        "version": 2,
+        "subjects": [{"name": "drain", "covers": "Starting and restarting drains"}],
+        "rules": [{
+            "id": "sgt-keep-evidence",
+            "to": ["sergeant"],
+            "about": ["drain"],
+            "rule": RULE,
+            "source": "chat 2026-12-07"
+        }]
+    });
+    let load = home.run(
+        None,
+        &["house", "load", "--group=-shift", "--as", "0-colonel"],
+        &serde_json::to_vec(&catalog).unwrap(),
+    );
+    assert!(load.status.success(), "{load:?}");
+
+    read_rules(RULE);
+}
