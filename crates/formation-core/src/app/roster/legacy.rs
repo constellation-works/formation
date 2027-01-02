@@ -177,11 +177,7 @@ impl Room {
                 },
             );
         }
-        for live in snapshot::live_seats(
-            self.snapshot.seats().mailboxes()?,
-            self.status == GroupStatus::Closed,
-            now,
-        ) {
+        for live in snapshot::live_seats(self.snapshot.seats().mailboxes()?, self.status, now) {
             let name = live.name.clone();
             let seat = seats.entry(name.clone()).or_insert(Seat {
                 name,

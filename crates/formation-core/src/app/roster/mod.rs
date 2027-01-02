@@ -262,8 +262,11 @@ pub(in crate::app) fn view_snapshot(
     let stamp = snapshot.roster().application()?;
     let closure = snapshot.closure()?;
     let status = Status::from_closed(closure.is_some());
-    let mut live =
-        snapshot::live_seats(snapshot.seats().mailboxes()?, status == Status::Closed, now);
+    let lifecycle = match status {
+        Status::Active => GroupStatus::Active,
+        Status::Closed => GroupStatus::Closed,
+    };
+    let mut live = snapshot::live_seats(snapshot.seats().mailboxes()?, lifecycle, now);
     let roster_applied = !roster.is_empty() || stamp.is_some();
     let seats = roster
         .into_iter()
