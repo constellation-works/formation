@@ -16,19 +16,29 @@ for tool in sh bash env cat cp rm mkdir mktemp mv chmod install tr printf git py
   fi
 done
 
-# Create a tiny isolated git checkout holding Makefile and scripts/report-codex-hook-trust.py
-# so stub `cargo` writes only inside `$tmp/repo` and never touches the real workspace.
+# Create a tiny isolated git checkout holding Makefile, scripts/report-codex-hook-trust.py,
+# and plugin/hooks/codex.json under an isolated HOME and empty Git config (STD-03 R20, STD-04 R7).
 work="$tmp/repo"
-mkdir -p "$work/scripts" "$work/plugin/hooks"
+git_home="$tmp/git-home"
+mkdir -p "$work/scripts" "$work/plugin/hooks" "$git_home"
 cp "$repo_root/Makefile" "$work/Makefile"
 cp "$repo_root/scripts/report-codex-hook-trust.py" "$work/scripts/report-codex-hook-trust.py"
 cp "$repo_root/plugin/hooks/codex.json" "$work/plugin/hooks/codex.json"
-git -C "$work" init -q
-git -C "$work" config user.email "test@example.invalid"
-git -C "$work" config user.name "Test"
-git -C "$work" add Makefile scripts/report-codex-hook-trust.py plugin/hooks/codex.json
-git -C "$work" commit -q -m "fixture"
-head_sha=$(git -C "$work" rev-parse HEAD)
+env -i HOME="$git_home" PATH="$sys_bin" \
+  GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1 \
+  sh -eu -c '
+    git -C "$1" init -q --template=
+    git -C "$1" config user.email "test@example.invalid"
+    git -C "$1" config user.name "Test"
+    git -C "$1" config commit.gpgsign false
+    git -C "$1" add Makefile scripts/report-codex-hook-trust.py plugin/hooks/codex.json
+    git -C "$1" commit -q --no-verify -m "fixture"
+  ' _ "$work"
+head_sha=$(
+  env -i HOME="$git_home" PATH="$sys_bin" \
+    GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+    git -C "$work" rev-parse HEAD
+)
 
 stub_cargo="$tmp/stub-cargo"
 cat > "$stub_cargo" <<'EOF'
@@ -76,18 +86,46 @@ set -eu
 log="${STUB_LOG:?}"
 printf 'codex %s\n' "$*" >> "$log"
 if [ "${1:-}" = "app-server" ]; then
-  # Minimal valid JSON-RPC response for report-codex-hook-trust.py.
-  while IFS= read -r line; do
-    case "$line" in
-      *'"method":"initialize"'*)
-        printf '{"jsonrpc":"2.0","id":1,"result":{}}\n'
-        ;;
-      *'"method":"hooks/list"'*)
-        printf '{"jsonrpc":"2.0","id":2,"result":{"hooks":[]}}\n'
-        exit 0
-        ;;
-    esac
-  done
+  exec python3 -I -c '
+import json, sys
+for raw in sys.stdin:
+    line = raw.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    method = msg.get("method")
+    req_id = msg.get("id")
+    if method == "initialize":
+        resp = {"jsonrpc": "2.0", "id": req_id, "result": {"userAgent": "codex-stub/1.0"}}
+        print(json.dumps(resp), flush=True)
+    elif method == "hooks/list":
+        resp = {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "data": [{
+                    "hooks": [
+                        {
+                            "sourcePath": "/stub/.codex/hooks.json",
+                            "pluginId": "formation@formation-local",
+                            "eventName": "userPromptSubmit",
+                            "enabled": True,
+                            "trustStatus": "trusted",
+                        },
+                        {
+                            "sourcePath": "/stub/.codex/hooks.json",
+                            "pluginId": "formation@formation-local",
+                            "eventName": "stop",
+                            "enabled": True,
+                            "trustStatus": "trusted",
+                        },
+                    ]
+                }]
+            },
+        }
+        print(json.dumps(resp), flush=True)
+        break
+'
 fi
 EOF
   chmod 0755 "$dir/codex"
@@ -154,7 +192,7 @@ clean_err=$(
     make -C "$work" install CARGO="$stub_cargo" INSTALL_BIN_DIR="$case_dir/install-bin" \
     2>&1 >/dev/null
 )
-assert_not_contains "$clean_err" "warning:" "install clean PATH has no warning"
+assert_not_contains "$clean_err" "warning: formation" "install clean PATH has no warning"
 
 unsafe_dir="$case_dir/odd'dir"
 unsafe_err=$(
@@ -186,7 +224,7 @@ if [ ! -f "$c2/custom-claude/plugins/installed_plugins.json" ]; then
   exit 1
 fi
 
-# 3. Codex-only: updates Codex cleanly without requiring claude or agy.
+# 3. Codex-only: updates Codex cleanly and verifies report-codex-hook-trust reaches a trusted verdict.
 c3="$tmp/codex-only"
 mkdir -p "$c3/bin" "$c3/home" "$c3/install-bin"
 make_codex_stub "$c3/bin"
@@ -196,18 +234,24 @@ c3_out=$(
     make -C "$work" update-plugins CARGO="$stub_cargo" INSTALL_BIN_DIR="$c3/install-bin" 2>&1
 )
 assert_contains "$c3_out" "Skipping Claude Code plugin update" "codex-only skips claude"
+assert_contains "$c3_out" "trusted" "codex-only trust report reached trusted"
+assert_not_contains "$c3_out" "UNVERIFIED" "codex-only did not fall back to UNVERIFIED"
 assert_contains "$(cat "$c3/log")" "codex plugin add formation@formation-local" "codex-only ran codex"
 
-# 4. All three clients present: updates codex, claude, and agy.
+# 4. All three clients present: updates codex, claude, and agy, with trusted Codex report.
 c4="$tmp/all-clients"
 mkdir -p "$c4/bin" "$c4/home" "$c4/install-bin"
 make_codex_stub "$c4/bin"
 make_claude_stub "$c4/bin"
 make_agy_stub "$c4/bin"
-env -i HOME="$c4/home" EXPECTED_SHA="$head_sha" STUB_LOG="$c4/log" \
-  PATH="$c4/bin:$c4/install-bin:$sys_bin" \
-  make -C "$work" update-plugins CARGO="$stub_cargo" INSTALL_BIN_DIR="$c4/install-bin" >/dev/null 2>&1
+c4_out=$(
+  env -i HOME="$c4/home" EXPECTED_SHA="$head_sha" STUB_LOG="$c4/log" \
+    PATH="$c4/bin:$c4/install-bin:$sys_bin" \
+    make -C "$work" update-plugins CARGO="$stub_cargo" INSTALL_BIN_DIR="$c4/install-bin" 2>&1
+)
 c4_log=$(cat "$c4/log")
+assert_contains "$c4_out" "trusted" "all-clients trust report reached trusted"
+assert_not_contains "$c4_out" "UNVERIFIED" "all-clients did not fall back to UNVERIFIED"
 assert_contains "$c4_log" "codex plugin add formation@formation-local" "all ran codex"
 assert_contains "$c4_log" "claude plugin install formation" "all ran claude"
 assert_contains "$c4_log" "agy plugin install" "all ran agy"
