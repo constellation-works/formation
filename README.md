@@ -62,7 +62,7 @@ cd formation
 make install && formation init
 ```
 
-`make update-plugins` installs the CLI and plugins for Codex and Claude Code together. Both must be on `PATH`; Antigravity's `agy` is optional. Rerun it after pulling.
+`make update-plugins` installs the CLI and refreshes plugins for each supported client CLI found on `PATH` (`codex`, `claude`, `agy`), honoring `CLAUDE_CONFIG_DIR` and failing only when none is installed. Rerun it after pulling.
 </details>
 
 <details>
