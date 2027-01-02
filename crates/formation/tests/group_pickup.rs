@@ -31,6 +31,58 @@ fn pickup<'a>(report: &'a Value, seat: &str) -> &'a Value {
 }
 
 #[test]
+fn manual_pickup_commands_join_hyphenated_identifiers() {
+    for (group_id, unit, seat) in [
+        ("-shift", "orbit", "orbit-lt"),
+        ("g-23", "-orbit", "-orbit-lt"),
+        ("-shift", "-orbit", "-orbit-lt"),
+    ] {
+        let home = Home::new();
+        let plan = edited(|plan| plan["units"][1]["id"] = json!(unit));
+        let id = format!("--scribe-id={group_id}");
+        home.ok(
+            &["group", "add", "--attempt", "opening-1", &id, "--json"],
+            &plan,
+        );
+        let group = format!("--group={group_id}");
+        home.ok_as(
+            Some(OPENING),
+            &["mail", "join", &group, "--json", "--", "0-colonel"],
+            b"",
+        );
+        let seat_arg = format!("--seat={seat}");
+        for (session, replacement) in [("manual-first", false), ("manual-next", true)] {
+            let mut args = vec!["group", "start", &seat_arg, "--json"];
+            if replacement {
+                args.extend(["--replace", "--generation", "1"]);
+            }
+            args.extend(["--", group_id]);
+            let report = home.ok_as(Some(OPENING), &args, b"");
+            let entry = pickup(&report, seat);
+            assert_eq!(entry["outcome"], "manual", "{entry}");
+            let action = entry["action"].as_str().unwrap();
+            let command = action.split_once(": ").unwrap().1;
+            let mut words = command.split_whitespace();
+            assert_eq!(words.next(), Some("formation"));
+            let args: Vec<_> = words.collect();
+            let output = home.run_as(Some(session), &args, b"");
+            assert!(output.status.success(), "{command}: {output:?}");
+            let store = HomeStore::open(&home.path()).unwrap();
+            let snapshot = store.read().unwrap();
+            let stored_group = snapshot
+                .group(&GroupId::try_new(group_id).unwrap())
+                .unwrap();
+            let joined = stored_group.seats().get(seat).unwrap().unwrap();
+            assert_eq!(
+                joined.session_id,
+                Some(SessionId::try_new(session).unwrap())
+            );
+            assert_eq!(joined.generation, if replacement { 2 } else { 1 });
+        }
+    }
+}
+
+#[test]
 fn an_interrupted_launch_retries_only_the_missing_start_across_eight_agent_seats() {
     let home = Home::new();
     home.open_staffed();
