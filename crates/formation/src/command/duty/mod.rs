@@ -99,13 +99,7 @@ struct Check {
 Without --assigned, shows each non-blank instruction from duty.toml with the table it came from. \
 That offline read needs no group or database, and it refuses --group.
 
-With --assigned, reads the pinned duties and occupant history of a group from its database. \
---group takes a stored group name, never a path. Without it, FORMATION_GROUP names the group, \
-then a joined session's group applies. An operator terminal with no session reads the sole \
-group that is not closed, suspended groups included, and refuses when there are zero or several.
-
-Example:
-  formation duty list --json")]
+With --assigned, reads the pinned duties and occupant history of the group from its database.")]
 struct List {
     /// Read pinned group assignments and occupant history from the group database.
     #[arg(long)]
@@ -122,14 +116,8 @@ lieutenant, sergeant, private) for the global text followed by that rank's addit
 rank field never cancels a global instruction.
 
 With --assigned, the scope is a seat, and its duties come from the pinned duties in the group \
-database. --group takes a stored group name, never a path. Without it, FORMATION_GROUP names \
-the group, then a joined session's group applies. An operator terminal with no session reads \
-the sole group that is not closed, suspended groups included, and refuses when there are zero \
-or several. Without --assigned, the text comes from duty.toml offline, needs no group or \
-database, and refuses --group.
-
-Example:
-  formation duty show lieutenant --json")]
+database. Without --assigned, the text comes from duty.toml offline, needs no group or \
+database, and refuses --group.")]
 struct Show {
     /// Read pinned group assignments and occupant history from the group database.
     #[arg(long)]

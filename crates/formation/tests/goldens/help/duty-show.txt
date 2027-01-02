@@ -8,12 +8,14 @@ Arguments:
 Options:
       --assigned      Read pinned group assignments and occupant history from the group database
       --json          Print a JSON document
-      --group <NAME>  Stored group name [default: $FORMATION_GROUP, session's, or sole not closed]
+      --group <NAME>  With --assigned; stored name [default: env, session, or sole open]
   -h, --help          Print help
 
 Use global for shared text only, or a full rank name (general, colonel, major, captain, lieutenant, sergeant, private) for the global text followed by that rank's addition. A blank rank field never cancels a global instruction.
 
-With --assigned, the scope is a seat, and its duties come from the pinned duties in the group database. --group takes a stored group name, never a path. Without it, FORMATION_GROUP names the group, then a joined session's group applies. An operator terminal with no session reads the sole group that is not closed, suspended groups included, and refuses when there are zero or several. Without --assigned, the text comes from duty.toml offline, needs no group or database, and refuses --group.
+With --assigned, the scope is a seat, and its duties come from the pinned duties in the group database. Without --assigned, the text comes from duty.toml offline, needs no group or database, and refuses --group.
+
+`--group` accepts a stored group name, never a path. When omitted, FORMATION_GROUP takes precedence over the joined session. From a sessionless operator terminal, the sole non-closed group is selected; zero or several such groups are refused.
 
 Example:
   formation duty show lieutenant --json
