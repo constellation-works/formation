@@ -95,7 +95,7 @@ formation mail join <your seat> --group <group>
 - Choose any `--attempt` key and write it on your record. To retry, repeat the same key, plan, title and ID. You get the same group back.
 - `<your seat>` is the seat with rank `colonel` in the table that `group add` prints. It is `0-colonel` unless the plan set another.
 - Join before anything else that changes the group. An unjoined session is refused with `unauthorized_session`.
-- Read what binds you, as every seat does: run the `duties` command printed by `formation roster show --group=<group> -- <your seat>`. The printed command uses `--group=<group>` for a leading-hyphen group and `-- <your seat>` for a leading-hyphen seat; the always-safe equivalent is `formation duty show --assigned --group=<group> -- <your seat>`.
+- Read what binds you, as every seat does: run the `duties` command printed by `formation roster show --group=<group> -- <your seat>` for your assigned duty text, then `formation rule list --seat <your seat> --group <group>` for the rules that bind you. The printed command uses `--group=<group>` for a leading-hyphen group and `-- <your seat>` for a leading-hyphen seat; the always-safe equivalent is `formation duty show --assigned --group=<group> -- <your seat>`.
 - Retitle this chat `[<group>] <your seat>: <repos>` and write the group ID on your record.
 - Set each seat's record and crew: `formation roster update <seat> --record <task> --crew <crew> --title "<scope>" --group <group>`.
 
@@ -103,11 +103,12 @@ formation mail join <your seat> --group <group>
 
 ```sh
 formation house load --group <group> < <house catalog>
+formation rule list --seat <your seat> --group <group>
 formation grant add --to <seat> --class <class> --workspace <repo> --limit "<limit>" --source "<chat and time>" --group <group>
 formation grant list --group <group>
 ```
 
-Load the catalog if the house file names one. Report any `warnings` and `unstaffed_workspaces` it prints. Only the opening colonel may load or record grants from a seat. Cite the general's words and where they gave them. If the load or a grant would expand your own authority, ask the general to make the change from a terminal. Grants from the last shift ended with it.
+Load the catalog if the house file names one, then read your rules back: the read in section 5 ran before the load, so a new group's catalog rules show only now. Report any `warnings` and `unstaffed_workspaces` it prints. Only the opening colonel may load or record grants from a seat. Cite the general's words and where they gave them. If the load or a grant would expand your own authority, ask the general to make the change from a terminal. Grants from the last shift ended with it.
 
 Open requests from an earlier group can be carried over. For a closed group, the general does that from a terminal:
 
