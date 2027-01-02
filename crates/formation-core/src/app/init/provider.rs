@@ -699,7 +699,7 @@ fn recovery_events(
     recover
 }
 
-/// Why a provider's Formation plugin makes `init` skip it, if it does.
+/// How detected registry state makes `init` skip a provider, if it does.
 ///
 /// The registries (and Claude's `settings.json` when checking `enabledPlugins`) are read with
 /// [`scaffold::peek`]: `init` never writes the registries, and the provider creates them under its
@@ -739,7 +739,7 @@ pub(super) fn plugin_installed(
                 return Ok(None);
             }
             Ok(Some(String::from(
-                "the formation plugin installed by `agy plugin install` supplies the skill and hooks; remove it with `agy plugin uninstall formation` to let formation init manage Antigravity",
+                "an entry exists at the Antigravity plugin path; this marker does not verify that the plugin's hooks or skill are present or loaded by the client. Remove it with `agy plugin uninstall formation` to let formation init manage Antigravity",
             )))
         }
     }
@@ -748,7 +748,7 @@ pub(super) fn plugin_installed(
 /// User-scoped `formation@…` plugin IDs listed in Claude Code's `installed_plugins.json`.
 ///
 /// Empty entry arrays, non-array values, malformed entries and non-user scopes (`project`,
-/// `local`) do not supply user-scope skill and hooks under `~/.claude`.
+/// `local`) do not qualify as user-scope plugin entries under `~/.claude`.
 fn claude_user_plugins(bytes: &[u8]) -> Vec<String> {
     let Ok(value) = serde_json::from_slice::<Value>(bytes) else {
         return Vec::new();
@@ -809,19 +809,22 @@ fn codex_enabled_plugin(bytes: &[u8]) -> Option<String> {
     })
 }
 
-/// Why the plugin `id`, read from `registry`, makes `init` skip a provider.
+/// Why a qualifying plugin entry's `id`, read from `registry`, makes `init` skip a provider.
 ///
 /// Only an ID in the providers' own form is named, and only then with a removal command.
 fn plugin_reason(id: &str, remove: &str, registry: &Path) -> String {
     if !valid_plugin_id(id) {
         return format!(
-            "a formation plugin supplies the skill and hooks, but its entry in {} is not a valid \
-             plugin ID; correct or remove that entry to let formation init manage them",
+            "a formation plugin entry was detected, but its ID is invalid; this detection does not \
+             verify that the client's hooks or skill are present or loaded. Correct or remove the \
+             entry in {} to let formation init manage this provider",
             registry.display()
         );
     }
     format!(
-        "the {id} plugin supplies the skill and hooks; uninstall it (`{remove} {id}`) to let formation init manage them"
+        "the {id} plugin entry makes this provider plugin-managed; `formation init` does not verify \
+         that the client has loaded its hooks or skill. Uninstall it (`{remove} {id}`) to let \
+         formation init manage this provider"
     )
 }
 

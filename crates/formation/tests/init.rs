@@ -1829,9 +1829,10 @@ fn init_skips_claude_plugin_listed_in_a_group_writable_registry() {
     assert_eq!(claude["status"], "skipped", "{report}");
     assert_eq!(
         claude["reason"],
-        "the formation@formation-local plugin supplies the skill and hooks; \
-         uninstall it (`claude plugin uninstall formation@formation-local`) \
-         to let formation init manage them"
+        "the formation@formation-local plugin entry makes this provider plugin-managed; \
+         `formation init` does not verify that the client has loaded its hooks or skill. Uninstall \
+         it (`claude plugin uninstall formation@formation-local`) to let formation init manage \
+         this provider"
     );
     assert_eq!(
         provider(&report, "codex")["status"],
@@ -1889,8 +1890,9 @@ fn init_skips_codex_and_antigravity_plugins_in_group_writable_paths() {
     assert_eq!(codex["status"], "skipped", "{report}");
     assert_eq!(
         codex["reason"],
-        "the formation@local plugin supplies the skill and hooks; \
-         uninstall it (`codex plugin remove formation@local`) to let formation init manage them"
+        "the formation@local plugin entry makes this provider plugin-managed; `formation init` does \
+         not verify that the client has loaded its hooks or skill. Uninstall it (`codex plugin \
+         remove formation@local`) to let formation init manage this provider"
     );
     let antigravity = provider(&report, "antigravity");
     assert_eq!(antigravity["status"], "skipped", "{report}");
@@ -1899,6 +1901,13 @@ fn init_skips_codex_and_antigravity_plugins_in_group_writable_paths() {
             .as_str()
             .unwrap()
             .contains("`agy plugin uninstall formation`"),
+        "{report}"
+    );
+    assert!(
+        antigravity["reason"]
+            .as_str()
+            .unwrap()
+            .contains("does not verify that the plugin's hooks or skill are present or loaded"),
         "{report}"
     );
     assert_eq!(
