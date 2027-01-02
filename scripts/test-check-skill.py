@@ -268,6 +268,28 @@ class CheckSkillSameRepoTests(unittest.TestCase):
             "blockquote after paragraph text": (
                 f"A ` mark.\n> See [missing]({url}).\n> Run `cmd`.\n"
             ),
+            "ordered item blockquote at column four": (
+                f"10. A ` mark.\n    > See [missing]({url}).\n    > Run `cmd`.\n"
+            ),
+            "nested bullet blockquote at column four": (
+                f"- Top\n  - A ` mark.\n    > See [missing]({url}).\n    > Run `cmd`.\n"
+            ),
+            "ordered item table after blank line": (
+                "10. Item\n\n    | Term | Note |\n    | --- | --- |\n"
+                f"    | ` mark | x |\n    | [missing]({url}) | y |\n    | `cmd` | z |\n"
+            ),
+            "nested bullet table after blank line": (
+                "- Top\n  - Item\n\n    | Term | Note |\n    | --- | --- |\n"
+                f"    | ` mark | x |\n    | [missing]({url}) | y |\n    | `cmd` | z |\n"
+            ),
+            "double-spaced ordered item table after blank line": (
+                "1.  Item\n\n    | Term | Note |\n    | --- | --- |\n"
+                f"    | ` mark | x |\n    | [missing]({url}) | y |\n    | `cmd` | z |\n"
+            ),
+            "nested ordered item table after blank line": (
+                "- Outer\n  1. Item\n\n     | Term | Note |\n     | --- | --- |\n"
+                f"     | ` mark | x |\n     | [missing]({url}) | y |\n     | `cmd` | z |\n"
+            ),
         }
         for name, body in cases.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
@@ -307,6 +329,12 @@ class CheckSkillSameRepoTests(unittest.TestCase):
             ),
             "wrap before ordered marker with pipe table": (
                 f"Use `See\n2. | Term | Note |\n   | --- | --- |\n[missing]({url})` here.\n"
+            ),
+            "list item wrap before four-space-past blockquote": (
+                f"10. Use `See\n        > [missing]({url})` here.\n"
+            ),
+            "list item wrap before four-space-past table": (
+                f"10. Use `See\n        | Term | Note |\n        | --- | --- |\n    [missing]({url})` here.\n"
             ),
             "list item wrap": f"- Use `See\n  [missing]({url})` here.\n",
             "blockquoted list item wrap": f"> - Use `See\n>   [missing]({url})` here.\n",
