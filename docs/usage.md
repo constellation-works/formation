@@ -811,7 +811,7 @@ Without `--provider`, `init` inspects every client whose directory exists (omitt
 
 | Outcome | Meaning |
 | --- | --- |
-| Installed | The skill and hooks were written, or updated from an earlier `init` |
+| Installed | The skill and hooks were written or updated from an earlier `init`. If a hook file was preserved instead of merged or overwritten, `init` leaves it untouched and names the file and recovery command in its next steps |
 | Skipped: plugin-managed | A Formation plugin is already installed (for example via `make update-plugins` or `agy plugin install`); the reason prints the uninstall command. If the registry entry is not a valid plugin ID, the reason names the file to correct and prints no command |
 | Skipped: refused | A directory or target is group/other-writable, `~/.agents` is a symbolic link for Codex, or a plugin registry exceeds 4 MiB; other clients still install, or `init` fails if none can |
 

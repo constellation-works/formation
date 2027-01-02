@@ -21,6 +21,22 @@ const CONFIG_MODE: u32 = 0o600;
 /// Plugin identifiers start with this name and an `@marketplace`.
 const PLUGIN_PREFIX: &str = "formation@";
 
+/// A provider's hook file that `init` preserved without installing Formation's hooks.
+pub(super) struct SkippedHooks {
+    /// Path to the preserved hook file.
+    pub(super) path: PathBuf,
+    /// Why hook installation was skipped.
+    pub(super) reason: String,
+}
+
+/// Result of reconciling one provider, paired with any unmerged hook file.
+pub(super) struct InstallOutcome {
+    /// Report emitted for this provider.
+    pub(super) report: ProviderReport,
+    /// Present when the provider's hook file was preserved unmerged.
+    pub(super) skipped_hooks: Option<SkippedHooks>,
+}
+
 /// One provider's verified targets.
 pub(super) struct Layout {
     /// The directory whose existence enables auto-detection.
@@ -227,16 +243,19 @@ pub(super) fn install(
     provider: HookProvider,
     payload: &Payload<'_>,
     receipt: &mut Receipt,
-) -> Result<ProviderReport, Error> {
+) -> Result<InstallOutcome, Error> {
     let name = provider.as_str();
     let previous = receipt.providers.get(name).cloned();
     if let Some(reason) = plugin_installed(layout, provider, previous.is_some())? {
-        return Ok(ProviderReport {
-            provider,
-            status: ProviderStatus::Skipped,
-            reason: Some(reason),
-            skill: None,
-            items: Vec::new(),
+        return Ok(InstallOutcome {
+            report: ProviderReport {
+                provider,
+                status: ProviderStatus::Skipped,
+                reason: Some(reason),
+                skill: None,
+                items: Vec::new(),
+            },
+            skipped_hooks: None,
         });
     }
     let previous = previous.unwrap_or_default();
@@ -250,23 +269,29 @@ pub(super) fn install(
         &mut after,
         &mut items,
     );
-    if let Err(error) = result {
-        if !after.files.is_empty() || !after.hooks.is_empty() {
-            let mut merged = previous.clone();
-            absorb(&mut merged.files, after.files);
-            absorb(&mut merged.hooks, after.hooks);
-            receipt.providers.insert(name.to_owned(), merged);
+    let skipped_hooks = match result {
+        Ok(skipped) => skipped,
+        Err(error) => {
+            if !after.files.is_empty() || !after.hooks.is_empty() {
+                let mut merged = previous.clone();
+                absorb(&mut merged.files, after.files);
+                absorb(&mut merged.hooks, after.hooks);
+                receipt.providers.insert(name.to_owned(), merged);
+            }
+            return Err(error);
         }
-        return Err(error);
-    }
+    };
     let skill = layout.skill.clone();
     receipt.providers.insert(name.to_owned(), after);
-    Ok(ProviderReport {
-        provider,
-        status: ProviderStatus::Installed,
-        reason: None,
-        skill: Some(skill),
-        items,
+    Ok(InstallOutcome {
+        report: ProviderReport {
+            provider,
+            status: ProviderStatus::Installed,
+            reason: None,
+            skill: Some(skill),
+            items,
+        },
+        skipped_hooks,
     })
 }
 
@@ -277,8 +302,9 @@ fn reconcile(
     previous: &Owned,
     after: &mut Owned,
     items: &mut Vec<Item>,
-) -> Result<(), Error> {
+) -> Result<Option<SkippedHooks>, Error> {
     let mut shipped = Vec::new();
+    let mut skipped_hooks = None;
     for (relative, bytes) in payload.skill {
         let path = layout.skill.join(relative);
         let mode = if relative.starts_with("scripts/") {
@@ -301,17 +327,32 @@ fn reconcile(
             shipped.push(old.clone());
         }
     }
+    let antigravity_hooks = layout
+        .plugin_root
+        .as_ref()
+        .map(|plugin| plugin.join("hooks.json"));
     for (path, bytes) in &layout.extra(payload) {
         let key = file::key(path);
         let old_key = previous_key(&previous.files, path, &key);
-        items.push(file::place(
+        let item = file::place(
             &layout.root,
             path,
             bytes,
             FILE_MODE,
             old_key.and_then(|old| previous.files.get(old)),
             &mut after.files,
-        )?);
+        )?;
+        if antigravity_hooks.as_deref() == Some(path.as_path()) && item.status == Status::Preserved
+        {
+            skipped_hooks = Some(SkippedHooks {
+                path: path.clone(),
+                reason: item
+                    .detail
+                    .clone()
+                    .unwrap_or_else(|| String::from("preserved")),
+            });
+        }
+        items.push(item);
         shipped.push(key);
         if let Some(old) = old_key {
             shipped.push(old.clone());
@@ -346,13 +387,17 @@ fn reconcile(
             .and_then(|old| previous.hooks.get(old))
             .cloned()
             .unwrap_or_default();
-        let (item, owned) = merge_hooks(root, path, wanted, &before, Command::Confirm)?;
+        let (item, owned, skipped) =
+            merge_hooks_with_status(root, path, wanted, &before, Command::Confirm)?;
         if !owned.is_empty() {
             after.hooks.insert(key, owned);
         }
+        if skipped.is_some() {
+            skipped_hooks = skipped;
+        }
         items.push(item);
     }
-    Ok(())
+    Ok(skipped_hooks)
 }
 
 /// Record `fresh` entries over `entries`, replacing any entry for the same file under another
@@ -453,31 +498,52 @@ pub(super) fn merge_hooks(
     before: &Groups,
     command: Command,
 ) -> Result<(Item, Groups), Error> {
+    let (item, owned, _) = merge_hooks_with_status(root, path, wanted, before, command)?;
+    Ok((item, owned))
+}
+
+fn merge_hooks_with_status(
+    root: &Path,
+    path: &Path,
+    wanted: &Groups,
+    before: &Groups,
+    command: Command,
+) -> Result<(Item, Groups, Option<SkippedHooks>), Error> {
     let preserved = |detail: &str| Item {
         path: path.to_path_buf(),
         status: Status::Preserved,
         detail: Some(detail.to_owned()),
     };
+    let skipped = |detail: &str| {
+        (
+            preserved(detail),
+            before.clone(),
+            Some(SkippedHooks {
+                path: path.to_path_buf(),
+                reason: detail.to_owned(),
+            }),
+        )
+    };
     let (current, mode) = match scaffold::inspect(path)? {
         Entry::Missing if wanted.is_empty() => {
-            return Ok((preserved("hook file already absent"), Groups::new()));
+            return Ok((preserved("hook file already absent"), Groups::new(), None));
         }
         Entry::Missing => (None, CONFIG_MODE),
         Entry::File { bytes, mode } => (Some(bytes), mode),
-        Entry::Link => return Ok((preserved("a symbolic link"), before.clone())),
-        Entry::Dir | Entry::Other => return Ok((preserved("not a regular file"), before.clone())),
+        Entry::Link => return Ok(skipped("a symbolic link")),
+        Entry::Dir | Entry::Other => return Ok(skipped("not a regular file")),
     };
     let document = match &current {
         None => Value::Object(serde_json::Map::new()),
         Some(bytes) => match serde_json::from_slice(bytes) {
             Ok(value) => value,
-            Err(_) => return Ok((preserved("not valid JSON"), before.clone())),
+            Err(_) => return Ok(skipped("not valid JSON")),
         },
     };
     let original = document.clone();
     let merged = match hook::merge(document, wanted, before) {
         Ok(merged) => merged,
-        Err(why) => return Ok((preserved(why), before.clone())),
+        Err(why) => return Ok(skipped(why)),
     };
     let detail = (!merged.preserved.is_empty()).then(|| {
         format!(
@@ -514,6 +580,7 @@ pub(super) fn merge_hooks(
             detail,
         },
         merged.owned,
+        None,
     ))
 }
 
