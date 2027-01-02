@@ -2445,32 +2445,42 @@ fn run_init_with_path(
 }
 
 /// `formation init` diagnoses `PATH` reachability without searching untrusted directories,
-/// distinguishes shell-only directories from reachable executables, and escapes control bytes
-/// in human output.
+/// distinguishes filtered candidates from verified launcher commands, flags preceding untrusted
+/// `PATH` entries fail-closed, and escapes control bytes in human output.
 #[test]
 fn init_diagnoses_hook_executable_path_reachability_and_trust() {
     let cases = [
-        ("minimal_gui_path_ignores_unlisted_local_bin", "missing"),
-        ("unset_path", "missing"),
-        ("shell_only_local_bin", "shell_only"),
-        ("shell_only_cargo_bin", "shell_only"),
-        ("shell_only_nvm_bin", "shell_only"),
-        ("shell_only_fnm_bin", "shell_only"),
-        ("shell_only_homebrew_bin_group_writable", "shell_only"),
-        ("reachable_non_shell_bin", "reachable"),
-        ("reachable_symlink_to_cargo_bin", "reachable"),
-        ("untrusted_relative_dot_path", "missing"),
-        ("untrusted_empty_path_segment", "missing"),
-        ("untrusted_parent_segment_path", "missing"),
-        ("untrusted_world_writable_dir", "missing"),
-        ("untrusted_world_writable_file", "missing"),
-        ("untrusted_symlink_to_world_writable_dir", "missing"),
-        ("skips_untrusted_before_reachable", "reachable"),
-        ("non_executable_formation_file", "missing"),
-        ("control_char_in_shell_only_path", "shell_only"),
+        (
+            "minimal_gui_path_ignores_unlisted_local_bin",
+            "missing",
+            false,
+        ),
+        ("unset_path", "missing", false),
+        ("shell_only_local_bin", "shell_only", false),
+        ("shell_only_cargo_bin", "shell_only", false),
+        ("shell_only_nvm_bin", "shell_only", false),
+        ("shell_only_fnm_bin", "shell_only", false),
+        (
+            "shell_only_homebrew_bin_group_writable",
+            "shell_only",
+            false,
+        ),
+        ("reachable_non_shell_bin", "candidate", false),
+        ("reachable_symlink_to_cargo_bin", "candidate", false),
+        ("candidate_before_untrusted_dir", "candidate", false),
+        ("untrusted_relative_dot_path", "missing", true),
+        ("untrusted_empty_path_segment", "missing", true),
+        ("untrusted_parent_segment_path", "missing", true),
+        ("untrusted_world_writable_dir", "missing", true),
+        ("untrusted_world_writable_file", "missing", true),
+        ("untrusted_symlink_to_world_writable_dir", "missing", true),
+        ("skips_untrusted_before_reachable", "untrusted_path", true),
+        ("relative_entry_before_reachable", "untrusted_path", true),
+        ("non_executable_formation_file", "missing", false),
+        ("control_char_in_shell_only_path", "shell_only", false),
     ];
 
-    for (case, expected_status) in cases {
+    for (case, expected_status, expected_untrusted) in cases {
         let root = TempRoot::new("FORMATION").unwrap();
         let home = root.home();
         make_dir(&home.join(".claude"), 0o755);
@@ -2523,6 +2533,14 @@ fn init_diagnoses_hook_executable_path_reachability_and_trust() {
                 expected_bin = Some(link);
                 Some(std::env::join_paths([&dir, &empty_bin]).unwrap())
             }
+            "candidate_before_untrusted_dir" => {
+                let good_dir = root.bin();
+                expected_bin = Some(make_fake_formation(&good_dir, 0o755, 0o755));
+                let evil_dir = root.path().join("evil-after");
+                make_fake_formation(&evil_dir, 0o777, 0o755);
+                set_mode(&evil_dir, 0o777);
+                Some(std::env::join_paths([&good_dir, &evil_dir]).unwrap())
+            }
             "untrusted_relative_dot_path" => {
                 make_fake_formation(root.path(), 0o700, 0o755);
                 Some(std::ffi::OsString::from(format!(
@@ -2571,6 +2589,14 @@ fn init_diagnoses_hook_executable_path_reachability_and_trust() {
                 expected_bin = Some(make_fake_formation(&good_dir, 0o755, 0o755));
                 Some(std::env::join_paths([&evil_dir, &good_dir]).unwrap())
             }
+            "relative_entry_before_reachable" => {
+                let good_dir = root.bin();
+                expected_bin = Some(make_fake_formation(&good_dir, 0o755, 0o755));
+                Some(std::ffi::OsString::from(format!(
+                    ".:{}",
+                    good_dir.display()
+                )))
+            }
             "non_executable_formation_file" => {
                 let dir = root.bin();
                 make_fake_formation(&dir, 0o755, 0o644);
@@ -2591,14 +2617,22 @@ fn init_diagnoses_hook_executable_path_reachability_and_trust() {
             report["hook_executable"]["status"], expected_status,
             "{case}: {report}"
         );
+        assert_eq!(
+            report["hook_executable"]["untrusted_preceding"], expected_untrusted,
+            "{case}: {report}"
+        );
+        assert_eq!(
+            report["hook_executable"]["verified"], false,
+            "{case}: {report}"
+        );
         match &expected_bin {
             Some(bin) => assert_eq!(
-                report["hook_executable"]["path"],
+                report["hook_executable"]["candidate"],
                 bin.to_string_lossy().as_ref(),
                 "{case}: {report}"
             ),
             None => assert!(
-                report["hook_executable"].get("path").is_none(),
+                report["hook_executable"].get("candidate").is_none(),
                 "{case}: {report}"
             ),
         }
@@ -2611,15 +2645,27 @@ fn init_diagnoses_hook_executable_path_reachability_and_trust() {
                     "{case}: {last_next}"
                 );
             }
-            "shell_only" => {
+            "untrusted_path" => {
                 assert!(
-                    last_next.contains("Warning:") && last_next.contains("shell-only"),
+                    last_next.contains("Warning:")
+                        && last_next.contains("earlier untrusted PATH entry")
+                        && last_next.contains("unfiltered lookup"),
                     "{case}: {last_next}"
                 );
             }
-            "reachable" => {
+            "shell_only" => {
                 assert!(
-                    !last_next.contains("Warning:") && last_next.contains("unverified here"),
+                    last_next.contains("Warning:")
+                        && last_next.contains("shell-only")
+                        && last_next.contains("unverified"),
+                    "{case}: {last_next}"
+                );
+            }
+            "candidate" => {
+                assert!(
+                    !last_next.contains("Warning:")
+                        && last_next.contains("filtered scan found candidate")
+                        && last_next.contains("unverified here"),
                     "{case}: {last_next}"
                 );
             }
@@ -2631,15 +2677,24 @@ fn init_diagnoses_hook_executable_path_reachability_and_trust() {
         let stdout = std::str::from_utf8(&human_out.stdout).unwrap();
         match expected_status {
             "missing" => assert!(
-                stdout.contains("warning: `formation` was not found on PATH"),
+                stdout.contains("warning: no trusted `formation` candidate found on PATH"),
+                "{case}: {stdout}"
+            ),
+            "untrusted_path" => assert!(
+                stdout.contains("warning: an untrusted PATH entry precedes `formation` candidate"),
                 "{case}: {stdout}"
             ),
             "shell_only" => assert!(
-                stdout.contains("warning: `formation` resolves to ")
-                    && stdout.contains("(shell-only PATH)"),
+                stdout.contains("warning: filtered PATH scan found `formation` candidate ")
+                    && stdout.contains("shell-only directory"),
                 "{case}: {stdout}"
             ),
-            "reachable" => assert!(!stdout.contains("warning:"), "{case}: {stdout}"),
+            "candidate" => assert!(
+                !stdout.contains("warning:")
+                    && stdout.contains("note: filtered PATH scan found `formation` candidate ")
+                    && stdout.contains("unverified"),
+                "{case}: {stdout}"
+            ),
             _ => unreachable!(),
         }
         if case == "control_char_in_shell_only_path" {

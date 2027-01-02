@@ -4,7 +4,7 @@ summary: How an operator runs a shift in practice — what to say to the colonel
 reader: an operator who has never run a Formation shift
 question: how do I run a shift in practice?
 created_date: 2026-11-24
-updated_date: 2027-01-01
+updated_date: 2027-01-02
 last_validated: 2026-12-20
 ---
 
@@ -825,7 +825,7 @@ A rerun updates or retires unchanged files and hook groups that `init` wrote, an
 
 - **Codex:** Review and trust the hooks when prompted, and again whenever they change.
 - **Every client:** Open a new chat so the new hooks load; an open chat keeps the hooks it started with.
-- **Desktop `PATH` warning:** `init` checks trusted absolute `PATH` entries (never probing relative, world-writable or unlisted directories) and reports `hook_executable` (`reachable`, `shell_only` or `missing`). If it warns, start the client from a shell with that `PATH` or expose `formation` on the desktop `PATH` (for example `/usr/local/bin` or `launchd` user `PATH`). Even `reachable` cannot verify a desktop app's separate launch environment.
+- **Desktop `PATH` check:** `init` runs a non-executing filtered scan of trusted absolute `PATH` entries and reports `hook_executable` (`candidate`, `shell_only`, `untrusted_path`, or `missing`, always with `verified: false`). A filtered candidate is not a verified launcher command; if `init` warns, clean untrusted `PATH` entries or expose `formation` on your desktop `PATH`.
 - **Permission refusal:** If `init` refuses a directory writable by others, run `chmod go-w` on that directory and rerun.
 - **Symlinked `~/.agents` (Codex):** `init` and `uninstall` refuse Codex when `~/.agents` is a symbolic link (earlier 0.7.0 accepted that on `init`). Replace `~/.agents` with a real directory and rerun `formation init`.
 - **From a checkout:** Run `make update-plugins` instead of `init`, rerun it after pulling changes, then [check Codex mail](#check-codex-mail-after-a-refresh).

@@ -2,7 +2,7 @@
 title: Formation — Setup design
 owner: claude
 created_date: 2026-12-05
-updated_date: 2027-01-01
+updated_date: 2027-01-02
 last_validated: 2026-12-13
 status: Draft
 feature: setup
@@ -65,7 +65,7 @@ A refresh from an earlier release's recorded groups therefore leaves one Formati
 
 `init` creates the Formation home when it is missing. Existing groups and seats are not read or changed. Under `init.lock`, `init` also creates the example `duty.toml` from the binary (the shipped `examples/duty.toml`) only when nothing exists at that path, with a no-replace publish, and reports it `created`. An existing file, edited, invalid, a link or anything else, is never replaced or recorded in `init.json`: it is reported `unchanged` when it equals the example and `preserved` otherwise. `formation update` converges through `init`, so it follows the same rule.
 
-When `init` installs at least one provider, it checks whether `formation` resolves on the current `PATH` and records `hook_executable` (`reachable`, `shell_only`, or `missing`) in the report. Resolution inspects only clean absolute `PATH` entries (`is_absolute`, no `.` or `..` segments) that are not world-writable (`0o002`), and requires the resolved target and its canonical parent directory not to be world-writable; it never probes outside `PATH` or executes the candidate. An executable resolved inside `$HOME` or a shell-configured package-manager/version-manager directory (such as `~/.local/bin`, `~/.cargo/bin`, Homebrew, `nvm`, `fnm`, `volta`, `mise`, `asdf`, `nodenv`) is classified `shell_only`, and both `missing` and `shell_only` emit an explicit warning and remediation step in human and JSON output. Even `reachable` notes that desktop GUI launch context is separate and unverified by `init`.
+When `init` installs at least one provider, it runs a bounded, non-executing filtered scan of the invoking `PATH` and records `hook_executable` (`status`: `candidate`, `shell_only`, `untrusted_path`, or `missing`; optional `candidate`; `untrusted_preceding`; and `verified: false`). The scan inspects only clean absolute `PATH` entries (`is_absolute`, no `.` or `..` segments) that are not world-writable (`0o002`), and requires the candidate and its canonical parent directory not to be world-writable; it never probes outside `PATH` or executes the candidate. Because shipped hooks use the client launcher's unfiltered lookup, any untrusted `PATH` entry preceding a trusted candidate yields `untrusted_path` (warning fail-closed), a candidate under `$HOME` or a shell-configured package-manager/version-manager directory (`~/.local/bin`, `~/.cargo/bin`, Homebrew, `nvm`, `fnm`, `volta`, `mise`, `asdf`, `nodenv`) yields `shell_only`, and even `candidate` explicitly marks `verified: false` in JSON and notes unverified launcher and desktop `PATH` lookup in human output.
 
 ### Removing integrations
 
@@ -98,7 +98,7 @@ The Antigravity plugin directory is read only as an existence marker: any entry 
 
 ## 6. Concerns & Honest Limitations
 
-- **Desktop GUI `PATH`.** `formation init` inspects only its own process `PATH`, never a separate desktop app's `launchd` or launcher environment. A `reachable` classification confirms that `formation` resolves outside shell-only directories in the invoking environment, not that every desktop app inherits that directory; verify delivery in a new chat.
+- **Desktop GUI `PATH`.** `formation init` runs a non-executing filtered scan of only its own process `PATH`, never a client launcher's unfiltered lookup or a separate desktop app's `launchd` environment. Every `hook_executable` report sets `verified: false`; a `candidate` result indicates only a non-shell-only candidate with no preceding untrusted `PATH` entries in the invoking environment, so delivery still requires verification in a new chat.
 - **Key order.** Merging rewrites `settings.json` or `hooks.json` through `serde_json`, which sorts object keys. Values are preserved; the key order of a file `init` changes is not. An unchanged file is not rewritten.
 - **Plugin installed after `init`.** Installing the plugin after `init` leaves both copies of the hooks; `init` skips the provider from then on but does not remove its earlier groups.
 - **Codex skill path.** `~/.agents/skills` is where Orbit links skills for Codex discovery; Codex reads it on this host. Other Codex builds were not checked. `~/.agents` must be a real directory (not a symbolic link): `0.7.0` accepted a linked `~/.agents` on `init`, so setups that link `~/.agents` from a dotfiles repository must make `~/.agents` a real directory before rerunning `formation init`.

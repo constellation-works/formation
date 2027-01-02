@@ -15,13 +15,15 @@
     }
   ],
   "hook_executable": {
-    "status": "missing"
+    "status": "missing",
+    "untrusted_preceding": false,
+    "verified": false
   },
   "next": [
     "Claude Code: open a new chat so it loads the Formation hooks; review them with /hooks.",
     "Codex: open a new chat, then review and trust the Formation hooks in /hooks (CLI) or Settings > Hooks; Codex runs no new hook until you trust it.",
     "Antigravity: open a new conversation so it loads the Formation plugin.",
-    "Warning: `formation` was not found in any trusted absolute directory on PATH. Installed hooks call `formation` by name and exit 0 without delivering mail when it is missing. Add the directory holding `formation` to PATH and ensure desktop apps inherit it (macOS apps launched from Finder or Dock do not read shell startup files), then open a new chat."
+    "Warning: no trusted `formation` candidate was found on PATH. Installed hooks call `formation` by name and exit 0 without delivering mail when it is missing. Add a trusted directory holding `formation` to PATH and ensure desktop apps inherit it (macOS apps launched from Finder or Dock do not read shell startup files), then open a new chat."
   ],
   "providers": [
     {

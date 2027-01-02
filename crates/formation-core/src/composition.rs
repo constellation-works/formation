@@ -343,6 +343,15 @@ pub(crate) struct ProviderRoots {
     pub(crate) hooks_root: Option<PathBuf>,
 }
 
+/// Outcome of a bounded, non-executing filtered scan of `PATH` entries.
+pub(crate) struct PathSearch {
+    /// First executable candidate found in a trusted absolute `PATH` directory.
+    pub(crate) candidate: Option<PathBuf>,
+    /// Whether an empty, relative, dot-segment, or world-writable `PATH` entry appeared before
+    /// `candidate` (or anywhere on `PATH` when no trusted candidate was found).
+    pub(crate) untrusted_preceding: bool,
+}
+
 /// Lazy provider-root resolver for `formation init` and `formation uninstall`.
 ///
 /// Resolving each provider only when selected keeps an invalid setting on an unused provider from
@@ -381,17 +390,43 @@ impl InitEnv {
         &self.user_home
     }
 
-    /// Resolve `program` to the first trusted executable on `PATH`, skipping empty, relative,
-    /// dot-segment and world-writable directories without probing outside `PATH`.
-    pub(crate) fn find_trusted_program(&self, program: &str) -> Option<PathBuf> {
-        std::env::split_paths(self.search_path.as_ref()?)
-            .filter(|dir| {
-                dir.is_absolute()
-                    && !dir
-                        .components()
-                        .any(|part| matches!(part, Component::CurDir | Component::ParentDir))
-            })
-            .find_map(|dir| formation_store::scaffold::trusted_executable_in(&dir, program))
+    /// Scan `PATH` left to right without executing candidates or probing relative, dot-segment or
+    /// world-writable directories. Records whether any untrusted entry preceded the returned
+    /// candidate so callers never claim a filtered match equals the launcher's unfiltered lookup.
+    pub(crate) fn find_trusted_program(&self, program: &str) -> PathSearch {
+        let Some(search_path) = self.search_path.as_ref() else {
+            return PathSearch {
+                candidate: None,
+                untrusted_preceding: false,
+            };
+        };
+        let mut untrusted_preceding = false;
+        for dir in std::env::split_paths(search_path) {
+            if !dir.is_absolute()
+                || dir
+                    .components()
+                    .any(|part| matches!(part, Component::CurDir | Component::ParentDir))
+            {
+                untrusted_preceding = true;
+                continue;
+            }
+            match formation_store::scaffold::check_trusted_executable_in(&dir, program) {
+                formation_store::scaffold::TrustedExecutable::Candidate(path) => {
+                    return PathSearch {
+                        candidate: Some(path),
+                        untrusted_preceding,
+                    };
+                }
+                formation_store::scaffold::TrustedExecutable::Untrusted => {
+                    untrusted_preceding = true;
+                }
+                formation_store::scaffold::TrustedExecutable::Absent => {}
+            }
+        }
+        PathSearch {
+            candidate: None,
+            untrusted_preceding,
+        }
     }
 
     pub(crate) fn resolve_provider(&self, provider: HookProvider) -> Result<ProviderRoots, Error> {
