@@ -48,15 +48,18 @@ leave the provider eligible for `init`. For Antigravity, the plugin directory
 counts only while the `init.json` receipt has no Antigravity entry. See the
 [scope and enabled-state rules](../docs/usage.md#plugin-package).
 
-`init` still ensures the Formation home exists,
-creates the example `duty.toml` only when the Formation home has no file there,
-and creates or updates the Formation-home receipt `init.json`. By default,
-those paths are `~/.formation/duty.toml` and `~/.formation/init.json`; both use
-`$FORMATION_HOME` when set. The receipt tracks provider files and hook groups
-managed by `formation init`; it is preserved when already current. These two
-Formation-home files are separate from the provider configuration files where
-standalone `init` installs hooks. Even when every provider install is skipped,
-`init.json` is still created or preserved.
+When every detected client is plugin-managed, `init` still ensures the Formation
+home exists, creates the example `duty.toml` only when the Formation home has no
+file there, and creates or updates the Formation-home receipt `init.json`. By
+default, those paths are `~/.formation/duty.toml` and `~/.formation/init.json`;
+both use `$FORMATION_HOME` when set. The receipt tracks provider files and hook
+groups managed by `formation init`; it is preserved when already current. These
+two Formation-home files are separate from the provider configuration files where
+standalone `init` installs hooks. A refused client, such as a group-writable
+`~/.codex`, does not stop the others: when another client can install, `init`
+writes the home, `duty.toml` and `init.json`, and reports the refused client as
+skipped. When a client is refused and no client can install, `init` fails before
+it writes any of them, so none of the three is created.
 
 Open a new chat after installing so the hooks load. A chat that is already
 open keeps the hooks it started with.
