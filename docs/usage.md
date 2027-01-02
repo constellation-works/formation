@@ -342,7 +342,16 @@ One run at a time sends a seat's adapter requests. It holds the advisory lock `s
 
 A seat a session joined by hand is checked with the adapter by its session ID. An unrecognized session, or a different session ID, causes `group start` to return `outcome: failed` (`reason: unverified_session`) and persist a `failed` start, never `online`; the separate staffing view (`group add` / `group apply`) still shows that bound seat as `joined`.
 
-For a hand-joined seat that is not reconciling an interrupted `starting` check, a missing adapter or an installed adapter that refuses the status request, does not support it, or returns an unreadable or unrecognized reply leaves the start `planned`. `group start` returns `outcome: joined` with the action `already joined (unverified by a host adapter); no join command needed`.
+For a hand-joined seat that is not reconciling an interrupted `starting` check, an installed adapter that refuses the status request, does not support it, or returns an unreadable or unrecognized reply leaves the start `planned`. `group start` returns `outcome: joined` with the action `already joined (unverified by a host adapter); no join command needed`.
+
+With no adapter on `PATH`, `group start` sends no adapter request and reports the seat from its stored start:
+
+| Stored start | Outcome | What `group start` reports |
+| --- | --- | --- |
+| `planned` | `joined`, with the action `already joined (unverified by a host adapter); no join command needed` | Start `planned` |
+| Verified session (`online`) | `online` | Start `online` |
+| `failed` by an earlier host request against this occupant | `failed` | Start `failed` with its stored reason, such as `unverified_session`; the action names the missing adapter and the `--replace --generation <n>` handoff, which needs no adapter, then a rerun once the adapter is restored |
+| `failed` from before the join | `joined`, with the `already joined` action | Start `failed` with its stored reason, such as `capacity` |
 
 A definitive no-session reply or a different session ID fails with `reason: unverified_session`, as above. When an interrupted check has left the seat `starting`, a missing adapter or one that cannot answer instead leaves the outcome `uncertain` and keeps the pending token; with a missing adapter, the action names the reconciliation command (`reason: host_adapter_missing`) rather than `mail join`.
 
