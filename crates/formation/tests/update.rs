@@ -659,7 +659,9 @@ fn update_reports_skipped_and_refreshed_providers() {
             } else {
                 let text = String::from_utf8(output.stdout).unwrap();
                 assert!(
-                    text.contains("claude: skipped, the formation@local plugin supplies"),
+                    text.contains(
+                        "claude: skipped, the formation@local plugin entry makes this provider plugin-managed"
+                    ),
                     "{text}"
                 );
                 assert!(
