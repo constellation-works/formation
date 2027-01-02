@@ -685,3 +685,124 @@ fn assigned_duties_follow_the_pinned_file_and_the_actual_occupant() {
             .contains(&current)
     );
 }
+
+/// Assigned duty reads and duty writes reject a directory-valued `--group` with
+/// `invalid_group_id` and name `duty commands` rather than another command family.
+#[test]
+fn duty_group_path_refusal_names_duty_commands() {
+    let home = Home::new();
+    let expected = json!({
+        "code": "invalid_group_id",
+        "error": "duty commands require a group ID in formation.sqlite3, not a directory path",
+    });
+    let reads: [&[&str]; 2] = [
+        &[
+            "duty",
+            "list",
+            "--assigned",
+            "--group",
+            "./legacy",
+            "--json",
+        ],
+        &[
+            "duty",
+            "show",
+            "orbit-sgt-1",
+            "--assigned",
+            "--group",
+            "./legacy",
+            "--json",
+        ],
+    ];
+    for args in reads {
+        let (error, code) = home.refusal(args);
+        assert_eq!(code, Some(1), "{args:?}: {error}");
+        assert_eq!(error, expected, "{args:?}");
+    }
+    let writes: [&[&str]; 5] = [
+        &[
+            "duty",
+            "report",
+            "orbit-sgt-1",
+            "--phase",
+            "during",
+            "--generation",
+            "1",
+            "--reason",
+            "done",
+            "--artifact",
+            "art-1",
+            "--group",
+            "./legacy",
+            "--json",
+        ],
+        &[
+            "duty",
+            "verify",
+            "orbit-sgt-1",
+            "--phase",
+            "during",
+            "--generation",
+            "1",
+            "--reason",
+            "checked",
+            "--group",
+            "./legacy",
+            "--json",
+        ],
+        &[
+            "duty",
+            "block",
+            "orbit-sgt-1",
+            "--phase",
+            "starting",
+            "--generation",
+            "1",
+            "--reason",
+            "waiting",
+            "--group",
+            "./legacy",
+            "--json",
+        ],
+        &[
+            "duty",
+            "waive",
+            "orbit-sgt-1",
+            "--phase",
+            "starting",
+            "--generation",
+            "1",
+            "--reason",
+            "approved",
+            "--group",
+            "./legacy",
+            "--json",
+        ],
+        &[
+            "duty",
+            "handoff",
+            "orbit-sgt-1",
+            "--phase",
+            "closing",
+            "--generation",
+            "1",
+            "--reason",
+            "shift end",
+            "--artifact",
+            "art-1",
+            "--to",
+            "orbit-lt",
+            "--group",
+            "./legacy",
+            "--json",
+        ],
+    ];
+    for args in writes {
+        let output = home.run_with(args, &[("CODEX_THREAD_ID", "owner")]);
+        assert!(!output.status.success(), "{args:?}: {output:?}");
+        assert!(output.stdout.is_empty(), "{args:?}: {output:?}");
+        assert_eq!(output.status.code(), Some(1), "{args:?}: {output:?}");
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error, expected, "{args:?}");
+    }
+}

@@ -2380,7 +2380,7 @@ fn home_group_targets_resolve_or_refuse_in_each_command_familys_words() {
     let families: [(&[&str], &str); 3] = [
         (
             &["duty", "list", "--assigned"],
-            "artifact commands require a group ID in formation.sqlite3, not a directory path",
+            "duty commands require a group ID in formation.sqlite3, not a directory path",
         ),
         (
             &["roster", "update", "orbit-lt", "--title", "scheduler"],
