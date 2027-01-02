@@ -1102,7 +1102,7 @@ fn group_start_reports_joined_manual_seats_and_uses_an_antigravity_article() {
         .find(|seat| seat["seat"] == "0-colonel")
         .unwrap();
     assert_eq!(colonel["outcome"], "joined", "{colonel}");
-    assert_eq!(colonel["start"], "joined", "{colonel}");
+    assert_eq!(colonel["start"], "planned", "{colonel}");
     let colonel_action = colonel["action"].as_str().unwrap();
     assert!(
         colonel_action.contains("already joined") && !colonel_action.contains("mail join"),

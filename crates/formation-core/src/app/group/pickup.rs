@@ -463,11 +463,7 @@ impl Run<'_> {
             model: seat.model.clone(),
             effort: seat.effort.clone(),
             outcome,
-            start: if outcome == PickupOutcome::Joined {
-                "joined"
-            } else {
-                start.map_or("planned", |start| start.state.as_str())
-            },
+            start: start.map_or("planned", |start| start.state.as_str()),
             action: if online {
                 None
             } else if outcome == PickupOutcome::Joined {

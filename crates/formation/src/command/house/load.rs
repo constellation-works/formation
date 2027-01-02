@@ -22,7 +22,8 @@ A grant, a rank holder or a malformed record rejects the entire file without cha
 
 Warns when any seat's rule list passes 32 rules or 8 KB, and lists any workspace named by a rule
 that no seat in the roster is staffed for. Every joined seat whose effective authority changes
-receives one mail envelope.
+receives one mail envelope. Prints a human summary on a terminal; pass --json (or pipe stdout)
+for stable JSON output.
 
 Example:
   formation house load --group g-12 < catalog.toml")]
