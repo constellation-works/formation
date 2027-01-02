@@ -16,7 +16,7 @@ Your first message was `formation seat <seat> <group>`.
 1. Take the seat, then check that it is yours:
 
    ```sh
-   formation mail join <seat> --group <group>
+   formation mail join --group=<group> -- <seat>
    formation roster show --group=<group> -- <seat>
    ```
 
@@ -27,7 +27,7 @@ Your first message was `formation seat <seat> <group>`.
    Run the `duties` command printed by `roster show` to read your assigned duty text. The printed command uses `--group=<group>` for a leading-hyphen group and `-- <seat>` for a leading-hyphen seat; the always-safe equivalent is `formation duty show --assigned --group=<group> -- <seat>`.
 
    ```sh
-   formation rule list --seat <seat> --group <group>
+   formation rule list --seat=<seat> --group=<group>
    ```
 
    Then read the house file, if the checkout's instruction file names one.

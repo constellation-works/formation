@@ -58,7 +58,7 @@ pub(super) fn repo_text(workspace: &Workspace) -> Option<String> {
 /// The text of a seat's rules line: the command that lists its rules, and their count.
 pub(super) fn rules_text(seat: &str, rule_count: usize) -> String {
     let noun = if rule_count == 1 { "rule" } else { "rules" };
-    format!("`formation rule list --seat {seat}` ({rule_count} {noun})")
+    format!("`formation rule list --seat={seat}` ({rule_count} {noun})")
 }
 
 fn filled(value: Option<String>) -> Option<String> {
