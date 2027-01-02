@@ -2745,3 +2745,310 @@ fn uninstall_refuses_group_writable_codex_agents_when_codex_files_are_local() {
     }
     assert_eq!(std::fs::read(&receipt_path).unwrap(), receipt_before);
 }
+
+fn make_fake_formation(dir: &Path, dir_mode: u32, file_mode: u32) -> PathBuf {
+    make_dir(dir, dir_mode);
+    let bin = dir.join("formation");
+    std::fs::write(&bin, "#!/bin/sh\nexit 0\n").unwrap();
+    set_mode(&bin, file_mode);
+    bin
+}
+
+fn run_init_with_path(
+    root: &TempRoot,
+    home: &Path,
+    path_env: Option<&std::ffi::OsStr>,
+    extra_args: &[&str],
+) -> Output {
+    let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
+    cmd.env("HOME", home)
+        .env("FORMATION_HOME", home.join(".formation"))
+        .arg("init")
+        .args(extra_args);
+    match path_env {
+        Some(value) => {
+            cmd.env("PATH", value);
+        }
+        None => {
+            cmd.env_remove("PATH");
+        }
+    }
+    SpawnedChild::spawn(&mut cmd).wait_within(Duration::from_secs(10))
+}
+
+/// `formation init` diagnoses `PATH` reachability without searching untrusted directories,
+/// distinguishes filtered candidates from verified launcher commands, flags preceding untrusted
+/// `PATH` entries fail-closed, and escapes control bytes in human output.
+#[test]
+fn init_diagnoses_hook_executable_path_reachability_and_trust() {
+    let cases = [
+        (
+            "minimal_gui_path_ignores_unlisted_local_bin",
+            "missing",
+            false,
+        ),
+        ("unset_path", "missing", false),
+        ("shell_only_local_bin", "shell_only", false),
+        ("shell_only_cargo_bin", "shell_only", false),
+        ("shell_only_nvm_bin", "shell_only", false),
+        ("shell_only_fnm_bin", "shell_only", false),
+        (
+            "shell_only_homebrew_bin_group_writable",
+            "shell_only",
+            false,
+        ),
+        ("reachable_non_shell_bin", "candidate", false),
+        ("reachable_symlink_to_cargo_bin", "candidate", false),
+        ("candidate_before_untrusted_dir", "candidate", false),
+        ("untrusted_relative_dot_path", "missing", true),
+        ("untrusted_empty_path_segment", "missing", true),
+        ("untrusted_parent_segment_path", "missing", true),
+        ("untrusted_world_writable_dir", "missing", true),
+        ("untrusted_world_writable_file", "missing", true),
+        ("untrusted_symlink_to_world_writable_dir", "missing", true),
+        ("skips_untrusted_before_reachable", "untrusted_path", true),
+        ("relative_entry_before_reachable", "untrusted_path", true),
+        ("non_executable_formation_file", "missing", false),
+        ("control_char_in_shell_only_path", "shell_only", false),
+    ];
+
+    for (case, expected_status, expected_untrusted) in cases {
+        let root = TempRoot::new("FORMATION").unwrap();
+        let home = root.home();
+        make_dir(&home.join(".claude"), 0o755);
+        let empty_bin = root.path().join("empty-sys");
+        make_dir(&empty_bin, 0o755);
+        let mut expected_bin: Option<PathBuf> = None;
+
+        let path_value: Option<std::ffi::OsString> = match case {
+            "minimal_gui_path_ignores_unlisted_local_bin" => {
+                // Present on disk under ~/.local/bin, but absent from the minimal GUI PATH.
+                make_fake_formation(&home.join(".local/bin"), 0o755, 0o755);
+                Some(empty_bin.as_os_str().to_os_string())
+            }
+            "unset_path" => None,
+            "shell_only_local_bin" => {
+                let dir = home.join(".local/bin");
+                expected_bin = Some(make_fake_formation(&dir, 0o755, 0o755));
+                Some(std::env::join_paths([&dir, &empty_bin]).unwrap())
+            }
+            "shell_only_cargo_bin" => {
+                let dir = home.join(".cargo/bin");
+                expected_bin = Some(make_fake_formation(&dir, 0o755, 0o755));
+                Some(std::env::join_paths([&dir, &empty_bin]).unwrap())
+            }
+            "shell_only_nvm_bin" => {
+                let dir = home.join(".nvm/versions/node/v22.0.0/bin");
+                expected_bin = Some(make_fake_formation(&dir, 0o755, 0o755));
+                Some(std::env::join_paths([&dir, &empty_bin]).unwrap())
+            }
+            "shell_only_fnm_bin" => {
+                let dir = home.join(".fnm/aliases/default/bin");
+                expected_bin = Some(make_fake_formation(&dir, 0o755, 0o755));
+                Some(std::env::join_paths([&dir, &empty_bin]).unwrap())
+            }
+            "shell_only_homebrew_bin_group_writable" => {
+                let dir = root.path().join("opt/homebrew/bin");
+                expected_bin = Some(make_fake_formation(&dir, 0o775, 0o755));
+                Some(std::env::join_paths([&dir, &empty_bin]).unwrap())
+            }
+            "reachable_non_shell_bin" => {
+                let dir = root.bin();
+                expected_bin = Some(make_fake_formation(&dir, 0o755, 0o755));
+                Some(std::env::join_paths([&dir, &empty_bin]).unwrap())
+            }
+            "reachable_symlink_to_cargo_bin" => {
+                let target = make_fake_formation(&home.join(".cargo/bin"), 0o755, 0o755);
+                let dir = root.bin();
+                let link = dir.join("formation");
+                std::os::unix::fs::symlink(&target, &link).unwrap();
+                expected_bin = Some(link);
+                Some(std::env::join_paths([&dir, &empty_bin]).unwrap())
+            }
+            "candidate_before_untrusted_dir" => {
+                let good_dir = root.bin();
+                expected_bin = Some(make_fake_formation(&good_dir, 0o755, 0o755));
+                let evil_dir = root.path().join("evil-after");
+                make_fake_formation(&evil_dir, 0o777, 0o755);
+                set_mode(&evil_dir, 0o777);
+                Some(std::env::join_paths([&good_dir, &evil_dir]).unwrap())
+            }
+            "untrusted_relative_dot_path" => {
+                make_fake_formation(root.path(), 0o700, 0o755);
+                Some(std::ffi::OsString::from(format!(
+                    ".:{}",
+                    empty_bin.display()
+                )))
+            }
+            "untrusted_empty_path_segment" => {
+                make_fake_formation(root.path(), 0o700, 0o755);
+                Some(std::ffi::OsString::from(format!(
+                    ":{}",
+                    empty_bin.display()
+                )))
+            }
+            "untrusted_parent_segment_path" => {
+                let dir = root.bin();
+                make_fake_formation(&dir, 0o755, 0o755);
+                let with_dotdot = dir.join("..").join("bin");
+                Some(std::env::join_paths([&with_dotdot, &empty_bin]).unwrap())
+            }
+            "untrusted_world_writable_dir" => {
+                let dir = root.path().join("world-dir");
+                make_fake_formation(&dir, 0o777, 0o755);
+                set_mode(&dir, 0o777);
+                Some(std::env::join_paths([&dir, &empty_bin]).unwrap())
+            }
+            "untrusted_world_writable_file" => {
+                let dir = root.bin();
+                let bin = make_fake_formation(&dir, 0o755, 0o777);
+                set_mode(&bin, 0o777);
+                Some(std::env::join_paths([&dir, &empty_bin]).unwrap())
+            }
+            "untrusted_symlink_to_world_writable_dir" => {
+                let evil_dir = root.path().join("evil-world");
+                let target = make_fake_formation(&evil_dir, 0o777, 0o755);
+                set_mode(&evil_dir, 0o777);
+                let dir = root.bin();
+                std::os::unix::fs::symlink(&target, dir.join("formation")).unwrap();
+                Some(std::env::join_paths([&dir, &empty_bin]).unwrap())
+            }
+            "skips_untrusted_before_reachable" => {
+                let evil_dir = root.path().join("evil-first");
+                make_fake_formation(&evil_dir, 0o777, 0o755);
+                set_mode(&evil_dir, 0o777);
+                let good_dir = root.bin();
+                expected_bin = Some(make_fake_formation(&good_dir, 0o755, 0o755));
+                Some(std::env::join_paths([&evil_dir, &good_dir]).unwrap())
+            }
+            "relative_entry_before_reachable" => {
+                let good_dir = root.bin();
+                expected_bin = Some(make_fake_formation(&good_dir, 0o755, 0o755));
+                Some(std::ffi::OsString::from(format!(
+                    ".:{}",
+                    good_dir.display()
+                )))
+            }
+            "non_executable_formation_file" => {
+                let dir = root.bin();
+                make_fake_formation(&dir, 0o755, 0o644);
+                Some(std::env::join_paths([&dir, &empty_bin]).unwrap())
+            }
+            "control_char_in_shell_only_path" => {
+                let dir = home.join(".local/bin/\x1b[31mred");
+                expected_bin = Some(make_fake_formation(&dir, 0o755, 0o755));
+                Some(std::env::join_paths([&dir, &empty_bin]).unwrap())
+            }
+            _ => unreachable!("{case}"),
+        };
+
+        let json_out = run_init_with_path(&root, &home, path_value.as_deref(), &["--json"]);
+        assert!(json_out.status.success(), "{case}: {json_out:?}");
+        let report: Value = serde_json::from_slice(&json_out.stdout).unwrap();
+        assert_eq!(
+            report["hook_executable"]["status"], expected_status,
+            "{case}: {report}"
+        );
+        assert_eq!(
+            report["hook_executable"]["untrusted_preceding"], expected_untrusted,
+            "{case}: {report}"
+        );
+        assert_eq!(
+            report["hook_executable"]["verified"], false,
+            "{case}: {report}"
+        );
+        match &expected_bin {
+            Some(bin) => assert_eq!(
+                report["hook_executable"]["candidate"],
+                bin.to_string_lossy().as_ref(),
+                "{case}: {report}"
+            ),
+            None => assert!(
+                report["hook_executable"].get("candidate").is_none(),
+                "{case}: {report}"
+            ),
+        }
+        let next = report["next"].as_array().unwrap();
+        let last_next = next.last().unwrap().as_str().unwrap();
+        match expected_status {
+            "missing" => {
+                assert!(
+                    last_next.contains("Warning:") && last_next.contains("exit 0"),
+                    "{case}: {last_next}"
+                );
+            }
+            "untrusted_path" => {
+                assert!(
+                    last_next.contains("Warning:")
+                        && last_next.contains("earlier untrusted PATH entry")
+                        && last_next.contains("unfiltered lookup"),
+                    "{case}: {last_next}"
+                );
+            }
+            "shell_only" => {
+                assert!(
+                    last_next.contains("Warning:")
+                        && last_next.contains("shell-only")
+                        && last_next.contains("unverified"),
+                    "{case}: {last_next}"
+                );
+            }
+            "candidate" => {
+                assert!(
+                    !last_next.contains("Warning:")
+                        && last_next.contains("filtered scan found candidate")
+                        && last_next.contains("unverified here"),
+                    "{case}: {last_next}"
+                );
+            }
+            _ => unreachable!(),
+        }
+
+        let human_out = run_init_with_path(&root, &home, path_value.as_deref(), &[]);
+        assert!(human_out.status.success(), "{case}: {human_out:?}");
+        let stdout = std::str::from_utf8(&human_out.stdout).unwrap();
+        match expected_status {
+            "missing" => assert!(
+                stdout.contains("warning: no trusted `formation` candidate found on PATH"),
+                "{case}: {stdout}"
+            ),
+            "untrusted_path" => assert!(
+                stdout.contains("warning: an untrusted PATH entry precedes `formation` candidate"),
+                "{case}: {stdout}"
+            ),
+            "shell_only" => assert!(
+                stdout.contains("warning: filtered PATH scan found `formation` candidate ")
+                    && stdout.contains("shell-only directory"),
+                "{case}: {stdout}"
+            ),
+            "candidate" => assert!(
+                !stdout.contains("warning:")
+                    && stdout.contains("note: filtered PATH scan found `formation` candidate ")
+                    && stdout.contains("unverified"),
+                "{case}: {stdout}"
+            ),
+            _ => unreachable!(),
+        }
+        if case == "control_char_in_shell_only_path" {
+            assert!(!stdout.contains('\x1b'), "{case}: raw ESC in {stdout:?}");
+            assert!(
+                stdout.contains("\\u{1b}"),
+                "{case}: missing escape {stdout}"
+            );
+        }
+    }
+
+    // When every detected provider is skipped (plugin-managed), no hook_executable is emitted.
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home();
+    let plugins = home.join(".claude/plugins/installed_plugins.json");
+    make_dir(plugins.parent().unwrap(), 0o755);
+    std::fs::write(
+        &plugins,
+        r#"{"version":2,"plugins":{"formation@formation-local":[{"scope":"user"}]}}"#,
+    )
+    .unwrap();
+    let report = init(&root, &[]);
+    assert!(report.get("hook_executable").is_none(), "{report}");
+    assert!(report["next"].as_array().unwrap().is_empty(), "{report}");
+}

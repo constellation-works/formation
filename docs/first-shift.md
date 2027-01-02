@@ -4,7 +4,7 @@ summary: How to run a first shift, from the setup it needs to the one line you t
 reader: someone who has installed Formation and has never run a shift
 question: how do I run my first shift?
 created_date: 2026-12-10
-updated_date: 2026-12-27
+updated_date: 2027-01-02
 ---
 
 # Your first shift
@@ -67,7 +67,9 @@ npm install -g @orbit-tools/formation
 formation init
 ```
 
-`formation init` installs the skill and hooks for each client whose configuration directory exists. Then open a **new** chat, because an open chat keeps the hooks it started with. Codex also asks you to trust the hooks once. [Usage](usage.md#plugin-package) lists other ways to install, and what to do when `init` skips a client.
+`formation init` installs the skill and hooks for each client whose configuration directory exists, and checks whether `formation` is reachable on `PATH`. Then open a **new** chat, because an open chat keeps the hooks it started with. Codex also asks you to trust the hooks once. [Usage](usage.md#plugin-package) lists other ways to install, and what to do when `init` skips a client.
+
+Hooks invoke `formation` by name and exit silently when it is missing. `init` runs a non-executing filtered `PATH` check and warns if no trusted candidate is found, an untrusted `PATH` entry precedes it, or the candidate lives in a shell-only directory (`~/.local/bin`, `~/.cargo/bin`, Homebrew, `nvm` or `fnm`) that macOS desktop apps may not inherit. If you see a warning, clean `PATH` or start the client with that `PATH`.
 
 ### A client that can start sessions
 

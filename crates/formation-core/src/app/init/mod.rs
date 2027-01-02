@@ -20,7 +20,7 @@ pub mod uninstall;
 
 use cw_base::{Error, Kind};
 use formation_store::scaffold;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use crate::Env;
 use crate::composition::{self, InitEnv};
@@ -119,6 +119,41 @@ pub struct ProviderReport {
     pub items: Vec<Item>,
 }
 
+/// Outcome of a bounded, non-executing filtered scan of the invoking `PATH` for `formation`.
+///
+/// This scan never runs the candidate and never invokes a client's own launcher lookup, so even
+/// `Candidate` is unverified (`verified: false`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExecutableStatus {
+    /// Found a candidate in a trusted absolute `PATH` directory outside shell-only user or
+    /// package-manager locations, with no untrusted `PATH` entry preceding it (still unverified).
+    Candidate,
+    /// Found a candidate in a shell-only directory that desktop apps launched outside a shell may
+    /// not inherit, with no untrusted `PATH` entry preceding it.
+    ShellOnly,
+    /// Found a trusted candidate, but an empty, relative, dot-segment, or world-writable `PATH`
+    /// entry precedes it, so a launcher's unfiltered lookup may shadow it.
+    UntrustedPath,
+    /// No executable candidate was found in any trusted absolute directory on `PATH`.
+    Missing,
+}
+
+/// Diagnostic for whether the invoking `PATH` exposes a trusted `formation` candidate for hooks.
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+pub struct HookExecutable {
+    /// Filtered `PATH` scan classification.
+    pub status: ExecutableStatus,
+    /// Candidate path found by the filtered `PATH` scan, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub candidate: Option<PathBuf>,
+    /// Whether an empty, relative, dot-segment, or world-writable `PATH` entry preceded the
+    /// candidate (or appeared on `PATH` when no trusted candidate matched).
+    pub untrusted_preceding: bool,
+    /// Always `false`: `init` does not execute candidates or inspect a client launcher's `PATH`.
+    pub verified: bool,
+}
+
 /// What `formation init` did.
 #[derive(Debug, serde::Serialize)]
 pub struct Report {
@@ -128,6 +163,9 @@ pub struct Report {
     pub providers: Vec<ProviderReport>,
     /// Whether any file or directory changed.
     pub changed: bool,
+    /// Reachability of `formation` on the current `PATH` when hooks were installed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hook_executable: Option<HookExecutable>,
     /// Steps left to the operator.
     pub next: Vec<String>,
 }
@@ -299,11 +337,16 @@ fn install_with(roots: &InitEnv, cmd: &Command<'_>) -> Result<Report, Error> {
         status: receipt_status,
         detail: None,
     });
-    let next = next_steps(&reports);
+    let any_installed = reports
+        .iter()
+        .any(|report| report.status == ProviderStatus::Installed);
+    let hook_executable = any_installed.then(|| diagnose_hook_executable(roots));
+    let next = next_steps(&reports, hook_executable.as_ref());
     Ok(Report {
         home,
         providers: reports,
         changed,
+        hook_executable,
         next,
     })
 }
@@ -461,7 +504,93 @@ fn duty_example(path: &Path, example: &[u8]) -> Result<Item, Error> {
     })
 }
 
-fn next_steps(reports: &[ProviderReport]) -> Vec<String> {
+fn diagnose_hook_executable(roots: &InitEnv) -> HookExecutable {
+    let search = roots.find_trusted_program("formation");
+    let Some(candidate) = search.candidate else {
+        return HookExecutable {
+            status: ExecutableStatus::Missing,
+            candidate: None,
+            untrusted_preceding: search.untrusted_preceding,
+            verified: false,
+        };
+    };
+    let status = if search.untrusted_preceding {
+        ExecutableStatus::UntrustedPath
+    } else if candidate
+        .parent()
+        .is_some_and(|dir| is_shell_only_dir(dir, roots.user_home()))
+    {
+        ExecutableStatus::ShellOnly
+    } else {
+        ExecutableStatus::Candidate
+    };
+    HookExecutable {
+        status,
+        candidate: Some(candidate),
+        untrusted_preceding: search.untrusted_preceding,
+        verified: false,
+    }
+}
+
+/// Whether `dir` is a user-home or shell-configured package-manager directory that desktop GUI
+/// apps launched outside an interactive shell (such as macOS Finder or Dock) may not inherit.
+fn is_shell_only_dir(dir: &Path, user_home: &Path) -> bool {
+    let canonical_dir = scaffold::canonical(dir).ok();
+    if !user_home.as_os_str().is_empty() {
+        if dir.starts_with(user_home) {
+            return true;
+        }
+        if let (Some(resolved_dir), Ok(resolved_home)) =
+            (canonical_dir.as_deref(), scaffold::canonical(user_home))
+            && resolved_dir.starts_with(&resolved_home)
+        {
+            return true;
+        }
+    }
+    is_shell_managed_prefix(dir)
+        || canonical_dir
+            .as_deref()
+            .is_some_and(is_shell_managed_prefix)
+}
+
+fn is_shell_managed_prefix(dir: &Path) -> bool {
+    const PREFIXES: &[&str] = &["/opt/homebrew", "/home/linuxbrew/.linuxbrew", "/opt/local"];
+    if PREFIXES.iter().any(|prefix| dir.starts_with(prefix)) {
+        return true;
+    }
+    let mut previous_local = false;
+    for part in dir.components() {
+        let Component::Normal(segment) = part else {
+            previous_local = false;
+            continue;
+        };
+        let Some(name) = segment.to_str() else {
+            previous_local = false;
+            continue;
+        };
+        if matches!(
+            name,
+            ".nvm"
+                | ".fnm"
+                | ".volta"
+                | ".asdf"
+                | ".mise"
+                | ".nodenv"
+                | ".cargo"
+                | ".linuxbrew"
+                | "homebrew"
+        ) {
+            return true;
+        }
+        if previous_local && name == "bin" {
+            return true;
+        }
+        previous_local = name == ".local";
+    }
+    false
+}
+
+fn next_steps(reports: &[ProviderReport], hook_executable: Option<&HookExecutable>) -> Vec<String> {
     let mut next = Vec::new();
     let installed = |provider| {
         reports
@@ -483,10 +612,67 @@ fn next_steps(reports: &[ProviderReport]) -> Vec<String> {
             "Antigravity: open a new conversation so it loads the Formation plugin.",
         ));
     }
-    if !next.is_empty() {
-        next.push(String::from(
-            "Keep `formation` on PATH: the hooks call it by name and do nothing when it is missing.",
-        ));
+    if let Some(executable) = hook_executable {
+        match executable.status {
+            ExecutableStatus::Missing => {
+                let extra = if executable.untrusted_preceding {
+                    " Untrusted PATH entries (empty, relative, dot-segment, or world-writable) \
+                     were skipped and not trusted."
+                } else {
+                    ""
+                };
+                next.push(format!(
+                    "Warning: no trusted `formation` candidate was found on PATH.{extra} \
+                     Installed hooks call `formation` by name and exit 0 without delivering mail \
+                     when it is missing. Add a trusted directory holding `formation` to PATH and \
+                     ensure desktop apps inherit it (macOS apps launched from Finder or Dock do \
+                     not read shell startup files), then open a new chat."
+                ));
+            }
+            ExecutableStatus::UntrustedPath => {
+                let found = executable
+                    .candidate
+                    .as_deref()
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_default();
+                next.push(format!(
+                    "Warning: filtered PATH scan found candidate {found}, but an earlier \
+                     untrusted PATH entry (empty, relative, dot-segment, or world-writable) \
+                     precedes it. Shipped hooks use the launcher's unfiltered lookup, which may \
+                     shadow that candidate or differ in desktop apps. Remove untrusted PATH \
+                     entries, keep `formation` in a trusted directory inherited by your client, \
+                     and verify delivery in a new chat."
+                ));
+            }
+            ExecutableStatus::ShellOnly => {
+                let found = executable
+                    .candidate
+                    .as_deref()
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_default();
+                next.push(format!(
+                    "Warning: filtered PATH scan found candidate {found} (not executed; launcher \
+                     lookup unverified), which is in a shell-only directory that desktop apps \
+                     launched outside your shell (such as from macOS Finder or Dock) may not \
+                     inherit. Launch the client from a shell with that PATH or expose `formation` \
+                     on the desktop PATH (for example via /usr/local/bin or launchd user PATH), \
+                     then open a new chat."
+                ));
+            }
+            ExecutableStatus::Candidate => {
+                let found = executable
+                    .candidate
+                    .as_deref()
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_default();
+                next.push(format!(
+                    "Keep `formation` on PATH (filtered scan found candidate {found}; not \
+                     executed, and the client launcher's own lookup and desktop PATH are \
+                     unverified here): hooks call `formation` by name and exit 0 without \
+                     delivering mail when it is missing."
+                ));
+            }
+        }
     }
     next
 }

@@ -1,7 +1,7 @@
 //! Installation and removal output: the report as JSON, or a summary a person can scan.
 
 use formation_core::app::init::uninstall::Report as UninstallReport;
-use formation_core::app::init::{Item, ProviderStatus, Report, Status};
+use formation_core::app::init::{ExecutableStatus, Item, ProviderStatus, Report, Status};
 use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
@@ -67,10 +67,35 @@ fn human(report: &Report) -> ExitCode {
                 )?,
             }
         }
+        if let Some(exec) = &report.hook_executable {
+            let candidate = exec
+                .candidate
+                .as_deref()
+                .map(|path| cw_cli::escape(&path.to_string_lossy()).into_owned())
+                .unwrap_or_default();
+            match exec.status {
+                ExecutableStatus::Missing => writeln!(
+                    out,
+                    "warning: no trusted `formation` candidate found on PATH (unverified); hooks exit silently without delivering mail until clients can find it"
+                )?,
+                ExecutableStatus::UntrustedPath => writeln!(
+                    out,
+                    "warning: an untrusted PATH entry precedes `formation` candidate {candidate} (unverified); the client's unfiltered lookup may shadow it"
+                )?,
+                ExecutableStatus::ShellOnly => writeln!(
+                    out,
+                    "warning: filtered PATH scan found `formation` candidate {candidate} in a shell-only directory (unverified); desktop apps launched outside your shell may not inherit it"
+                )?,
+                ExecutableStatus::Candidate => writeln!(
+                    out,
+                    "note: filtered PATH scan found `formation` candidate {candidate} (not executed; client launcher lookup and desktop PATH are unverified)"
+                )?,
+            }
+        }
         if !report.next.is_empty() {
             writeln!(out, "next:")?;
             for step in &report.next {
-                writeln!(out, "  {step}")?;
+                writeln!(out, "  {}", display_line(step))?;
             }
         }
         Ok(())

@@ -75,6 +75,20 @@ pub enum Entry {
     Other,
 }
 
+/// Result of probing one `PATH` directory for an executable without running it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TrustedExecutable {
+    /// Found an executable regular file in a non-world-writable directory whose target and
+    /// canonical parent directory are also not world-writable.
+    Candidate(PathBuf),
+    /// The directory itself is world-writable, or `dir/program` exists as a world-writable
+    /// executable or points into a world-writable parent directory, so a launcher's unfiltered
+    /// `PATH` lookup may resolve an untrusted target here.
+    Untrusted,
+    /// The directory is not world-writable (or absent) and contains no executable `program`.
+    Absent,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum OwnedFile {
     Missing,
@@ -421,6 +435,44 @@ pub fn create_file(path: &Path, bytes: &[u8]) -> Result<bool, Error> {
 #[must_use]
 pub fn is_executable(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && mode_of(&meta) & 0o111 != 0)
+}
+
+/// Inspect `dir` for an executable `program` (following links) without executing or reading bytes,
+/// distinguishing a trusted candidate from a world-writable (`0o002`) directory or target.
+#[must_use]
+pub fn check_trusted_executable_in(dir: &Path, program: &str) -> TrustedExecutable {
+    let Ok(dir_meta) = std::fs::metadata(dir) else {
+        return TrustedExecutable::Absent;
+    };
+    if !dir_meta.is_dir() {
+        return TrustedExecutable::Absent;
+    }
+    if mode_of(&dir_meta) & 0o002 != 0 {
+        return TrustedExecutable::Untrusted;
+    }
+    let candidate = dir.join(program);
+    let Ok(file_meta) = std::fs::metadata(&candidate) else {
+        return TrustedExecutable::Absent;
+    };
+    if !file_meta.is_file() || mode_of(&file_meta) & 0o111 == 0 {
+        return TrustedExecutable::Absent;
+    }
+    if mode_of(&file_meta) & 0o002 != 0 {
+        return TrustedExecutable::Untrusted;
+    }
+    let Ok(resolved) = std::fs::canonicalize(&candidate) else {
+        return TrustedExecutable::Untrusted;
+    };
+    let Some(parent) = resolved.parent() else {
+        return TrustedExecutable::Untrusted;
+    };
+    let Ok(parent_meta) = std::fs::metadata(parent) else {
+        return TrustedExecutable::Untrusted;
+    };
+    if !parent_meta.is_dir() || mode_of(&parent_meta) & 0o002 != 0 {
+        return TrustedExecutable::Untrusted;
+    }
+    TrustedExecutable::Candidate(candidate)
 }
 
 /// Create `path` and its missing parents below `root` (`0700` each), refusing a link or a
