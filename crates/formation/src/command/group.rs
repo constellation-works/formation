@@ -222,10 +222,12 @@ from PATH, outside any database lock. A `status` retry for a seat left `starting
 interrupted run reuses its stored token and reconciles it before any new launch; `rename` sends
 the session and title with no pre-call start record. Only a reply naming a valid session with the
 planned provider, model and effort binds the seat; the binding, session route, occupant generation
-and verified identity commit together, and Formation never substitutes a provider or model. A seat
-with no adapter stays a pending manual start with its join command. Online seats get one chat
-title with a single [<group>] prefix; a host that cannot rename is reported once, and headless
-sessions need no title.
+and verified identity commit together, and Formation never substitutes a provider or model. With
+no adapter on PATH, a seat that no session holds stays a pending `manual` start with its join
+command. A seat a session already joined by hand is `joined`: no adapter verified it, so it needs
+no join command. A seat left `starting` is `uncertain` until its adapter is restored and rerunning
+the start for that seat reconciles it. Online seats get one chat title with a single [<group>]
+prefix; a host that cannot rename is reported once, and headless sessions need no title.
 
 --replace hands one seat to a new session at the occupant generation you read. Only the seat's
 own session, the colonel or the general may hand it off. The seat, its history and its workspace
