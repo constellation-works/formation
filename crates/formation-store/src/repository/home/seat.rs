@@ -652,24 +652,6 @@ impl GroupSeats<'_> {
         }
         .names()
     }
-
-    /// Up to `limit` seat names in this group, ordered alphabetically.
-    pub fn names(&self, limit: usize) -> Result<Vec<String>, Error> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT name FROM group_seat WHERE group_id = ?1 ORDER BY name ASC LIMIT ?2")
-            .map_err(error::sql)?;
-        stmt.query_map(
-            params![
-                self.group_id.as_str(),
-                i64::try_from(limit).unwrap_or(i64::MAX),
-            ],
-            |row| row.get(0),
-        )
-        .map_err(error::sql)?
-        .collect::<Result<_, _>>()
-        .map_err(error::sql)
-    }
 }
 
 struct RawSeatRow {
@@ -762,29 +744,6 @@ pub(super) fn verify_session_route(
         && bound.name == seat_name
         && bound.generation == expected_generation
         && bound.session_id.as_ref() == Some(session))
-}
-
-/// Read all occupant-generation history entries involving `session` (as bound or replaced).
-pub(super) fn session_history(
-    conn: &Connection,
-    session: &SessionId,
-    has_session_routing: bool,
-) -> Result<Vec<SeatHistoryEntry>, Error> {
-    if !has_session_routing {
-        return Ok(Vec::new());
-    }
-    let query = format!(
-        "SELECT {HISTORY_COLUMNS} FROM group_seat_history
-          WHERE session_id = ?1 OR replaced_session_id = ?1
-          ORDER BY at ASC, group_id ASC, seat ASC, generation ASC"
-    );
-    let mut stmt = conn.prepare(&query).map_err(error::sql)?;
-    let rows = stmt
-        .query_map([session.as_str()], decode_raw_history)
-        .map_err(error::sql)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(error::sql)?;
-    rows.into_iter().map(validate_raw_history).collect()
 }
 
 /// Clear active indexed routes, session bindings and waiter leases when a group closes, bumping
