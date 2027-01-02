@@ -91,9 +91,11 @@ const NAMED: &str = "Group, as an alternative to GROUP [no default]";
 /// `--group` on a command that needs a seat, so never takes the only group that is not closed.
 const SEATED: &str = "Group [default: $FORMATION_GROUP or session's]";
 
-/// `--group` on a duty read. With `--assigned` it names a stored group; offline it is refused.
-const DUTY_READ: &str =
-    "Stored group name [default: $FORMATION_GROUP, session's, or sole not closed]";
+/// `--group` on a duty read. The first line fits the option row; the rest explains its default.
+const DUTY_READ: &str = "With --assigned; stored name [default: env, session, or sole open]\n\
+`--group` accepts a stored group name, never a path. When omitted, FORMATION_GROUP takes \
+precedence over the joined session. From a sessionless operator terminal, the sole non-closed \
+group is selected; zero or several such groups are refused.";
 
 /// The command paths in [`GROUP_HELP`] whose `--group` takes a stored group name and never a
 /// path. Their value is `NAME`, not the root's `NAME|PATH`, because the command refuses a path.
@@ -203,9 +205,16 @@ fn scope_group_help(command: clap::Command) -> clap::Command {
     else {
         return command;
     };
-    GROUP_HELP.iter().fold(command, |command, (path, help)| {
+    let command = GROUP_HELP.iter().fold(command, |command, (path, help)| {
         let arg = match help {
-            Some(help) => group.clone().help(*help).long_help(None),
+            Some(help) => {
+                let help = if STORED_NAME.contains(path) {
+                    help.lines().next().unwrap_or(*help)
+                } else {
+                    *help
+                };
+                group.clone().help(help).long_help(None)
+            }
             None => group.clone(),
         };
         let arg = if STORED_NAME.contains(path) {
@@ -214,6 +223,40 @@ fn scope_group_help(command: clap::Command) -> clap::Command {
             arg
         };
         add_at(command, path, arg, Vec::new())
+    });
+    add_duty_read_help(
+        add_duty_read_help(command, &["duty", "list"], "list --json"),
+        &["duty", "show"],
+        "show lieutenant --json",
+    )
+}
+
+/// Add the shared selector details and example to each duty read page.
+fn add_duty_read_help(command: clap::Command, path: &[&str], example: &str) -> clap::Command {
+    let Some((name, rest)) = path.split_first() else {
+        return command;
+    };
+    command.mut_subcommands(|sub| {
+        if sub.get_name() != *name {
+            return sub;
+        }
+        if rest.is_empty() {
+            let existing = sub
+                .get_after_help()
+                .map(ToString::to_string)
+                .unwrap_or_default();
+            let detail = DUTY_READ.lines().skip(1).collect::<Vec<_>>().join("\n");
+            let after_help = if existing.is_empty() {
+                detail
+            } else {
+                format!("{existing}\n\n{detail}")
+            };
+            sub.after_help(format!(
+                "{after_help}\n\nExample:\n  formation duty {example}"
+            ))
+        } else {
+            add_duty_read_help(sub, rest, example)
+        }
     })
 }
 
