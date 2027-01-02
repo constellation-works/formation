@@ -19,19 +19,34 @@ is back on `PATH`.
 npm install -g @orbit-tools/formation   # or install a release binary
 ```
 
-Choose one integration path per client:
+Choose a checkout install route:
 
-- **Plugin install (from a checkout):** Run `make update-plugins`, or add this
-  checkout as the `formation-local` marketplace and install the plugin
-  (`/plugin install formation@formation-local` in Claude Code,
-  `codex plugin add formation@formation-local` in Codex, or
-  `agy plugin install ./plugin` in Antigravity). If you run `formation init`
-  afterward, `init` **skips** any client whose Formation plugin is already
-  installed so hooks are not registered twice, and only creates
-  `~/.formation/duty.toml` or installs for other detected clients.
+- **Update every available client:** Run `make update-plugins`. It attempts
+  Codex when `codex` is on `PATH` and Claude Code when `claude` is on `PATH`;
+  it also attempts Antigravity when `agy` is on `PATH`. At least one of those
+  three client commands must be available. To install for only one client, use
+  that client's manual command below instead of `make update-plugins`.
+- **Install the plugin for one client:** Run only that client's manual steps.
+  In Claude Code, add this checkout as the `formation-local` marketplace, then
+  run `/plugin install formation@formation-local`. In Codex, run
+  `codex plugin marketplace add "$PWD"`, then
+  `codex plugin add formation@formation-local`. In Antigravity, run
+  `agy plugin install ./plugin`.
 - **Standalone `formation init`:** Run `formation init` instead of installing
   the plugin to write the embedded skill and hooks directly into each detected
   client's user configuration.
+
+If you run `formation init` after installing the plugin, it **skips** provider
+hook installation for clients whose Formation plugin is already installed, so
+hooks are not registered twice. It still ensures the Formation home exists,
+creates the example `duty.toml` only when the Formation home has no file there,
+and creates or updates the Formation-home receipt `init.json`. By default,
+those paths are `~/.formation/duty.toml` and `~/.formation/init.json`; both use
+`$FORMATION_HOME` when set. The receipt tracks provider files and hook groups
+managed by `formation init`; it is preserved when already current. These two
+Formation-home files are separate from the provider configuration files where
+standalone `init` installs hooks. Even when every provider install is skipped,
+`init.json` is still created or preserved.
 
 Open a new chat after installing so the hooks load. A chat that is already
 open keeps the hooks it started with.
