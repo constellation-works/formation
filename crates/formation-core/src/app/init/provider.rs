@@ -547,7 +547,8 @@ fn merge_hooks_with_status(
             path: path.to_path_buf(),
             reason: detail.to_owned(),
         }),
-        recovery: (!wanted.is_empty() && command != Command::Preview).then_some(events),
+        recovery: (!wanted.is_empty() && command != Command::Preview)
+            .then(|| merge_skipped(prior_skip, events)),
     };
     let (current, mode) = match scaffold::inspect(path)? {
         Entry::Missing if wanted.is_empty() => {
@@ -621,11 +622,22 @@ fn merge_hooks_with_status(
     })
 }
 
+/// Keep every unresolved skipped event across repeated unmergeable runs until a merge succeeds.
+fn merge_skipped(prior_skip: Option<&[String]>, current_skip: Vec<String>) -> Vec<String> {
+    let mut events: BTreeSet<String> = prior_skip
+        .into_iter()
+        .flat_map(|prior| prior.iter().cloned())
+        .collect();
+    events.extend(current_skip);
+    events.into_iter().collect()
+}
+
 /// Which events may be reinstalled after an earlier `init` preserved an unmergeable hook file.
 ///
 /// Retaining `before` in `init.json` keeps ownership of healthy sibling events and preserves
 /// intentional opt-outs across in-place repairs, while still letting a repaired event or a clean
-/// replacement file without Formation's hook keys reinstall the missing hooks.
+/// replacement file without Formation's hook keys (including `{}`, `{"hooks": {}}`, or a document
+/// containing only unrelated user hook events) reinstall every missing hook.
 fn recovery_events(
     document: &Value,
     wanted: &Groups,
@@ -639,11 +651,8 @@ fn recovery_events(
         return BTreeSet::new();
     }
     let hooks = document.get("hooks").and_then(Value::as_object);
-    let whole_file_replacement = if skipped_events.is_empty() {
-        hooks.is_none_or(|map| before.keys().all(|event| !map.contains_key(event)))
-    } else {
-        hooks.is_none()
-    };
+    let whole_file_replacement =
+        hooks.is_none_or(|map| before.keys().all(|event| !map.contains_key(event)));
     if whole_file_replacement {
         wanted.keys().cloned().collect()
     } else {
