@@ -65,4 +65,3 @@ docs/usage.md table-cell 47
 docs/usage.md table-cell 44
 docs/usage.md table-cell 42
 docs/usage.md table-cell 42
-docs/usage.md table-cell 42

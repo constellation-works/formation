@@ -37,8 +37,18 @@ Choose a checkout install route:
   client's user configuration.
 
 If you run `formation init` after installing the plugin, it **skips** provider
-hook installation for clients whose Formation plugin is already installed, so
-hooks are not registered twice. It still ensures the Formation home exists,
+hook installation only when the plugin supplies that provider's skill and hooks
+at user scope. Codex needs a `[plugins."formation@…"]` entry in `$CODEX_HOME/config.toml`
+(default `~/.codex/config.toml`)
+with `enabled` omitted or boolean `true`; Claude Code needs a `formation@…` entry with
+a `"scope": "user"` record in `plugins/installed_plugins.json` that is not
+explicitly disabled in `settings.json`'s `enabledPlugins`. Disabled Codex
+entries, empty Claude entries, and Claude `project` or `local`-only entries
+leave the provider eligible for `init`. For Antigravity, the plugin directory
+counts only while the `init.json` receipt has no Antigravity entry. See the
+[scope and enabled-state rules](../docs/usage.md#plugin-package).
+
+`init` still ensures the Formation home exists,
 creates the example `duty.toml` only when the Formation home has no file there,
 and creates or updates the Formation-home receipt `init.json`. By default,
 those paths are `~/.formation/duty.toml` and `~/.formation/init.json`; both use
