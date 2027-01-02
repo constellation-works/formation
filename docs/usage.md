@@ -346,7 +346,11 @@ For a hand-joined seat that is not reconciling an interrupted `starting` check, 
 
 A definitive no-session reply or a different session ID fails with `reason: unverified_session`, as above. When an interrupted check has left the seat `starting`, a missing adapter or one that cannot answer instead leaves the outcome `uncertain` and keeps the pending token; with a missing adapter, the action names the reconciliation command (`reason: host_adapter_missing`) rather than `mail join`.
 
-If a run is interrupted during the check, the next `group start` finds the seat `starting`. When the adapter reports no session for the stored token, it checks the joined session ID again and launches nothing, so only `--replace` changes the occupant. A planned (non-`starting`) seat with no adapter, or an adapter that cannot start sessions, stays a pending manual start whose action names its `mail join`.
+If a run is interrupted during the check, the next `group start` finds the seat `starting`. When the adapter reports no session for the stored token, it checks the joined session ID again and launches nothing, so only `--replace` changes the occupant.
+
+With no adapter, a seat that is not `starting` is reported by whether a session holds it. A seat nobody holds stays a pending manual start (`outcome: manual`). A `planned` one names its `mail join` in the action, and a `failed` one keeps the action stored with the failure. An adapter that cannot start sessions also leaves an unheld seat pending, with its `mail join`.
+
+A held seat that is not `online` is `joined` with no join command, unless a host request failed against that occupant. That seat stays `outcome: failed` with the stored `reason`. Its action names the `--replace --generation <n>` handoff, which needs no adapter, or restoring the adapter and rerunning `group start`. A failure recorded before the session joined does not count against it.
 
 While a start is pending, `mail join` refuses another session with `start_pending`; an online seat refuses any other session with `seat_occupied`. The same `seat_occupied` refusal applies after a failed host replacement when the verified incumbent still holds the seat at the recorded generation: `mail join` refuses another session or an unbound caller, while the incumbent itself can rejoin without changing its generation. A failed initial pickup with no verified occupant leaves the seat joinable by `mail join`.
 
