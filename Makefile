@@ -204,6 +204,7 @@ docs-check:
 	python3 -B -I scripts/test-check-doc-frontmatter.py
 	python3 -B scripts/check-doc-frontmatter.py
 	python3 -B scripts/check-readme.py
+	python3 -B -I scripts/test-check-skill.py
 	python3 -B scripts/check-skill.py
 	python3 -B scripts/check-request-routing-docs.py
 	python3 -B -I scripts/test-check-usage-contracts.py

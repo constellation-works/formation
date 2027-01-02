@@ -2,11 +2,17 @@
 """Check the Formation skill budgets and links."""
 
 import argparse
+import re
 from pathlib import Path
-from markdown_link import heading_anchors, local_links
+from urllib.parse import unquote, urlsplit
+from markdown_link import heading_anchors, local_links, without_code
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_SKILL = ROOT / "plugin" / "skills" / "formation"
+SAME_REPO_PREFIXES = (
+    "https://github.com/constellation-works/formation/blob/agent-main/",
+    "https://github.com/constellation-works/formation/blob/HEAD/",
+)
 
 SKILL_MAX_BYTES = 16_000
 SKILL_MAX_LINES = 500
@@ -14,7 +20,41 @@ REFERENCE_MAX_BYTES = 16_000
 BUNDLED_DIRS = ("references", "scripts", "assets")
 
 
-def check_skill(skill_dir):
+def same_repo_links(text):
+    cleaned = without_code(text)
+    inline = re.findall(r"\]\(\s*(<[^>]+>|[^\s)]+)", cleaned)
+    references = re.findall(r"^ {0,3}\[[^\]]+\]:\s*(<[^>]+>|\S+)", cleaned, re.M)
+    seen = set()
+    for link in inline + references:
+        if link in seen:
+            continue
+        seen.add(link)
+        bare = link.strip("<>")
+        for prefix in SAME_REPO_PREFIXES:
+            if bare.startswith(prefix):
+                parsed = urlsplit(bare[len(prefix) :])
+                yield link, unquote(parsed.path), unquote(parsed.fragment)
+                break
+
+
+def check_same_repo_links(label, text, repo_root, errors):
+    repo_root = repo_root.resolve()
+    for link, rel_path, fragment in same_repo_links(text):
+        target = (repo_root / rel_path).resolve()
+        try:
+            target.relative_to(repo_root)
+        except ValueError:
+            errors.append(f"{label}: same-repo link escapes repository: {link}")
+            continue
+        if not target.exists():
+            errors.append(f"{label}: broken same-repo link: {link}")
+            continue
+        if fragment and target.suffix.lower() == ".md":
+            if fragment not in heading_anchors(target.read_text(encoding="utf-8")):
+                errors.append(f"{label}: same-repo link has no heading or anchor: {link}")
+
+
+def check_skill(skill_dir, repo_root=ROOT):
     errors = []
     skill_dir = skill_dir.resolve()
     skill_md = skill_dir / "SKILL.md"
@@ -55,6 +95,7 @@ def check_skill(skill_dir):
         if fragment and target.suffix.lower() == ".md":
             if fragment not in heading_anchors(target.read_text(encoding="utf-8")):
                 errors.append(f"SKILL.md: link has no heading or anchor: {link}")
+    check_same_repo_links("SKILL.md", skill_text, repo_root, errors)
 
     for ref in ref_files:
         if ref.suffix.lower() != ".md":
@@ -74,6 +115,7 @@ def check_skill(skill_dir):
             if fragment and target.suffix.lower() == ".md":
                 if fragment not in heading_anchors(target.read_text(encoding="utf-8")):
                     errors.append(f"{rel_ref}: link has no heading or anchor: {link}")
+        check_same_repo_links(rel_ref, ref_text, repo_root, errors)
 
     bundled_files = []
     for subdir in BUNDLED_DIRS:
