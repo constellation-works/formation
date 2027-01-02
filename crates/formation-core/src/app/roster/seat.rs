@@ -71,6 +71,13 @@ const BRIEF_ORDER: &[&str] = &[
     "open items",
 ];
 
+/// The roster seat, unit and crew that `request` would leave `target` with.
+struct NextAssignment {
+    seat: RosterSeat,
+    unit: Option<String>,
+    crew: Option<String>,
+}
+
 /// Optional tri-state field change for `roster update`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum FieldChange<T> {
@@ -791,7 +798,7 @@ pub(super) fn update(ctx: &Ctx<'_>, request: UpdateSeatRequest) -> Result<Change
         let old_unit = current_units.get(&target.name).cloned();
         let old_crew = current_crews.get(&target.name).cloned();
 
-        let (next_seat, next_unit, next_crew) = next_assignment(
+        let next = next_assignment(
             &group,
             &request,
             new_workspaces.as_deref(),
@@ -801,7 +808,7 @@ pub(super) fn update(ctx: &Ctx<'_>, request: UpdateSeatRequest) -> Result<Change
             old_crew.as_ref(),
         )?;
         let metadata_changed =
-            next_seat != *target || next_unit != old_unit || next_crew != old_crew;
+            next.seat != *target || next.unit != old_unit || next.crew != old_crew;
         if metadata_changed && matches!(record.lifecycle, GroupLifecycle::Suspended(_)) {
             return Err(Failure::Refused(
                 "group_state",
@@ -848,11 +855,11 @@ pub(super) fn update(ctx: &Ctx<'_>, request: UpdateSeatRequest) -> Result<Change
         if metadata_changed {
             group
                 .roster()
-                .upsert_seat(&next_seat, next_unit.as_deref(), next_crew.as_deref())?;
-            let launch_changed = next_seat.assigned_workspaces().first()
+                .upsert_seat(&next.seat, next.unit.as_deref(), next.crew.as_deref())?;
+            let launch_changed = next.seat.assigned_workspaces().first()
                 != target.assigned_workspaces().first()
-                || next_seat.model != target.model
-                || next_seat.effort != target.effort;
+                || next.seat.model != target.model
+                || next.seat.effort != target.effort;
             if launch_changed {
                 group.invalidate_start_assignments(std::slice::from_ref(&target.name))?;
             }
@@ -1461,7 +1468,6 @@ fn rank_lookup_alias(raw: &str) -> Option<&'static str> {
     }
 }
 
-/// The roster seat, unit and crew that `request` would leave `target` with.
 fn next_assignment(
     group: &GroupTx<'_>,
     request: &UpdateSeatRequest,
@@ -1470,7 +1476,7 @@ fn next_assignment(
     target: &RosterSeat,
     old_unit: Option<&String>,
     old_crew: Option<&String>,
-) -> Result<(RosterSeat, Option<String>, Option<String>), Error> {
+) -> Result<NextAssignment, Error> {
     let next_unit = request.unit.apply(old_unit);
     let next_workspaces = match &request.workspaces {
         FieldChange::Keep => target.assigned_workspaces(),
@@ -1526,7 +1532,11 @@ fn next_assignment(
         record: next_record,
         reports_to: next_reports_to,
     };
-    Ok((next_seat, next_unit, next_crew))
+    Ok(NextAssignment {
+        seat: next_seat,
+        unit: next_unit,
+        crew: next_crew,
+    })
 }
 
 fn resolve_parent(
