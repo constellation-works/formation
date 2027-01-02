@@ -32,7 +32,6 @@ docs/usage.md list-item 68
 docs/usage.md list-item 66
 docs/usage.md paragraph 367
 docs/usage.md paragraph 313
-docs/usage.md paragraph 266
 docs/usage.md paragraph 199
 docs/usage.md paragraph 176
 docs/usage.md paragraph 175

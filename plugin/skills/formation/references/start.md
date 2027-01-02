@@ -130,7 +130,7 @@ Add `--seat <seat>` to start only some. Formation asks the host adapter, `format
 | `reconciled` | Verified by its session, with no new launch. Nothing more |
 | `online` | Verified. Nothing more |
 | `manual` | A pending manual start. No adapter is installed, which is common. Open the chat yourself with the host's own tool, as the [host reference](#host-references) says. Its whole first message is `formation seat <seat> <group>` |
-| `joined` | The chat took the seat by hand and no adapter could check it. Confirm its model and effort yourself. The summary line still counts it as pending |
+| `joined` | The chat took the seat by hand and no adapter could check it. Confirm its model and effort yourself. The human summary counts it under `joined (unverified)`, separately from `awaiting manual start`; JSON `pending_manual` still includes it |
 | `failed` | Read `action`. To accept a different model or effort, change the seat with `roster update` first |
 | `uncertain` | Run the command in `action`. Do not open another chat: one may already be running |
 
