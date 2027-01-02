@@ -2352,6 +2352,7 @@ fn handoff_command(ctx: &Ctx<'_>, request: CommandHandoffRequest) -> Result<Comm
                     format!("seat `{}` does not exist in group `{group_id}`", request.to),
                 )
             })?;
+        let to_old_superior = to_seat.reports_to.clone();
         if to_seat.role != Rank::Lieutenant.as_str() {
             return Err(Failure::Refused(
                 "invalid_receiver",
@@ -2455,6 +2456,62 @@ fn handoff_command(ctx: &Ctx<'_>, request: CommandHandoffRequest) -> Result<Comm
                 .into());
             }
         }
+        let parent_id = target.parent_id.as_deref().ok_or_else(|| {
+            Failure::Refused(
+                "invalid_parent",
+                format!(
+                    "platoon `{}` in group `{group_id}` has no superior unit",
+                    target.unit_id
+                ),
+            )
+        })?;
+        let parent_unit = units
+            .iter()
+            .find(|unit| unit.unit_id == parent_id && unit.retired_at.is_none())
+            .ok_or_else(|| {
+                Failure::Refused(
+                    "invalid_parent",
+                    format!(
+                        "platoon `{}` superior unit `{parent_id}` is not active in group \
+                         `{group_id}`",
+                        target.unit_id
+                    ),
+                )
+            })?;
+        if !matches!(parent_unit.kind, UnitKind::Battalion | UnitKind::Company) {
+            return Err(Failure::Refused(
+                "invalid_parent",
+                format!(
+                    "platoon `{}` superior unit `{parent_id}` must be a battalion or company, \
+                     not `{}`",
+                    target.unit_id,
+                    parent_unit.kind.as_str()
+                ),
+            )
+            .into());
+        }
+        let parent_commander = parent_unit.commander_seat.as_deref().ok_or_else(|| {
+            Failure::Refused(
+                "invalid_parent",
+                format!("superior unit `{parent_id}` has no commander seat"),
+            )
+        })?;
+        if parent_commander == request.to
+            || !roster.iter().any(|seat| seat.name == parent_commander)
+            || group
+                .seats()
+                .get(parent_commander)?
+                .is_some_and(|state| state.retired_at.is_some())
+        {
+            return Err(Failure::Refused(
+                "invalid_superior",
+                format!(
+                    "superior seat `{parent_commander}` is not an active superior in group \
+                     `{group_id}`"
+                ),
+            )
+            .into());
+        }
         let old_retired = group
             .seats()
             .get(&old_commander)?
@@ -2463,8 +2520,12 @@ fn handoff_command(ctx: &Ctx<'_>, request: CommandHandoffRequest) -> Result<Comm
             target.unit_id.clone(),
             format!("{}:{old_commander}->{}", target.unit_id, request.to),
         ];
-        let reports_reparented =
-            group.transfer_platoon_command(&target.unit_id, &old_commander, &request.to)?;
+        let reports_reparented = group.transfer_platoon_command(
+            &target.unit_id,
+            &old_commander,
+            &request.to,
+            parent_commander,
+        )?;
         group
             .roster()
             .set_unit(&request.to, Some(&target.unit_id))?;
@@ -2478,13 +2539,16 @@ fn handoff_command(ctx: &Ctx<'_>, request: CommandHandoffRequest) -> Result<Comm
         let old_active =
             !old_retired && updated_roster.iter().any(|seat| seat.name == old_commander);
         for mut req in group.requests().list()? {
-            if let RequestState::Open {
+            let RequestState::Open {
                 holder: Some(holder),
             } = &req.state
-                && holder == &old_commander
-            {
-                let asker = updated_roster.iter().find(|seat| seat.name == req.asker);
-                let next = if asker
+            else {
+                continue;
+            };
+            let holder = holder.clone();
+            let asker = updated_roster.iter().find(|seat| seat.name == req.asker);
+            let next = if holder == old_commander {
+                if asker
                     .is_some_and(|seat| chain(&updated_roster, seat).any(|name| name == request.to))
                 {
                     &request.to
@@ -2498,15 +2562,35 @@ fn handoff_command(ctx: &Ctx<'_>, request: CommandHandoffRequest) -> Result<Comm
                     &actor
                 } else {
                     continue;
-                };
-                affected.push(format!("{}:{old_commander}->{next}", req.id));
-                req.state = RequestState::Open {
-                    holder: Some(next.clone()),
-                };
-                req.updated_at = now;
-                group.requests().update(&req)?;
-                group.messages().ack_request(&old_commander, &req.id)?;
-            }
+                }
+            } else if to_old_superior.as_deref() == Some(holder.as_str())
+                && holder != parent_commander
+                && holder != actor
+                && asker.is_some_and(|seat| {
+                    (seat.name == request.to
+                        || chain(&updated_roster, seat).any(|name| name == request.to))
+                        && !chain(&updated_roster, seat).any(|name| name == holder)
+                })
+            {
+                parent_commander
+            } else {
+                continue;
+            };
+            affected.push(format!("{}:{holder}->{next}", req.id));
+            req.state = RequestState::Open {
+                holder: Some(next.to_owned()),
+            };
+            req.updated_at = now;
+            group.requests().update(&req)?;
+            group.messages().ack_request(&holder, &req.id)?;
+            let mut sequence = group.messages().next_receipt()?;
+            let id = runtime::reserve_envelope_id(&group, &actor, &mut sequence, "request")?;
+            let body = format!(
+                "Request {} reassigned. Run `formation request show {}` for details.",
+                req.id, req.id,
+            );
+            let receipt = group.messages().insert(&actor, next, &id, &body, at)?;
+            group.messages().mark_request(receipt, &req.id)?;
         }
         let updated = tx.groups().update(
             &group_id,
