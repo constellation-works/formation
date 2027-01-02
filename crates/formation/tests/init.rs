@@ -3405,3 +3405,42 @@ fn init_warns_and_gives_recovery_step_when_antigravity_hooks_are_preserved() {
         );
     }
 }
+
+/// Creating `init.json` on the first run counts as `changed: true` even when every detected
+/// provider is skipped as plugin-managed and `duty.toml` already exists; the immediate rerun
+/// writes nothing and reports `changed: false`.
+#[test]
+fn init_counts_first_receipt_creation_as_changed_and_rerun_as_unchanged() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home();
+    make_dir(&home.join(".claude/plugins"), 0o755);
+    std::fs::write(
+        home.join(".claude/plugins/installed_plugins.json"),
+        r#"{"version":2,"plugins":{"formation@formation-local":[{"scope":"user"}]}}"#,
+    )
+    .unwrap();
+    make_dir(&home.join(".formation"), 0o700);
+    std::fs::write(home.join(".formation/duty.toml"), "[duty.global]\n").unwrap();
+    set_mode(&home.join(".formation/duty.toml"), 0o600);
+
+    let first = init(&root, &[]);
+    assert_eq!(provider(&first, "claude")["status"], "skipped", "{first}");
+    let first_receipt = first["home"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["path"] == "<home>/.formation/init.json")
+        .unwrap();
+    assert_eq!(first_receipt["status"], "created", "{first}");
+    assert_eq!(first["changed"], json!(true), "{first}");
+
+    let second = init(&root, &[]);
+    let second_receipt = second["home"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["path"] == "<home>/.formation/init.json")
+        .unwrap();
+    assert_eq!(second_receipt["status"], "unchanged", "{second}");
+    assert_eq!(second["changed"], json!(false), "{second}");
+}

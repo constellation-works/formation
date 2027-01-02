@@ -2,8 +2,8 @@
 
 use cw_cli::{Cell, Column, Sink, Table};
 use formation_core::app::group::{
-    GroupChangeReport, GroupOpening, PlanApplication, SeatPickup, StaffedSeat, Staffing,
-    StartReport,
+    GroupChangeReport, GroupOpening, PickupOutcome, PlanApplication, SeatPickup, StaffedSeat,
+    Staffing, StartReport,
 };
 use std::io::Write;
 use std::process::ExitCode;
@@ -111,15 +111,39 @@ pub(super) fn start_output(report: &StartReport, mode: Mode) -> ExitCode {
     if mode == Mode::Json {
         return json::write_json(&serde_json::json!(report));
     }
-    let header = format!(
-        "group {}: {} online, {} pending manual, {} failed, {} uncertain of {} agent seats",
-        display_line(&report.group),
-        report.online,
-        report.pending_manual,
-        report.failed,
-        report.uncertain,
-        report.agent_seats
-    );
+    let joined = report
+        .seats
+        .iter()
+        .filter(|seat| seat.outcome == PickupOutcome::Joined)
+        .count();
+    let manual = report
+        .seats
+        .iter()
+        .filter(|seat| seat.outcome == PickupOutcome::Manual)
+        .count();
+    let header = if joined > 0 {
+        format!(
+            "group {}: {} online, {} joined (unverified), {} awaiting manual start, {} failed, \
+             {} uncertain of {} agent seats",
+            display_line(&report.group),
+            report.online,
+            joined,
+            manual,
+            report.failed,
+            report.uncertain,
+            report.agent_seats
+        )
+    } else {
+        format!(
+            "group {}: {} online, {} pending manual, {} failed, {} uncertain of {} agent seats",
+            display_line(&report.group),
+            report.online,
+            report.pending_manual,
+            report.failed,
+            report.uncertain,
+            report.agent_seats
+        )
+    };
     let mut notes: Vec<String> = report
         .seats
         .iter()

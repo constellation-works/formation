@@ -22,7 +22,8 @@ A grant, a rank holder or a malformed record rejects the entire file without cha
 
 Warns when any seat's rule list passes 32 rules or 8 KB, and lists any workspace named by a rule
 that no seat in the roster is staffed for. Every joined seat whose effective authority changes
-receives one mail envelope.
+receives one mail envelope. Prints a human summary on a terminal; pass --json (or pipe stdout)
+for stable JSON output.
 
 Example:
   formation house load --group g-12 < catalog.toml")]
@@ -30,6 +31,9 @@ pub(super) struct Load {
     /// Seat to act as [default: your session's; general in a terminal].
     #[arg(id = "as_seat", long = "as", value_name = "SEAT")]
     as_seat: Option<String>,
+    /// Print the result as JSON.
+    #[arg(long)]
+    json: bool,
 }
 
 pub(super) fn run(
@@ -38,7 +42,7 @@ pub(super) fn run(
     args: Load,
     queue: &dyn Fn(&str) -> bool,
 ) -> ExitCode {
-    let mode = output::resolve_mode(false);
+    let mode = output::resolve_mode(args.json);
     let env = match contract::scope_env(env, global, args.as_seat, mode) {
         Ok(env) => env,
         Err(code) => return code,

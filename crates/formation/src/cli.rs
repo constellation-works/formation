@@ -102,6 +102,14 @@ const GROUP_HELP: &[(&[&str], Option<&str>)] = &[
     (&["hook"], Some(REFUSED)),
     (&["rank"], Some(REFUSED)),
     (&["duty", "check"], Some(REFUSED)),
+    (
+        &["duty", "list"],
+        Some("Group (requires --assigned; $FORMATION_GROUP, session's, or sole open)"),
+    ),
+    (
+        &["duty", "show"],
+        Some("Group (requires --assigned; $FORMATION_GROUP, session's, or sole open)"),
+    ),
     (&["house", "check"], Some(REFUSED)),
     (
         &["group"],

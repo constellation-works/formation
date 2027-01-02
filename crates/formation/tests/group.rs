@@ -1067,3 +1067,98 @@ fn combined_provider_change_updates_added_removed_and_still_planned_starts() {
         );
     }
 }
+
+#[test]
+fn group_start_reports_joined_manual_seats_and_uses_an_antigravity_article() {
+    let plan = serde_json::to_vec(&json!({
+        "version": 1,
+        "units": [
+            {"id": "hq", "kind": "battalion"},
+            {
+                "id": "formation",
+                "kind": "platoon",
+                "parent": "hq",
+                "repo": "formation",
+                "provider": "antigravity",
+                "mode": "defend"
+            }
+        ]
+    }))
+    .unwrap();
+    let home = Home::new();
+    let opened = home.open("opening-antigravity", &plan);
+    assert_eq!(
+        seat_json(&opened, "formation-lt")["action"],
+        "join in an antigravity session: formation mail join formation-lt --group g-23"
+    );
+    home.join("0-colonel", "opening-session");
+
+    let json_report = home.ok(&["group", "start", "g-23", "--json"], b"");
+    assert_eq!(json_report["online"], 0);
+    assert_eq!(json_report["pending_manual"], 2);
+    let seats = json_report["seats"].as_array().unwrap();
+    let colonel = seats
+        .iter()
+        .find(|seat| seat["seat"] == "0-colonel")
+        .unwrap();
+    assert_eq!(colonel["outcome"], "joined", "{colonel}");
+    assert_eq!(colonel["start"], "planned", "{colonel}");
+    let colonel_action = colonel["action"].as_str().unwrap();
+    assert!(
+        colonel_action.contains("already joined") && !colonel_action.contains("mail join"),
+        "{colonel_action}"
+    );
+    let lt = seats
+        .iter()
+        .find(|seat| seat["seat"] == "formation-lt")
+        .unwrap();
+    assert_eq!(lt["outcome"], "manual", "{lt}");
+    assert_eq!(lt["start"], "planned", "{lt}");
+    assert_eq!(
+        lt["action"],
+        "join in an antigravity session: formation mail join formation-lt --group g-23"
+    );
+
+    let human = home.run(&["group", "start", "g-23"], b"");
+    assert!(human.status.success(), "{human:?}");
+    let text = String::from_utf8(human.stdout).unwrap();
+    assert!(
+        text.contains("1 joined (unverified), 1 awaiting manual start"),
+        "{text}"
+    );
+    assert!(text.contains("already joined"), "{text}");
+    assert!(text.contains("in an antigravity session"), "{text}");
+    assert!(!text.contains("a antigravity"), "{text}");
+
+    // `duty list` and `duty show` refuse `--group` without `--assigned` and accept it with
+    // `--assigned`, matching their `--help` contract.
+    let refused_list = home.run(&["duty", "list", "--group", "g-23", "--json"], b"");
+    assert_eq!(refused_list.status.code(), Some(2), "{refused_list:?}");
+    let refused_show = home.run(
+        &["duty", "show", "colonel", "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(refused_show.status.code(), Some(2), "{refused_show:?}");
+    let assigned_list = home.ok(
+        &["duty", "list", "--assigned", "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(
+        assigned_list.as_array().unwrap().len(),
+        2,
+        "{assigned_list}"
+    );
+    let assigned_show = home.ok(
+        &[
+            "duty",
+            "show",
+            "0-colonel",
+            "--assigned",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    assert_eq!(assigned_show[0]["seat"], "0-colonel", "{assigned_show}");
+}

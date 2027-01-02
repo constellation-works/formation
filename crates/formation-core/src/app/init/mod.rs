@@ -326,6 +326,11 @@ fn install_with(roots: &InitEnv, cmd: &Command<'_>) -> Result<Report, Error> {
             Status::Created
         }
     };
+    home.push(Item {
+        path: receipt_path,
+        status: receipt_status,
+        detail: None,
+    });
     let changed = home
         .iter()
         .chain(
@@ -339,11 +344,6 @@ fn install_with(roots: &InitEnv, cmd: &Command<'_>) -> Result<Report, Error> {
                 Status::Created | Status::Updated | Status::Removed
             )
         });
-    home.push(Item {
-        path: receipt_path,
-        status: receipt_status,
-        detail: None,
-    });
     let any_installed = outcomes
         .iter()
         .any(|outcome| outcome.report.status == ProviderStatus::Installed);
