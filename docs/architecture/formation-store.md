@@ -4,7 +4,7 @@ summary: Persistence contracts, SQLite driver and transactional repositories in 
 reader: a contributor adding a record type, SQLite migration, repository query or filesystem adapter
 question: what does formation-store own, how are records and storage separated, and how do callers reach stored state?
 created_date: 2026-12-08
-updated_date: 2026-12-31
+updated_date: 2027-01-02
 ---
 
 # formation-store
@@ -138,7 +138,7 @@ Links are followed by `canonical`, `is_executable`, `chmod`, and `write`'s mode-
 | Entry point | Location | Purpose |
 | --- | --- | --- |
 | `HomeStore` | `store.rs` (re-exported in `lib.rs`) | `open`, `create`, `restore_home`, `with_lock_wait`, `root`, `db_path`, `preflight`, `check`, `wal_file_bytes`, `maintain_wal_passive`, `reclaim_idle_wal`, `open_group`, `close_group`, `read`, `read_strict`, `read_compat`, `write`, `hold_seat_start`, `write_group`, `save_artifact`, `save_artifact_at_revision`, `stage_artifact_at_revision`, `verify_artifact`, `read_artifact_bytes`, `has_saved_files`, `artifact_path` and `backup_home` |
-| `HomeSnapshot` | `repository/mod.rs` (re-exported in `lib.rs`) | Read-only accessors for `predecessor`, `info`, ID-keyed `groups` (`HomeGroupRead`), single-group scoped `group` (`GroupSnapshot`), indexed `session_route`, `verify_session_route`, `session_history` and `artifacts` (`HomeArtifactRead`) |
+| `HomeSnapshot` | `repository/mod.rs` (re-exported in `lib.rs`) | Read-only accessors for `predecessor`, `info`, ID-keyed `groups` (`HomeGroupRead`), single-group scoped `group` (`GroupSnapshot`), indexed `session_route`, `verify_session_route` and `artifacts` (`HomeArtifactRead`) |
 | `HomeTx` | `repository/mod.rs` (re-exported in `lib.rs`) | Transactional accessors for `predecessor`, ID-keyed `groups` (`HomeGroupMut`), single-group scoped `group` (`GroupTx`), `artifact_record`, `publish_staged_artifact`, indexed `session_route` and `verify_session_route` |
 | `GroupSnapshot` and `GroupTx` | `repository/mod.rs` (re-exported in `lib.rs`) | Single-group scoped read/write accessors for `group_id`, `record`, `seats`, `roster`, `cards`, `grants`, `rules`, `requests`, `messages`, `watch`, `watch_reader` (`GroupTx`), `hook_waiter`, `audit`, duty history (`duty_history`, `append_duty`), `artifacts` (`GroupArtifactRead`), `pinned_duty`, `plan`, seat-start, unit, mode-checkpoint and handoff accessors |
 | `Store` | `store.rs` (re-exported in `lib.rs`) | Read-only legacy room entry points: `open`, `check_rooms`, `read_compat`, `is_closed` and `room_names` |

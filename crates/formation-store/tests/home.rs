@@ -2199,7 +2199,6 @@ fn indexed_session_routing_tracks_seat_history_and_concurrent_joins()
             .collect::<Vec<_>>(),
         vec![(1, SeatHistoryEvent::Join), (2, SeatHistoryEvent::Retire)]
     );
-    assert_eq!(snap.session_history(&s2)?.len(), 4);
     drop(snap);
 
     // 2. A stale indexed route (divergent generation) is rejected by route verification.

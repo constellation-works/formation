@@ -31,8 +31,8 @@ use crate::contract::{
     GroupUnitPrivateRecord, GroupUnitRecord, GroupUpdate, GroupUse, HOME_DB_FILENAME,
     HOME_FORMAT_VERSION, HomeStoreInfo, HomeWalFileBytes, NewGroupUnit, NewGroupUnitPrivate,
     NewSeatStart, OpenGroup, OpenGroupOutcome, OpeningAttempt, OpeningAttemptRecord, PinnedDuty,
-    RetireGroupUnit, SeatBindResult, SeatHistoryEntry, SeatStart, SessionId, StageOpening,
-    TitleState, UpdateGroupUnit, UpdateGroupUnitPrivate, WalCheckpointFrames, WalCheckpointMode,
+    RetireGroupUnit, SeatBindResult, SeatStart, SessionId, StageOpening, TitleState,
+    UpdateGroupUnit, UpdateGroupUnitPrivate, WalCheckpointFrames, WalCheckpointMode,
     WalMaintenanceOutcome, WalMaintenanceReport,
 };
 use crate::driver::sqlite;
@@ -118,15 +118,6 @@ impl HomeSnapshot {
             session,
             sqlite::has_home_coordination(version),
             sqlite::has_home_session_routing(version),
-        )
-    }
-
-    /// Read occupant-generation history entries involving `session` across groups.
-    pub fn session_history(&self, session: &SessionId) -> Result<Vec<SeatHistoryEntry>, Error> {
-        seat::session_history(
-            &self.reader,
-            session,
-            sqlite::has_home_session_routing(self.reader.version()),
         )
     }
 
@@ -960,11 +951,6 @@ impl HomeGroupMut<'_> {
         load_record_by_id(self.conn, id)
     }
 
-    /// List all versioned groups inside this write transaction.
-    pub fn list(&self) -> Result<Vec<GroupRecord>, Error> {
-        load_all_records(self.conn)
-    }
-
     /// Read the immutable opening-attempt record bound to `attempt`, if any.
     pub fn opening_attempt(
         &self,
@@ -977,21 +963,6 @@ impl HomeGroupMut<'_> {
     pub fn history(&self, id: &GroupId) -> Result<Vec<GroupChange>, Error> {
         verify_group_format_for(self.conn, id)?;
         load_history_for(self.conn, id, None, None)
-    }
-
-    /// Read paged transaction history for `id` strictly after `after_revision`, bounded by
-    /// `limit`.
-    pub fn history_page(
-        &self,
-        id: &GroupId,
-        after_revision: Option<u64>,
-        limit: usize,
-    ) -> Result<Vec<GroupChange>, Error> {
-        verify_group_format_for(self.conn, id)?;
-        if limit == 0 {
-            return Ok(Vec::new());
-        }
-        load_history_for(self.conn, id, after_revision, Some(limit))
     }
 
     /// Open a new versioned group in this home or idempotently resume a matching opening attempt.
